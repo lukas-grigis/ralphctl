@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-02
+
 ### Added
 
 - **Ambition skill (opt-in).** `ralphctl-ambition` is a new bundled skill, off by default and suggested in the
