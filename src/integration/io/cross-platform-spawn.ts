@@ -1,4 +1,4 @@
-import spawn from 'cross-spawn';
+import { spawn } from 'cross-spawn';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { Spawn } from '@src/integration/io/spawn.ts';
 

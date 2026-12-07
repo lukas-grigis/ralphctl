@@ -73,7 +73,7 @@
   },
   "dependencies": {
     "commander": "^15.0.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^8.0.0",
     "ink": "^8.0.0",
     "proper-lockfile": "^4.1.2",
     "react": "^19.3.0",
@@ -83,7 +83,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.5",
     "@types/proper-lockfile": "^4.1.4",
     "@types/react": "^19.3.0",
