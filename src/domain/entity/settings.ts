@@ -120,7 +120,9 @@ const seedLegacyCreatePrRow = (ai: unknown): unknown => {
 const COPILOT_GEMINI_SUCCESSOR = 'gemini-4-hydrogen';
 // GitHub's named successor for the Opus ids retired from Copilot.
 const COPILOT_OPUS_SUCCESSOR = 'claude-opus-5.5';
-const COPILOT_SMALL_CODE_SUCCESSOR = 'mai-code-1.1-flash';
+const COPILOT_SMALL_CODE_SUCCESSOR = 'mai-code-2-flash';
+const COPILOT_KIMI_SUCCESSOR = 'kimi-k3.1-pro';
+const GROK_4_7 = 'grok-4.7';
 // GitHub's named successors for the 2026-10-19 GPT deprecations.
 const GPT_5_6_SOL = 'gpt-5.6-sol';
 const GPT_5_6_LUNA = 'gpt-5.6-luna';
@@ -142,7 +144,7 @@ export const RETIRED_MODEL_REMAPS: ReadonlyArray<{
   { provider: PROVIDER_CLAUDE_CODE, from: 'claude-opus-4-7', to: 'claude-opus-4-8' },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.5', to: COPILOT_OPUS_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.6', to: COPILOT_OPUS_SUCCESSOR },
-  { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.6-fast', to: 'claude-opus-4.8-fast' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.6-fast', to: COPILOT_OPUS_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-sonnet-4.5', to: 'claude-sonnet-5' },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-sonnet-4.6', to: 'claude-sonnet-5' },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3.1-pro', to: COPILOT_GEMINI_SUCCESSOR },
@@ -151,7 +153,7 @@ export const RETIRED_MODEL_REMAPS: ReadonlyArray<{
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3-flash', to: COPILOT_GEMINI_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3.5-flash', to: COPILOT_GEMINI_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3.6-flash', to: COPILOT_GEMINI_SUCCESSOR },
-  { provider: PROVIDER_GITHUB_COPILOT, from: 'kimi-k2.7-code', to: 'kimi-k3' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'kimi-k2.7-code', to: COPILOT_KIMI_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.7', to: COPILOT_OPUS_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'raptor-mini', to: COPILOT_SMALL_CODE_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'raptor-mini-preview', to: COPILOT_SMALL_CODE_SUCCESSOR },
@@ -161,10 +163,17 @@ export const RETIRED_MODEL_REMAPS: ReadonlyArray<{
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gpt-5.4-mini', to: GPT_5_6_LUNA },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gpt-5-mini', to: GPT_5_6_LUNA },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3.7-flash', to: COPILOT_GEMINI_SUCCESSOR },
-  { provider: PROVIDER_GITHUB_COPILOT, from: 'grok-4.5', to: 'grok-4.7' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'grok-4.5', to: GROK_4_7 },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.8', to: COPILOT_OPUS_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-5', to: COPILOT_OPUS_SUCCESSOR },
   { provider: PROVIDER_GITHUB_COPILOT, from: 'gpt-5.6-terra', to: 'gpt-6.1-terra' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-opus-4.8-fast', to: COPILOT_OPUS_SUCCESSOR },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-fable-5', to: 'claude-fable-5.2' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'claude-haiku-4.5', to: 'claude-haiku-5.5' },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'gemini-3.8-flash', to: COPILOT_GEMINI_SUCCESSOR },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'grok-4.6', to: GROK_4_7 },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'kimi-k3', to: COPILOT_KIMI_SUCCESSOR },
+  { provider: PROVIDER_GITHUB_COPILOT, from: 'mai-code-1.1-flash', to: COPILOT_SMALL_CODE_SUCCESSOR },
   { provider: PROVIDER_OPENAI_CODEX, from: 'gpt-5.5', to: CODEX_SOL_SUCCESSOR },
   { provider: PROVIDER_OPENAI_CODEX, from: 'gpt-5.4', to: 'gpt-6-sol' },
   { provider: PROVIDER_OPENAI_CODEX, from: 'gpt-5.4-mini', to: 'gpt-6-luna' },
@@ -172,7 +181,7 @@ export const RETIRED_MODEL_REMAPS: ReadonlyArray<{
   { provider: PROVIDER_OPENAI_CODEX, from: 'gpt-5.3-codex', to: CODEX_SOL_SUCCESSOR },
   { provider: PROVIDER_OPENAI_CODEX, from: 'gpt-5.3-codex-spark', to: CODEX_SOL_SUCCESSOR },
   { provider: PROVIDER_OPENCODE, from: 'opencode/deepseek-v4-flash-free', to: 'opencode/deepseek-v4.1-flash-free' },
-  { provider: PROVIDER_OPENCODE, from: 'opencode/longcat-2.5-preview-free', to: 'opencode/longcat-2.5-free' },
+  { provider: PROVIDER_OPENCODE, from: 'opencode/flint-40b-free', to: 'opencode/flint-v1.1-free' },
   { provider: PROVIDER_OPENCODE, from: 'opencode/mimo-v2.5-free', to: 'opencode/mimo-v2.6-flash-free' },
 ];
 

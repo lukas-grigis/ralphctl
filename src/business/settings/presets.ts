@@ -40,7 +40,7 @@ import { OPENCODE_ONLY } from '@src/business/settings/opencode-preset-matrices.t
  * Settings preset identifiers. Each preset is a one-shot snapshot of the AI section —
  * applying it stamps `ai.effort` plus every per-flow row. Every row of every preset except
  * `opencode-only` pins an explicit `effort`, so no spawn falls back to the preset's global or to
- * the AI CLI's own default (Opus 5.5's is only `medium`). OpenCode rows stay effort-less: its
+ * the AI CLI's own default (Opus 5.6's is only `medium`). OpenCode rows stay effort-less: its
  * `--variant` values come from the upstream provider and the free tier exposes none.
  *
  * The matrices themselves live in `*-preset-matrices.ts`, one file per provider (plus mixed).
@@ -61,10 +61,10 @@ import { OPENCODE_ONLY } from '@src/business/settings/opencode-preset-matrices.t
  *                   by tier (Grok: by effort) on one provider (`mixed`, `mixed-economic` and
  *                   `mixed-frontier` split by provider instead).
  *   fast          — cheapest viable tier at `low` effort, optimising speed/cost over quality
- *                   (Claude: Haiku 5.5 on the light flows, Sonnet 5.5 on the code flows);
+ *                   (Claude: Haiku 5.5 on the light flows, Sonnet 5.6 on the code flows);
  *                   the only family with `escalateOnPlateau` stamped OFF so a plateau settles.
  *   frontier      — no cost ceiling: the vendor's top model on the deep flows (Fable 5.2 at
- *                   `high` on Claude, `gpt-6.2-astra` at `max` on Codex, Opus 5.5 at `xhigh` on
+ *                   `high` on Claude, `gpt-6.3-astra` at `max` on Codex, Opus 5.5 at `xhigh` on
  *                   Copilot, `grok-4.7` at `xhigh` on Grok). Fable needs a non-zero-data-retention
  *                   org. Neither Fable nor astra is a default-ladder rung, so a frontier
  *                   generator never climbs a model rung (a Fable generator still climbs the

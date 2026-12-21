@@ -85,8 +85,8 @@ describe('decideEscalation', () => {
   // Effort pinned at the ceiling so the top of the MODEL ladder falls straight to the nudge.
   const onClaudeAtMax = { generatorProvider: 'claude-code', generatorEffort: 'max' } as const;
 
-  it('climbs the ladder one rung per plateau: haiku → sonnet-5-5 → opus-5-5 across successive plateaus', () => {
-    // Rung 1: fresh task on haiku plateaus → escalate to the default Sonnet (Sonnet 5.5).
+  it('climbs the ladder one rung per plateau: haiku → sonnet-5-6 → opus-5-6 across successive plateaus', () => {
+    // Rung 1: fresh task on haiku plateaus → escalate to the default Sonnet (Sonnet 5.6).
     const fresh = makeInProgressTaskWithRunningAttempt({ maxAttempts: 5 });
     const d1 = decideEscalation({
       task: fresh,
@@ -97,14 +97,14 @@ describe('decideEscalation', () => {
       ...onClaudeAtMax,
     });
     expect(d1.kind).toBe('escalate');
-    if (d1.kind === 'escalate') expect(d1.to).toBe('claude-sonnet-5-5');
+    if (d1.kind === 'escalate') expect(d1.to).toBe('claude-sonnet-5-6');
 
     // Rung 2: task already escalated to sonnet, now running on sonnet, plateaus → escalate to the
-    // default Opus (Opus 5.5) — the Claude-Code ladder top.
-    const onSonnet = withEscalation(fresh, 'claude-haiku-4-5', 'claude-sonnet-5-5');
+    // default Opus (Opus 5.6) — the Claude-Code ladder top.
+    const onSonnet = withEscalation(fresh, 'claude-haiku-4-5', 'claude-sonnet-5-6');
     const d2 = decideEscalation({
       task: onSonnet,
-      generatorModel: 'claude-sonnet-5-5',
+      generatorModel: 'claude-sonnet-5-6',
       flagOn: true,
       userMap: {},
       fallbackMaxAttempts: 3,
@@ -112,15 +112,15 @@ describe('decideEscalation', () => {
     });
     expect(d2.kind).toBe('escalate');
     if (d2.kind === 'escalate') {
-      expect(d2.from).toBe('claude-sonnet-5-5');
-      expect(d2.to).toBe('claude-opus-5-5');
+      expect(d2.from).toBe('claude-sonnet-5-6');
+      expect(d2.to).toBe('claude-opus-5-6');
     }
 
-    // Top: re-stamped to opus-5-5, plateaus on opus-5-5 (no higher rung, not yet nudged) → nudge.
-    const onOpus = withEscalation(onSonnet, 'claude-sonnet-5-5', 'claude-opus-5-5');
+    // Top: re-stamped to opus-5-6, plateaus on opus-5-6 (no higher rung, not yet nudged) → nudge.
+    const onOpus = withEscalation(onSonnet, 'claude-sonnet-5-6', 'claude-opus-5-6');
     const d3 = decideEscalation({
       task: onOpus,
-      generatorModel: 'claude-opus-5-5',
+      generatorModel: 'claude-opus-5-6',
       flagOn: true,
       userMap: {},
       fallbackMaxAttempts: 3,
@@ -128,18 +128,18 @@ describe('decideEscalation', () => {
     });
     expect(d3.kind).toBe('nudge');
 
-    // After the top-of-ladder nudge (from === to === opus-5-5), a further plateau tops out.
-    const nudged = withEscalation(onOpus, 'claude-opus-5-5', 'claude-opus-5-5');
+    // After the top-of-ladder nudge (from === to === opus-5-6), a further plateau tops out.
+    const nudged = withEscalation(onOpus, 'claude-opus-5-6', 'claude-opus-5-6');
     const d4 = decideEscalation({
       task: nudged,
-      generatorModel: 'claude-opus-5-5',
+      generatorModel: 'claude-opus-5-6',
       flagOn: true,
       userMap: {},
       fallbackMaxAttempts: 3,
       ...onClaudeAtMax,
     });
     expect(d4.kind).toBe('topped-out');
-    if (d4.kind === 'topped-out') expect(d4.model).toBe('claude-opus-5-5');
+    if (d4.kind === 'topped-out') expect(d4.model).toBe('claude-opus-5-6');
   });
 
   it('climbs the shared claude-sonnet-5 slug to the Opus of the generator provider', () => {
@@ -269,7 +269,7 @@ describe('decideEscalation', () => {
 
 describe('decideEscalation — same-model effort rung', () => {
   it('(a) shipped defaults + plateau → effort rung fires one tier above the resolved effort', () => {
-    // The shipped default generator (`claude-opus-5-5`) sits at the top of the Claude-Code model
+    // The shipped default generator (`claude-opus-5-6`) sits at the top of the Claude-Code model
     // ladder with no stronger rung above it. Implement resolves to its shipped flow default (`high`),
     // never the CLI default, so the rung climbs one tier to `xhigh`. Reading the actual
     // shipped defaults grounds this in DEFAULT_SETTINGS, so a future default that is already

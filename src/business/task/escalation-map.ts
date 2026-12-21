@@ -13,16 +13,19 @@ import { modelEffortLevels } from '@src/domain/value/settings-models/effort.ts';
 /**
  * Built-in ladders, cheapest first, one rung per escalation; legacy tiers converge on each top:
  *
- *  - claude-code — Haiku → Sonnet 5.5 → Opus 5.5. Fable is never a default rung; opt in via
- *    `escalationMap`.
+ *  - claude-code — Haiku → Sonnet 5.6 → Opus 5.6. Rows pinned to an older Sonnet / Opus top out on
+ *    Opus 5.5: Opus 5.6 needs 30-day data retention, so a rung into it could break a working
+ *    zero-data-retention setup. Fable is never a default rung; opt in via `escalationMap`.
  *  - github-copilot — Haiku → Sonnet 5.5 → Opus 5.5; GPT luna → sol within 5.6. No GPT-6 rungs.
- *  - openai-codex — up to `gpt-6.2-sol`; the premium astra is never a default rung.
+ *  - openai-codex — straight to `gpt-6.2-sol` (5.6 sol / terra retire 2026-12-23, so no rung lands there); the premium astra is never a default rung.
  *  - xai-grok — one generation per escalation up to `grok-4.7`; `-build-fast` is the same model at 2x.
  *  - opencode — none: an aggregator has no vendor ladder.
  *
  * `escalation-map.test.ts` asserts every key/value is in that provider's catalog and fingerprints the
  * catalogs, so a de-listed rung fails verify (and triggers the model-bump audit).
  */
+const CLAUDE_OPUS_5_6 = 'claude-opus-5-6';
+const CLAUDE_SONNET_5_6 = 'claude-sonnet-5-6';
 const CLAUDE_OPUS_5_5 = 'claude-opus-5-5';
 const CLAUDE_SONNET_5_5 = 'claude-sonnet-5-5';
 const GPT_5_6_SOL = 'gpt-5.6-sol';
@@ -34,8 +37,9 @@ const COPILOT_OPUS_5_5 = 'claude-opus-5.5';
 
 export const DEFAULT_ESCALATION_LADDERS: Readonly<Record<AiProvider, Readonly<Record<string, string>>>> = {
   'claude-code': {
-    'claude-haiku-5-5': CLAUDE_SONNET_5_5,
-    'claude-haiku-4-5': CLAUDE_SONNET_5_5,
+    'claude-haiku-5-5': CLAUDE_SONNET_5_6,
+    'claude-haiku-4-5': CLAUDE_SONNET_5_6,
+    [CLAUDE_SONNET_5_6]: CLAUDE_OPUS_5_6,
     [CLAUDE_SONNET_5_5]: CLAUDE_OPUS_5_5,
     'claude-sonnet-5': CLAUDE_OPUS_5_5,
     'claude-sonnet-4-6': 'claude-opus-4-8',
@@ -44,7 +48,6 @@ export const DEFAULT_ESCALATION_LADDERS: Readonly<Record<AiProvider, Readonly<Re
   },
   'github-copilot': {
     'claude-haiku-5.5': COPILOT_SONNET_5_5,
-    'claude-haiku-4.5': COPILOT_SONNET_5_5,
     [COPILOT_SONNET_5_5]: COPILOT_OPUS_5_5,
     'claude-sonnet-5': COPILOT_OPUS_5_5,
     [GPT_5_6_LUNA]: GPT_5_6_SOL,
@@ -53,8 +56,8 @@ export const DEFAULT_ESCALATION_LADDERS: Readonly<Record<AiProvider, Readonly<Re
     'gpt-6-luna': GPT_6_2_SOL,
     'gpt-6-sol': GPT_6_2_SOL,
     [GPT_6_1_SOL]: GPT_6_2_SOL,
-    [GPT_5_6_LUNA]: 'gpt-5.6-terra',
-    'gpt-5.6-terra': GPT_5_6_SOL,
+    [GPT_5_6_LUNA]: GPT_6_2_SOL,
+    'gpt-5.6-terra': GPT_6_2_SOL,
     [GPT_5_6_SOL]: GPT_6_2_SOL,
   },
   'xai-grok': {
@@ -140,7 +143,9 @@ type ClaudeEffort = (typeof CLAUDE_EFFORT_LADDER)[number];
  */
 const CLAUDE_CLI_DEFAULT_EFFORT: Readonly<Record<string, ClaudeEffort>> = {
   'claude-fable-5-2': 'medium',
-  'claude-opus-5-5': 'medium',
+  [CLAUDE_OPUS_5_6]: 'medium',
+  [CLAUDE_SONNET_5_6]: 'medium',
+  [CLAUDE_OPUS_5_5]: 'medium',
   [CLAUDE_SONNET_5_5]: 'medium',
   'claude-haiku-5-5': 'medium',
 };

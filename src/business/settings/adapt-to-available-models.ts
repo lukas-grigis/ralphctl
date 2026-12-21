@@ -5,7 +5,7 @@ import {
   COPILOT_OPUS,
   COPILOT_SONNET,
   FABLE,
-  GPT_6_2_ASTRA,
+  GPT_6_3_ASTRA,
   GPT_6_2_SOL,
   GPT_6_LUNA,
   GROK_CHEAP,
@@ -18,11 +18,13 @@ import {
   SONNET,
 } from '@src/business/settings/preset-model-ids.ts';
 
+const CLAUDE_OPUS_5_5 = 'claude-opus-5-5';
 const CLAUDE_OPUS_5 = 'claude-opus-5';
 const CLAUDE_OPUS_4_8 = 'claude-opus-4-8';
 const CLAUDE_FABLE_5_1 = 'claude-fable-5-1';
 // Same undotted slug on both catalogs.
 const SONNET_5 = 'claude-sonnet-5';
+const GPT_6_2_ASTRA = 'gpt-6.2-astra';
 const GPT_6_ASTRA = 'gpt-6-astra';
 const GPT_6_1_SOL = 'gpt-6.1-sol';
 const GPT_6_SOL = 'gpt-6-sol';
@@ -39,9 +41,9 @@ const GPT_5_6_SOL = 'gpt-5.6-sol';
  */
 export const PRESET_MODEL_FALLBACKS: Readonly<Record<AiProvider, Readonly<Record<string, readonly string[]>>>> = {
   'claude-code': {
-    [FABLE]: [CLAUDE_FABLE_5_1, OPUS, CLAUDE_OPUS_5, CLAUDE_OPUS_4_8],
-    [OPUS]: [CLAUDE_OPUS_5, CLAUDE_OPUS_4_8, SONNET],
-    [SONNET]: [SONNET_5, 'claude-sonnet-4-6'],
+    [FABLE]: [CLAUDE_FABLE_5_1, OPUS, CLAUDE_OPUS_5_5, CLAUDE_OPUS_5, CLAUDE_OPUS_4_8],
+    [OPUS]: [CLAUDE_OPUS_5_5, CLAUDE_OPUS_5, CLAUDE_OPUS_4_8, SONNET],
+    [SONNET]: ['claude-sonnet-5-5', SONNET_5, 'claude-sonnet-4-6'],
     // Haiku 5.5 has no cheaper sibling; Sonnet first (newer, effort-capable), then Haiku 4.5.
     [HAIKU]: [SONNET, 'claude-haiku-4-5'],
   },
@@ -53,7 +55,7 @@ export const PRESET_MODEL_FALLBACKS: Readonly<Record<AiProvider, Readonly<Record
   },
   'openai-codex': {
     // CLIs below 0.166.0 do not list the 6.2 ids, so each steps to its 6.1-era sibling first.
-    [GPT_6_2_ASTRA]: [GPT_6_ASTRA, GPT_6_1_SOL, GPT_6_SOL, GPT_5_6_SOL],
+    [GPT_6_3_ASTRA]: [GPT_6_2_ASTRA, GPT_6_ASTRA, GPT_6_1_SOL, GPT_6_SOL, GPT_5_6_SOL],
     [GPT_6_2_SOL]: [GPT_6_1_SOL, GPT_6_SOL, GPT_5_6_SOL],
     [GPT_6_LUNA]: ['gpt-5.6-luna'],
   },

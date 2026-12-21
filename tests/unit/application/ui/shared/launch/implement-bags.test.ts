@@ -61,13 +61,13 @@ describe('buildImplementProviders', () => {
     expect(result.evaluatorModel).toBe('gpt-5.5');
   });
 
-  it('resolves no generator effort for Copilot claude-haiku-4.5 — the CLI rejects any level on it', () => {
+  it('resolves no generator effort for claude-haiku-4-5 — it has no effort dimension', () => {
     const pair = {
-      generator: { provider: 'github-copilot', model: 'claude-haiku-4.5', effort: 'xhigh' },
+      generator: { provider: 'claude-code', model: 'claude-haiku-4-5', effort: 'xhigh' },
       evaluator: { provider: 'claude-code', model: 'claude-sonnet-5' },
     } as AiImplementSettings;
     const result = buildImplementProviders(pair, effectiveSettings('max'), launcherDeps());
-    expect(result.generatorModel).toBe('claude-haiku-4.5');
+    expect(result.generatorModel).toBe('claude-haiku-4-5');
     expect(result.generatorEffort).toBeUndefined();
     expect(result.evaluatorEffort).toBe('max');
   });

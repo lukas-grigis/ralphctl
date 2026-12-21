@@ -15,8 +15,8 @@ describe('buildArm', () => {
     // claude-preset-matrices.ts CLAUDE_ECONOMIC: evaluator high, generator high, readiness Haiku 5.5 medium.
     const rows = arm({ name: 'baseline' }).rows;
     expect(DEFAULT_PRESET).toBe('claude-economic');
-    expect(rows.evaluate).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' });
-    expect(rows.implement).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' });
+    expect(rows.evaluate).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' });
+    expect(rows.implement).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' });
     expect(rows['select-candidate']).toEqual(rows.evaluate); // the judge runs on the evaluator row
     expect(rows['detect-scripts']).toEqual({ provider: 'claude-code', model: 'claude-haiku-5-5', effort: 'medium' }); // readiness row
   });
@@ -42,7 +42,7 @@ describe('buildArm', () => {
 
   it('passes a model override through unvalidated — the adapter validates model ids at spawn time', () => {
     // buildArm passes the id through; the provider adapter rejects unknown ids (ai-session model validation).
-    // A Sonnet 5 arm is how an eval compares the preset's Sonnet 5.5 against its predecessor.
+    // A Sonnet 5 arm is how an eval compares the preset's Sonnet 5.6 against an older one.
     expect(arm({ name: 'x', model: 'claude-sonnet-5' }).rows.evaluate.model).toBe('claude-sonnet-5');
   });
 });

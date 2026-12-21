@@ -430,14 +430,14 @@ describe('buildCopilotArgs — AiSession → CLI flag translation', () => {
     expect(r.error.message).toContain("'claude-haiku-4-5'");
   });
 
-  it('builds args for the un-suspended claude-fable-5 — the suspension was lifted at GA (2026-07)', () => {
-    const args = unwrapArgs(session({ model: 'claude-fable-5' }));
-    expect(args).toContain('--model=claude-fable-5');
+  it('builds args for the un-suspended claude-fable-5.2 — the suspension was lifted at GA (2026-07)', () => {
+    const args = unwrapArgs(session({ model: 'claude-fable-5.2' }));
+    expect(args).toContain('--model=claude-fable-5.2');
   });
 
-  it('still builds args for a non-suspended copilot model (claude-opus-4.8-fast)', () => {
-    const args = unwrapArgs(session({ model: 'claude-opus-4.8-fast' }));
-    expect(args).toContain('--model=claude-opus-4.8-fast');
+  it('still builds args for a non-suspended copilot model (claude-opus-5.5)', () => {
+    const args = unwrapArgs(session({ model: 'claude-opus-5.5' }));
+    expect(args).toContain('--model=claude-opus-5.5');
   });
 
   it('always emits --output-format=json --autopilot --silent --no-ask-user', () => {

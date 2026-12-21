@@ -1,4 +1,4 @@
-// Verified against the live CLI (`opencode models opencode`, opencode-ai v1.18.35, 2026-11-21).
+// Verified against the live CLI (`opencode models opencode`, opencode-ai v1.19.6, 2026-12-21).
 // Docs: https://opencode.ai/v1/docs/cli/
 
 /**
@@ -36,16 +36,16 @@
  * adapter forwards OpenCode ids verbatim.
  */
 export const OPENCODE_MODELS = [
-  'opencode/beam-free',
   'opencode/big-pickle',
   'opencode/deepseek-v4.1-flash-free',
-  'opencode/flint-40b-free',
+  'opencode/flint-v1.1-free',
   'opencode/hy4-flash-free',
   'opencode/iceman-free',
-  'opencode/longcat-2.5-free',
   'opencode/mimo-v2.6-flash-free',
+  'opencode/muse-ember-1.1-free',
   'opencode/nemotron-3.5-lightning-free',
   'opencode/nemotron-3.5-super-vl-free',
+  'opencode/subq-savant-1.4-free',
   'opencode/tidepool-alpha-free',
 ] as const;
 

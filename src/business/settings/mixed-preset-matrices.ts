@@ -6,7 +6,7 @@ import {
   COPILOT_LUNA,
   COPILOT_SONNET,
   FABLE,
-  GPT_6_2_ASTRA,
+  GPT_6_3_ASTRA,
   GPT_6_LUNA,
   GPT_6_2_SOL,
   OPUS,
@@ -40,7 +40,7 @@ export const MIXED: AiSettings = {
 
 /**
  * Sonnet author graded by a `gpt-6-luna` critic at `xhigh` — a cross-provider second opinion at
- * near-zero cost. The generator climbs Sonnet 5.5 → Opus 5.5 on plateau, reaching {@link MIXED}'s
+ * near-zero cost. The generator climbs Sonnet 5.6 → Opus 5.6 on plateau, reaching {@link MIXED}'s
  * flagship.
  */
 export const MIXED_ECONOMIC: AiSettings = {
@@ -84,7 +84,7 @@ export const MIXED_FAST: AiSettings = {
 
 /**
  * Same cross-provider gate as {@link MIXED}, at the frontier tier: a Fable 5.2 author graded by
- * a `gpt-6.2-astra` critic. Both are their vendor's premium tier and opt-in only elsewhere; see
+ * a `gpt-6.3-astra` critic. Both are their vendor's premium tier and opt-in only elsewhere; see
  * `CLAUDE_FRONTIER` / `CODEX_FRONTIER` for the cost and data-retention caveats.
  */
 export const MIXED_FRONTIER: AiSettings = {
@@ -93,7 +93,7 @@ export const MIXED_FRONTIER: AiSettings = {
   plan: { provider: CLAUDE, model: FABLE, effort: 'high' },
   implement: {
     generator: { provider: CLAUDE, model: FABLE, effort: 'high' },
-    evaluator: { provider: CODEX, model: GPT_6_2_ASTRA, effort: 'max' },
+    evaluator: { provider: CODEX, model: GPT_6_3_ASTRA, effort: 'max' },
   },
   readiness: { provider: CLAUDE, model: OPUS, effort: 'high' },
   ideate: { provider: CLAUDE, model: FABLE, effort: 'high' },

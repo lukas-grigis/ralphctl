@@ -96,9 +96,9 @@ describe('effectiveEscalationChains', () => {
     root: string
   ) => chains.find((c) => c.provider === provider && c.models[0] === root);
 
-  it('renders the built-in Claude-Code haiku→sonnet-5-5→opus-5-5 chain uncustomised with no overrides', () => {
+  it('renders the built-in Claude-Code haiku→sonnet-5-6→opus-5-6 chain uncustomised with no overrides', () => {
     const chain = chainFrom(effectiveEscalationChains({}), 'claude-code', 'claude-haiku-4-5');
-    expect(chain?.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(chain?.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-6', 'claude-opus-5-6']);
     expect(chain?.customised).toBe(false);
   });
 
@@ -114,29 +114,29 @@ describe('effectiveEscalationChains', () => {
     expect(chain?.customised).toBe(false);
   });
 
-  it('renders the Claude-Code haiku-5-5→sonnet-5-5→opus-5-5 chain as its own root', () => {
+  it('renders the Claude-Code haiku-5-5→sonnet-5-6→opus-5-6 chain as its own root', () => {
     const chain = chainFrom(effectiveEscalationChains({}), 'claude-code', 'claude-haiku-5-5');
-    expect(chain?.models).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(chain?.models).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6']);
   });
 
-  it('shows the Copilot and Claude Code ladders topping out on Opus 5.5 in their own spelling', () => {
+  it('shows the Copilot and Claude Code ladders topping out on their own newest Opus', () => {
     const chains = effectiveEscalationChains({});
-    expect(chainFrom(chains, 'github-copilot', 'claude-haiku-4.5')?.models).toEqual([
-      'claude-haiku-4.5',
+    expect(chainFrom(chains, 'github-copilot', 'claude-haiku-5.5')?.models).toEqual([
+      'claude-haiku-5.5',
       'claude-sonnet-5.5',
       'claude-opus-5.5',
     ]);
-    expect(chainFrom(chains, 'claude-code', 'claude-haiku-4-5')?.models).toContain('claude-opus-5-5');
+    expect(chainFrom(chains, 'claude-code', 'claude-haiku-4-5')?.models).toContain('claude-opus-5-6');
     // OpenCode has no built-in ladder, so it contributes no chain without overrides.
     expect(chains.some((c) => c.provider === 'opencode')).toBe(false);
   });
 
   it('extends a chain through a user rung and marks it customised', () => {
-    // claude-opus-5-5 has no default rung — the documented opt-in promotion path
-    // (`'claude-opus-5-5': 'claude-fable-5-1'`) extends the Claude-Code ladder's real top.
-    const chains = effectiveEscalationChains({ 'claude-opus-5-5': 'claude-fable-5-1' });
+    // claude-opus-5-6 has no default rung — the documented opt-in promotion path
+    // (`'claude-opus-5-6': 'claude-fable-5-1'`) extends the Claude-Code ladder's real top.
+    const chains = effectiveEscalationChains({ 'claude-opus-5-6': 'claude-fable-5-1' });
     const chain = chainFrom(chains, 'claude-code', 'claude-haiku-4-5');
-    expect(chain?.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1']);
+    expect(chain?.models).toEqual(['claude-haiku-4-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-1']);
     expect(chain?.customised).toBe(true);
   });
 

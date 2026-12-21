@@ -86,16 +86,16 @@ describe('adaptAiToAvailableModels', () => {
   it('falls Fable 5.2 back to Fable 5.1 before any Opus', () => {
     expect(PRESET_MODEL_FALLBACKS['claude-code']['claude-fable-5-2']?.slice(0, 2)).toEqual([
       'claude-fable-5-1',
-      'claude-opus-5-5',
+      'claude-opus-5-6',
     ]);
   });
 
-  it('falls a claude-fast Haiku 5.5 row back to Sonnet 5.5, then Haiku 4.5', () => {
+  it('falls a claude-fast Haiku 5.5 row back to Sonnet 5.6, then Haiku 4.5', () => {
     const fast = applyPreset('claude-fast', DEFAULT_SETTINGS).ai;
     expect(fast.refine.model).toBe('claude-haiku-5-5');
     const noHaiku = adaptAiToAvailableModels(fast, without('claude-code', 'claude-haiku-5-5'));
-    expect(noHaiku.ai.refine).toEqual({ ...fast.refine, model: 'claude-sonnet-5-5' });
-    const neither = adaptAiToAvailableModels(fast, without('claude-code', 'claude-haiku-5-5', 'claude-sonnet-5-5'));
+    expect(noHaiku.ai.refine).toEqual({ ...fast.refine, model: 'claude-sonnet-5-6' });
+    const neither = adaptAiToAvailableModels(fast, without('claude-code', 'claude-haiku-5-5', 'claude-sonnet-5-6'));
     expect(neither.ai.refine.model).toBe('claude-haiku-4-5');
   });
 

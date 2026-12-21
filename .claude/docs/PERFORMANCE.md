@@ -152,15 +152,13 @@ The escalation policy is a **graduated remedy ladder** (`src/business/task/escal
 spent cheapest-first across successive plateau or budget-exhausted exits:
 (1) **model escalation** — climbs **one rung per exit** up the generator provider's entry in
 `DEFAULT_ESCALATION_LADDERS` (`src/business/task/escalation-map.ts`), merged with any
-`settings.harness.escalationMap` override: **claude-code** climbs Haiku 5.5 → Sonnet 5.5 → Opus 5.5, with
-the legacy Haiku 4.5 / Sonnet 4.6 / Opus 4.8 generation chaining through its own tier and Opus 5 and a
-pinned Sonnet 5 stepping straight across,
-all converging at the same flagship; **github-copilot** climbs Haiku 5.5 / Haiku 4.5 → Sonnet 5.5 → Opus 5.5 (Sonnet 5,
-Sonnet 5 also steps to 5.5; rows on the retired Opus 4.8 / Opus 5 ids are remapped to Opus 5.5 at parse time), and its
+`settings.harness.escalationMap` override: **claude-code** climbs Haiku 5.5 / Haiku 4.5 → Sonnet 5.6 → Opus 5.6, with
+pinned older rows (Sonnet 4.6 → Opus 4.8, Sonnet 5 / 5.5, Opus 5) topping out on Opus 5.5 instead, because Opus 5.6
+needs 30-day data retention; **github-copilot** climbs Haiku 5.5 → Sonnet 5.5 → Opus 5.5 (Sonnet 5
+also steps to Opus 5.5; rows on the retired Opus 4.8 / Opus 5 ids are remapped to Opus 5.5 at parse time), and its
 GPT tiers climb `gpt-5.6-luna → gpt-5.6-sol` (the GPT-6 ids are not rungs; rows on the
 retired GPT-5 ids are remapped onto those tiers at parse time); **openai-codex** climbs
-`gpt-6-luna → gpt-6.2-sol` directly (a pinned `gpt-6-sol` or `gpt-6.1-sol` also steps to it), with the pinned 5.6 generation chaining through its own tier and
-then `gpt-5.6-sol → gpt-6.2-sol`; **xai-grok** climbs `grok-4.5 → grok-4.6 → grok-4.7`; **opencode** has no
+`gpt-6-luna → gpt-6.2-sol` directly (a pinned `gpt-6-sol` or `gpt-6.1-sol` also steps to it), and so does every pinned 5.6 id; **xai-grok** climbs `grok-4.5 → grok-4.6 → grok-4.7`; **opencode** has no
 built-in ladder — only user `escalationMap` rungs apply. Kept in lockstep with
 `domain/value/settings-models/` by the catalog-fingerprint verify gate. Each exit re-reads the most-recent
 `Task.escalatedToModel` as the generator model, so the policy returns `escalate` repeatedly and the
@@ -170,7 +168,7 @@ policy tries a cheaper same-model remedy BEFORE the nudge: raise reasoning effor
 **provider- and model-aware target** (`nextEffortRung` in `escalation-map.ts`) when the provider/model
 exposes an effort dimension and the generator still has headroom. Claude is model-aware — the rung climbs
 one tier above the EFFECTIVE effort: the explicit level, or — only when genuinely unset — the model's own
-Claude Code CLI default (`medium` on Opus 5.5 and Sonnet 5.5, `high` on every other effort-capable Claude
+Claude Code CLI default (`medium` on Opus and Sonnet 5.5 / 5.6, `high` on every older effort-capable Claude
 model). Each
 firing climbs exactly one tier on `low → medium → high → xhigh → max` (the few models without an `xhigh`
 tier, e.g. Sonnet 4.6, go `high → max`), capping at `max`. Copilot
@@ -222,10 +220,10 @@ introduced have `task.maxAttempts === undefined`; `decideEscalation` and the per
 back to `settings.harness.maxAttempts` so the attempt budget binds for them too.
 
 **Default posture: effort rung (twice), nudge, then best-of-N.** The shipped default generator model
-(`claude-opus-5-5`) has no key in `DEFAULT_ESCALATION_LADDERS['claude-code']`, so the harness never
+(`claude-opus-5-6`) has no key in `DEFAULT_ESCALATION_LADDERS['claude-code']`, so the harness never
 model-escalates it. The effort rung IS live for the default posture, though, and fires twice: the
 generator's effort is left unset in `DEFAULT_SETTINGS`, so it resolves through the `implement` flow's
-shipped default (`high`, not Opus 5.5's own `medium` CLI default — see
+shipped default (`high`, not Opus 5.6's own `medium` CLI default — see
 `AI-SETTINGS.md § Effort resolution`); the first plateau at the top of the model ladder raises it to
 `xhigh`, and a second plateau (rung still live) raises it to `max` — two live remedies, not just a
 directive, where the old fixed `high` target would have been a no-op on every earlier Opus (their CLI
@@ -247,7 +245,7 @@ attempt, consuming budget), not by a once-per-task cap on retries — the best-o
 once-per-task (`task.bestOfNGranted`). A non-passing exit with no attempt budget left, or after the
 top-of-ladder nudge with the best-of-N remedy off/spent, preserves the work (done-with-warning) — never
 blocks.
-Cross-provider escalation (e.g. `claude-opus-5-5` → `gpt-6.2-sol`) is intentionally deferred — switching
+Cross-provider escalation (e.g. `claude-opus-5-6` → `gpt-6.2-sol`) is intentionally deferred — switching
 providers mid-task carries auth / context / tool-availability hazards.
 
 **Verify-gate cost and scoping.** In a measured 23-min single-task sprint, the repo-wide verify script ran four

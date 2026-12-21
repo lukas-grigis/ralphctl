@@ -30,7 +30,7 @@ describe('settings.ai.implement — nested generator/evaluator shape', () => {
   it('fresh-install defaults split implement across providers (generator=Claude, evaluator=Codex)', () => {
     expect(DEFAULT_SETTINGS.ai.implement.generator).toEqual({
       provider: 'claude-code',
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
     });
     expect(DEFAULT_SETTINGS.ai.implement.evaluator).toEqual({
       provider: 'openai-codex',
@@ -192,7 +192,7 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
     expect(parsed.data.ai.implement).toEqual({ generator: expectedRow, evaluator: expectedRow });
   });
 
-  it('rewrites a copilot flat row pinned to the delisted claude-opus-4.6-fast to claude-opus-4.8-fast', () => {
+  it('rewrites a copilot flat row pinned to the delisted claude-opus-4.6-fast to claude-opus-5.5', () => {
     const stale = {
       ...baseRecord,
       ai: {
@@ -204,7 +204,7 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
     const parsed = SettingsSchema.safeParse(stale);
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
-    expect(parsed.data.ai.plan).toEqual({ provider: 'github-copilot', model: 'claude-opus-4.8-fast' });
+    expect(parsed.data.ai.plan).toEqual({ provider: 'github-copilot', model: 'claude-opus-5.5' });
     expect(parsed.data.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
   });
 
@@ -213,12 +213,12 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
   // persisted row loads on a catalog model in one hop.
   it.each([
     ['gemini-3.1-pro-preview', 'gemini-4-hydrogen'],
-    ['raptor-mini-preview', 'mai-code-1.1-flash'],
+    ['raptor-mini-preview', 'mai-code-2-flash'],
     ['gemini-2.5-pro', 'gemini-4-hydrogen'],
     ['gemini-3-flash', 'gemini-4-hydrogen'],
     ['gemini-3.5-flash', 'gemini-4-hydrogen'],
     ['gemini-3.6-flash', 'gemini-4-hydrogen'],
-    ['kimi-k2.7-code', 'kimi-k3'],
+    ['kimi-k2.7-code', 'kimi-k3.1-pro'],
     // Older Opus ids land on GitHub's named successor.
     ['claude-opus-4.7', 'claude-opus-5.5'],
     ['claude-opus-4.5', 'claude-opus-5.5'],
@@ -226,8 +226,8 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
     ['claude-sonnet-4.5', 'claude-sonnet-5'],
     ['claude-sonnet-4.6', 'claude-sonnet-5'],
     ['gemini-3.1-pro', 'gemini-4-hydrogen'],
-    ['raptor-mini', 'mai-code-1.1-flash'],
-    ['mai-code-1-flash', 'mai-code-1.1-flash'],
+    ['raptor-mini', 'mai-code-2-flash'],
+    ['mai-code-1-flash', 'mai-code-2-flash'],
     // 2026-10-19 deprecation — GitHub's named successors.
     ['gpt-5.5', 'gpt-5.6-sol'],
     ['gpt-5.4', 'gpt-5.6-sol'],
@@ -239,6 +239,13 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
     ['claude-opus-4.8', 'claude-opus-5.5'],
     ['claude-opus-5', 'claude-opus-5.5'],
     ['gpt-5.6-terra', 'gpt-6.1-terra'],
+    ['claude-opus-4.8-fast', 'claude-opus-5.5'],
+    ['claude-fable-5', 'claude-fable-5.2'],
+    ['claude-haiku-4.5', 'claude-haiku-5.5'],
+    ['gemini-3.8-flash', 'gemini-4-hydrogen'],
+    ['grok-4.6', 'grok-4.7'],
+    ['kimi-k3', 'kimi-k3.1-pro'],
+    ['mai-code-1.1-flash', 'mai-code-2-flash'],
   ])('rewrites a copilot flat row pinned to the retired %s to %s', (retired, successor) => {
     const stale = {
       ...baseRecord,
@@ -359,7 +366,7 @@ describe('settings.ai — retired claude-opus-4-7 migration', () => {
 
   it.each([
     ['opencode/deepseek-v4-flash-free', 'opencode/deepseek-v4.1-flash-free'],
-    ['opencode/longcat-2.5-preview-free', 'opencode/longcat-2.5-free'],
+    ['opencode/flint-40b-free', 'opencode/flint-v1.1-free'],
     ['opencode/mimo-v2.5-free', 'opencode/mimo-v2.6-flash-free'],
   ])('rewrites an opencode row pinned to the dropped free-tier %s to %s', (retired, successor) => {
     const stale = {

@@ -601,6 +601,19 @@ updating the recorded hash:
 
 **Model-bump audit log.**
 
+- **2026-12-21 — Claude Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Copilot December retirements, OpenCode free-tier
+  refresh.** Step 1: Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`; Haiku now climbs Sonnet 5.6 →
+  Opus 5.6. Rows on an older Sonnet or Opus keep their Opus 5.5 top, because Opus 5.6 needs 30-day data retention
+  and a built-in rung must not move a working zero-data-retention setup onto a model it can't run. Both ids got a
+  CLI-default-effort entry (`medium`). Codex gains `gpt-6.3-astra` (off the ladder, like every astra); the 5.6 ids
+  now climb straight to `gpt-6.2-sol`, since Codex switches 5.6 sol and terra off on 2026-12-23. Copilot de-lists
+  seven ids; `claude-haiku-4.5` was a ladder key and none was a destination, so the key went with the id and
+  `RETIRED_MODEL_REMAPS` moves persisted rows to GitHub's named successors. Fingerprints for the Claude, Codex and
+  Copilot catalogs were re-recorded after this walk. Step 2: the only `partial` rows are §14 and §18, the audit
+  mechanism itself; there are no `gap` rows. Step 3: no `applied` row was re-measured and none removed. Preset
+  efforts carry over from 5.5 unchanged: Anthropic's start point for Opus 5.6 and Sonnet 5.6 is `medium`, so the
+  `high` / `xhigh` deep-flow rows stay our judgment, and the effort sweep (`EVALS.md`) is still owed.
+
 - **2026-11-21 — Copilot 2026-11-16 retirements, GPT-6.2 on Codex and Copilot, Claude Fable 5.2, OpenCode
   free-tier refresh.** Step 1: Copilot de-lists `claude-opus-4.8`, `claude-opus-5` and `gpt-5.6-terra`; all
   three were Copilot ladder keys and none a destination, so the keys went with the ids and
