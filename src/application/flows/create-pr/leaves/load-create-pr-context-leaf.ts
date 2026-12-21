@@ -55,7 +55,8 @@ export const createLoadCreatePrContextLeaf = (deps: CreatePrDeps): Element<Creat
       },
     },
     input: (c) => c.input,
-    output: (c, o) => ({ ...c, sprint: o.sprint, tasks: o.tasks, headBranch: o.headBranch }),
+    // The branch `push-branch` resolved wins: a sprint without a pinned branch stores an empty one.
+    output: (c, o) => ({ ...c, sprint: o.sprint, tasks: o.tasks, headBranch: c.headBranch ?? o.headBranch }),
     label: 'Load PR context',
     internal: true,
   });

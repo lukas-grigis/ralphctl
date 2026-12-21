@@ -5,7 +5,7 @@
  * Exercises {@link createDistillStep} via the real close-sprint / review flows against a tmpdir,
  * a fake `InteractiveAiProvider`, an on-disk `WriteFile`, and a scripted `InteractivePrompt`.
  * Asserts the four distill-composition acceptance fences:
- *  - opt-in NO (`distillRequested === false`) → the inner `distill-gate` guard skips the body
+ *  - opt-in NO at the in-chain question → the inner `distill-gate` guard skips the body
  *    (no AI spawn, no file touch) AND the sprint still transitions to `done`.
  *  - opt-in YES → the distill step fires BEFORE the transition (trace order proves it).
  *  - the review-flow AUTO-DONE path (empty round → transition) fires the SAME sub-chain.
@@ -223,7 +223,7 @@ describe('createDistillStep composed into the close paths', () => {
       appendFile: append.fn,
       writeFile: createAtomicWriteFile(),
       progressFile: absolutePath(join(String(root.root), 'progress.md')),
-      distill: buildDistill({ ai: fakeInteractiveAi({ calls }) }),
+      distill: buildDistill({ ai: fakeInteractiveAi({ calls }), interactive: confirmAlways(false) }),
     });
     const runner = createRunner<CloseSprintCtx>({
       id: 'r-close-no',
@@ -256,7 +256,7 @@ describe('createDistillStep composed into the close paths', () => {
     const runner = createRunner<CloseSprintCtx>({
       id: 'r-close-yes',
       element: flow,
-      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: true },
+      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: false },
     });
     const started: string[] = [];
     runner.subscribe((e) => {
@@ -297,7 +297,7 @@ describe('createDistillStep composed into the close paths', () => {
     const runner = createRunner<CloseSprintCtx>({
       id: 'r-close-abort',
       element: flow,
-      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: true },
+      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: false },
     });
     await runner.start();
 
@@ -346,7 +346,7 @@ describe('createDistillStep composed into the close paths', () => {
     const runner = createRunner<CloseSprintCtx>({
       id: 'r-close-fail',
       element: flow,
-      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: true },
+      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: false },
     });
     await runner.start();
 
@@ -402,9 +402,8 @@ const reviewProvider: HeadlessAiProvider = {
 
 /**
  * Interactive prompt for the review flow: `askTextArea` drives the feedback round (an empty body
- * terminates → auto-done), while `askConfirm` answers the distill gate. The distill confirm runs
- * at LAUNCH time (not inside the chain), so inside the chain only `askTextArea` is consulted; we
- * still wire `askConfirm` so the per-tool distill confirm leaf resolves.
+ * terminates → auto-done). The distill question and the per-tool confirm go to the distill
+ * composition's own prompt, so `askConfirm` here only backs the blocked-task gate.
  */
 const reviewInteractive = (bodies: readonly string[], confirm: boolean): InteractivePrompt => {
   let i = 0;
@@ -458,12 +457,15 @@ describe('createDistillStep on the review auto-done path', () => {
     await root.cleanup();
   });
 
-  const distillFor = (ai: InteractiveAiProvider): { deps: DistillLearningsDeps; opts: DistillStepOpts } => ({
+  const distillFor = (
+    ai: InteractiveAiProvider,
+    interactive: InteractivePrompt = confirmAlways(true)
+  ): { deps: DistillLearningsDeps; opts: DistillStepOpts } => ({
     deps: {
       interactiveAiFor: () => ai,
       runInTerminal: passthroughRunInTerminal,
       templateLoader: createFsTemplateLoader(defaultTemplatesDir()),
-      interactive: confirmAlways(true),
+      interactive,
       writeFile: createAtomicWriteFile(),
       logger: recordingLogger().logger,
       clock: () => FIXED_NOW,
@@ -525,7 +527,7 @@ describe('createDistillStep on the review auto-done path', () => {
   it('auto-done path fires the SAME distill sub-chain before the transition; context file lands', async () => {
     const sprintRepo = inMemorySprintRepo(makeReviewSprint());
     const calls: InteractiveAiProviderInput[] = [];
-    // Empty first round → immediate termination → auto-done. distillRequested=true.
+    // Empty first round → immediate termination → auto-done, then the question is answered yes.
     const flow = buildReviewFlow(
       sprintRepo.repo,
       sprintRepo.current().id,
@@ -535,7 +537,7 @@ describe('createDistillStep on the review auto-done path', () => {
     const runner = createRunner<ReviewCtx>({
       id: 'r-review-distill-yes',
       element: flow,
-      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: true },
+      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: false },
     });
     await runner.start();
 
@@ -556,7 +558,7 @@ describe('createDistillStep on the review auto-done path', () => {
     const flow = buildReviewFlow(
       sprintRepo.repo,
       sprintRepo.current().id,
-      distillFor(fakeInteractiveAi({ calls })),
+      distillFor(fakeInteractiveAi({ calls }), confirmAlways(false)),
       reviewInteractive([], false)
     );
     const runner = createRunner<ReviewCtx>({
@@ -584,7 +586,7 @@ describe('createDistillStep on the review auto-done path', () => {
     const runner = createRunner<ReviewCtx>({
       id: 'r-review-distill-abort',
       element: flow,
-      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: true },
+      initialCtx: { sprintId: sprintRepo.current().id, distillRequested: false },
     });
     await runner.start();
 

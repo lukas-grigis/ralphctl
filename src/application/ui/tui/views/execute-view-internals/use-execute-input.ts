@@ -4,7 +4,8 @@
  * Hints adapt to three states:
  *   - running + cancel-scope picker open: `1 / 2 / esc` set
  *   - running, picker closed              : `c / D` set
- *   - not running                         : `↵ home · r re-run · g progress · u unblock`
+ *   - not running                         : `↵ home · r flows · space open task · g progress · u unblock`
+ *                                           (`r re-run` after a failed or stopped run)
  *
  * `u` (unblock) is advertised ONLY in the settled set: the Tasks panel's own `u` chord is a
  * no-op while a run is live (`TasksPanelHost` empties `blockedTaskIds` mid-run because
@@ -17,11 +18,11 @@
  *   - while running: `c` opens the cancel-scope picker (unless already open); `D` detaches
  *     to Home (router.reset, runner continues in background). `r` is deliberately inert here —
  *     a stray keystroke must not navigate off a live run.
- *   - when settled: Enter / Esc resets to Home. ALWAYS Home — never sprint-detail or a
+ *   - when settled: Enter / Esc resets to Home (Esc closes an open task card first). ALWAYS Home — never sprint-detail or a
  *     stack pop. A finished flow (refine / plan / implement / …) drops the user back on the
  *     Home card with their own project/sprint selection intact. Browsing a run must not
  *     decide where the user "is".
- *   - when settled: `r` resets to Flows. It overlaps the global `n` on destination only —
+ *   - when settled: `r` resets to Home with Flows on top, so `esc` leads back to Home. It overlaps the global `n` on destination only —
  *     `n` PUSHES, leaving the dead run on the stack for `esc` to fall back into, whereas the
  *     reset drops it. Flows then re-evaluates every launch trigger against the sprint's
  *     CURRENT status, so a sprint that moved review → done during the run offers create-pr
@@ -45,7 +46,13 @@ interface UseExecuteInputDeps {
   readonly cancelScopeOpen: boolean;
   readonly setCancelScopeOpen: (open: boolean) => void;
   readonly modalOpen: boolean;
+  /** True while an open task card owns `esc`. */
+  readonly escapeClaimed: boolean;
   readonly router: RouterApi;
+  /** The run completed: `r` then means "what's next", not "try again". */
+  readonly succeeded: boolean;
+  /** Gates the settled `space open task` hint. */
+  readonly hasTasks: boolean;
   /** Gates the `g progress` hint — with no pinned sprint the global chord is a no-op. */
   readonly hasPinnedSprint: boolean;
   /** Gates the `v evaluation` hint — the chord no-ops until some task has recorded a verdict. */
@@ -65,7 +72,10 @@ export const useExecuteInput = ({
   cancelScopeOpen,
   setCancelScopeOpen,
   modalOpen,
+  escapeClaimed,
   router,
+  succeeded,
+  hasTasks,
   hasPinnedSprint,
   hasEvaluation,
   hasBlockedTask = false,
@@ -87,7 +97,8 @@ export const useExecuteInput = ({
           ]
       : [
           { keys: '↵', label: 'home' },
-          { keys: 'r', label: 're-run' },
+          { keys: 'r', label: succeeded ? 'flows' : 're-run' },
+          { keys: 'space', label: escapeClaimed ? 'close task' : 'open task', enabledWhen: hasTasks },
           { keys: 'g', label: 'progress', enabledWhen: hasPinnedSprint },
           { keys: 'v', label: 'evaluation', enabledWhen: hasEvaluation },
           // Settled only — see `hasBlockedTask`'s doc for why running never shows this.
@@ -100,10 +111,13 @@ export const useExecuteInput = ({
     if (!isRunning) {
       // Settled run: land on Home, whatever the route stack looks like. The global selection
       // is untouched, so Home renders the user's own project/sprint card.
-      if (key.return || key.escape) router.reset({ id: 'home' });
+      if (key.return || (key.escape && !escapeClaimed)) router.reset({ id: 'home' });
       // Reset (not push) — see the header note: the dead run leaves the stack and Flows
       // re-checks every trigger against the sprint's current status.
-      if (input === 'r') router.reset({ id: 'flows' });
+      if (input === 'r') {
+        router.reset({ id: 'home' });
+        router.push({ id: 'flows' });
+      }
       return;
     }
     if (input === 'c' && !cancelScopeOpen) setCancelScopeOpen(true);

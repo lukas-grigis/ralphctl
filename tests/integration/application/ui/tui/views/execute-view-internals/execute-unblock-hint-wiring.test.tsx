@@ -64,8 +64,8 @@ const depsWithTasks = (tasks: readonly Task[], sprint: Sprint = makeReviewSprint
     },
   }) as unknown as AppDeps;
 
-/** The footer hint strip — identified by `re-run`, which only the settled hint set publishes. */
-const hintStrip = (frame: string): string => frame.split('\n').find((line) => line.includes('re-run')) ?? '';
+/** The footer hint strip — identified by `r flows`, which only the settled hint set publishes. */
+const hintStrip = (frame: string): string => frame.split('\n').find((line) => line.includes('r flows')) ?? '';
 
 const renderSettled = async (sessionId: string, tasks: readonly Task[], sprint: Sprint = makeReviewSprint()) => {
   const sessions = createSessionManager();
@@ -83,7 +83,7 @@ const renderSettled = async (sessionId: string, tasks: readonly Task[], sprint: 
     initial: { id: 'execute', props: { sessionId } },
     sessions,
   });
-  await waitForViewReady(result, (f) => f.includes('re-run'));
+  await waitForViewReady(result, (f) => f.includes('r flows'));
   return result;
 };
 
@@ -97,7 +97,7 @@ describe('ExecuteView — settled-run `u unblock` hint wiring', () => {
 
     const strip = hintStrip(result.lastFrame() ?? '');
     expect(strip).toContain('home');
-    expect(strip).toContain('re-run');
+    expect(strip).toContain('r flows');
     expect(strip).toContain('unblock');
   });
 

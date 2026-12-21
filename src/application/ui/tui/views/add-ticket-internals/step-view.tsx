@@ -7,15 +7,27 @@
 
 import React from 'react';
 import { Box, Text } from 'ink';
+import type { Choice } from '@src/business/interactive/prompt.ts';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { TextPrompt } from '@src/application/ui/tui/prompts/text-prompt.tsx';
 import { TextAreaPrompt } from '@src/application/ui/tui/prompts/text-area-prompt.tsx';
 import { ConfirmPrompt } from '@src/application/ui/tui/prompts/confirm-prompt.tsx';
+import { SelectPrompt } from '@src/application/ui/tui/prompts/select-prompt.tsx';
+import { usePromptInput } from '@src/application/ui/tui/prompts/use-prompt-input.ts';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import type { IssueFetcher } from '@src/business/scm/issue-fetcher.ts';
-import { backStep, type Step, type TicketDraft } from '@src/application/ui/tui/views/add-ticket-internals/types.ts';
+import {
+  applyIssue,
+  backStep,
+  leaveStart,
+  START,
+  startText,
+  type Step,
+  submitStart,
+  type TicketDraft,
+} from '@src/application/ui/tui/views/add-ticket-internals/types.ts';
 import { ReviewScrollableDescription } from '@src/application/ui/tui/views/add-ticket-internals/review-scrollable-description.tsx';
 
 interface StepViewProps {
@@ -25,292 +37,325 @@ interface StepViewProps {
   readonly onSubmit: (s: TicketDraft) => Promise<void>;
 }
 
-/** Shared context every per-step renderer below needs: how to step back (or cancel on the first
- *  step) and the label esc should carry in the prompt's own footer hint. */
-interface StepRenderCtx {
-  readonly onChange: (next: Step) => void;
-  readonly cancelOrBack: () => void;
-  readonly escLabel: string;
-}
+type StepOf<K extends Step['kind']> = Extract<Step, { kind: K }>;
 
-const renderLinkStep = (ctx: StepRenderCtx): React.JSX.Element => (
+const startProblem = (value: string): string | undefined =>
+  value.trim().length === 0 ? 'Type what you want built, or paste an issue link.' : undefined;
+
+const titleProblem = (value: string): string | undefined =>
+  value.trim().length === 0 ? 'Title is required.' : undefined;
+
+const StartStep = ({
+  step,
+  onChange,
+  onCancel,
+}: Pick<StepViewProps, 'onChange' | 'onCancel'> & { readonly step: StepOf<'start'> }): React.JSX.Element => (
   <TextPrompt
-    key="link"
-    message="Issue link (GitHub/GitLab URL — ↵ to skip)"
-    escLabel={ctx.escLabel}
-    onSubmit={(value) => {
-      const trimmed = value.trim();
-      if (trimmed.length === 0) {
-        ctx.onChange({ kind: 'title', link: '', titleInitial: '', descriptionInitial: '' });
-        return;
-      }
-      ctx.onChange({ kind: 'fetching', link: trimmed });
+    message="What do you want built? (or paste an issue link)"
+    initial={startText(step.draft)}
+    validate={startProblem}
+    onSubmit={(value) => onChange(submitStart(step.draft, value))}
+    onCancel={(value) => {
+      const discard = leaveStart(step.draft, value);
+      if (discard === undefined) onCancel();
+      else onChange(discard);
     }}
-    onCancel={ctx.cancelOrBack}
   />
 );
 
-const renderFetchingStep = (step: Extract<Step, { kind: 'fetching' }>): React.JSX.Element => (
-  <Spinner label={`fetching ${step.link}…`} />
+const DiscardStep = ({ onBack, onCancel }: { readonly onBack: () => void; readonly onCancel: () => void }) => (
+  <ConfirmPrompt
+    message="Leave without adding this ticket? What you typed will be lost."
+    defaultYes={false}
+    escLabel="back"
+    onSubmit={(value) => (value ? onCancel() : onBack())}
+    onCancel={onBack}
+  />
 );
 
-const renderFetchFailedStep = (
-  step: Extract<Step, { kind: 'fetch-failed' }>,
-  ctx: StepRenderCtx
-): React.JSX.Element => (
+const FetchingStep = ({ link, onBack }: { readonly link: string; readonly onBack: () => void }): React.JSX.Element => {
+  // No prompt is mounted while the issue loads, so Esc needs a listener of its own.
+  usePromptInput((_input, key) => {
+    if (key.escape) onBack();
+  });
+  return (
+    <Box flexDirection="column">
+      <Spinner label={`Getting ${link}…`} />
+      <Box paddingX={spacing.indent}>
+        <Text dimColor>esc back</Text>
+      </Box>
+    </Box>
+  );
+};
+
+const FetchFailedStep = ({
+  step,
+  onChange,
+  onBack,
+}: {
+  readonly step: StepOf<'fetch-failed'>;
+  readonly onChange: StepViewProps['onChange'];
+  readonly onBack: () => void;
+}): React.JSX.Element => (
   <Box flexDirection="column" paddingX={spacing.indent}>
-    <Text color={inkColors.warning}>! fetch failed: {step.reason}</Text>
-    <Text dimColor>Falling back to manual entry — the URL is preserved on the link field.</Text>
+    <Text color={inkColors.warning}>
+      {glyphs.warningGlyph} Couldn&apos;t get that issue: {step.reason}
+    </Text>
+    <Text dimColor>You can write the ticket yourself. The link stays on it.</Text>
     <Box marginTop={spacing.section}>
       <ConfirmPrompt
-        message="Continue with manual entry?"
-        onSubmit={(value) => {
-          if (value) {
-            ctx.onChange({
-              kind: 'title',
-              link: step.link,
-              titleInitial: '',
-              descriptionInitial: '',
-            });
-          } else {
-            ctx.cancelOrBack();
-          }
-        }}
-        onCancel={ctx.cancelOrBack}
+        message="Write it yourself?"
+        escLabel="back"
+        onSubmit={(value) => (value ? onChange({ kind: 'title', draft: step.draft }) : onBack())}
+        onCancel={onBack}
       />
     </Box>
   </Box>
 );
 
-const renderTitleStep = (step: Extract<Step, { kind: 'title' }>, ctx: StepRenderCtx): React.JSX.Element => (
+const TitleStep = ({
+  draft,
+  onChange,
+}: {
+  readonly draft: TicketDraft;
+  readonly onChange: StepViewProps['onChange'];
+}): React.JSX.Element => (
   <TextPrompt
-    key="title"
     message="Title"
-    initial={step.titleInitial}
-    escLabel={ctx.escLabel}
-    onSubmit={(value) => {
-      const trimmed = value.trim();
-      if (trimmed.length === 0) return;
-      ctx.onChange({
-        kind: 'description',
-        link: step.link,
-        title: trimmed,
-        descriptionInitial: step.descriptionInitial,
-      });
-    }}
-    onCancel={ctx.cancelOrBack}
+    initial={draft.title}
+    escLabel="back"
+    validate={titleProblem}
+    onSubmit={(value) => onChange({ kind: 'description', draft: { ...draft, title: value.trim() } })}
+    onCancel={(value) => onChange({ kind: 'start', draft: { ...draft, title: value } })}
   />
 );
 
-const renderDescriptionStep = (step: Extract<Step, { kind: 'description' }>, ctx: StepRenderCtx): React.JSX.Element => (
+const DescriptionStep = ({
+  step,
+  onChange,
+  onBack,
+}: {
+  readonly step: StepOf<'description'>;
+  readonly onChange: StepViewProps['onChange'];
+  readonly onBack: (step: Step) => void;
+}): React.JSX.Element => (
   <TextAreaPrompt
-    key="description"
-    message="Description"
-    initial={step.descriptionInitial}
-    escLabel={ctx.escLabel}
-    onSubmit={(value) => {
-      const trimmed = value.trim();
-      if (trimmed.length === 0) return;
-      ctx.onChange({
-        kind: 'confirm',
-        link: step.link,
-        title: step.title,
-        description: value,
-      });
-    }}
-    onCancel={ctx.cancelOrBack}
+    message="Description (optional)"
+    hint="Rough is fine. Refine asks you questions about it later."
+    initial={step.draft.description}
+    escLabel="back"
+    onSubmit={(value) => onChange({ kind: 'confirm', draft: { ...step.draft, description: value } })}
+    onCancel={(value) => onBack({ kind: 'description', draft: { ...step.draft, description: value } })}
   />
 );
 
-const renderConfirmStep = (
-  step: Extract<Step, { kind: 'confirm' }>,
-  ctx: StepRenderCtx,
-  onSubmit: StepViewProps['onSubmit']
-): React.JSX.Element => {
-  const descTrim = step.description.trim();
-  const linkTrim = step.link.trim();
+type SaveFailedChoice = 'retry' | 'edit' | 'leave';
+
+const SAVE_FAILED_CHOICES: ReadonlyArray<Choice<SaveFailedChoice>> = [
+  { label: 'Try again', value: 'retry' },
+  { label: 'Edit the ticket', value: 'edit' },
+  { label: 'Leave without saving', value: 'leave' },
+];
+
+/** The save-failed line and three-way choice need this many more rows than the plain Yes / No. */
+const SAVE_FAILED_EXTRA_ROWS = 4;
+
+const ReviewCard = ({
+  draft,
+  extraRows,
+}: {
+  readonly draft: TicketDraft;
+  readonly extraRows: number;
+}): React.JSX.Element => {
+  const description = draft.description.trim();
   return (
-    <Box flexDirection="column">
-      <Card title="Review ticket" tone="info">
-        <Box flexDirection="column" paddingX={spacing.indent}>
-          <FieldList
-            fields={[
-              { label: 'Title', value: <Text bold>{step.title}</Text> },
-              { label: 'Description', value: <ReviewScrollableDescription text={descTrim} /> },
-              {
-                label: 'Link',
-                value:
-                  linkTrim.length > 0 ? (
-                    <Text dimColor>{linkTrim}</Text>
-                  ) : (
-                    <Text dimColor italic>
-                      (skipped)
-                    </Text>
-                  ),
-              },
-            ]}
+    <Card title="Review ticket" tone="info">
+      <Box flexDirection="column" paddingX={spacing.indent}>
+        <FieldList
+          fields={[
+            { label: 'Title', value: <Text bold>{draft.title}</Text> },
+            {
+              label: 'Description',
+              value:
+                description.length > 0 ? (
+                  <ReviewScrollableDescription text={description} extraRows={extraRows} />
+                ) : (
+                  <Text dimColor>none yet, Refine will ask you</Text>
+                ),
+            },
+            ...(draft.link.length > 0 ? [{ label: 'Link', value: <Text dimColor>{draft.link}</Text> }] : []),
+          ]}
+        />
+      </Box>
+    </Card>
+  );
+};
+
+const ConfirmStep = ({
+  step,
+  onBack,
+  onCancel,
+  onSubmit,
+}: {
+  readonly step: StepOf<'confirm'>;
+  readonly onBack: () => void;
+  readonly onCancel: () => void;
+  readonly onSubmit: StepViewProps['onSubmit'];
+}): React.JSX.Element => {
+  if (step.problem === undefined) {
+    return (
+      <Box flexDirection="column">
+        <ReviewCard draft={step.draft} extraRows={0} />
+        <Box marginTop={spacing.section}>
+          <ConfirmPrompt
+            message="Add this ticket?"
+            escLabel="back"
+            onSubmit={(value) => (value ? void onSubmit(step.draft) : onBack())}
+            onCancel={onBack}
           />
         </Box>
-      </Card>
-      <Box marginTop={spacing.section}>
-        <ConfirmPrompt
-          message="Add this ticket?"
-          onSubmit={(value) => {
-            if (value) void onSubmit(step);
-            else ctx.cancelOrBack();
-          }}
-          onCancel={ctx.cancelOrBack}
+      </Box>
+    );
+  }
+  const choose = (choice: unknown): void => {
+    if (choice === 'retry') void onSubmit(step.draft);
+    else if (choice === 'edit') onBack();
+    else onCancel();
+  };
+  return (
+    <Box flexDirection="column">
+      <ReviewCard draft={step.draft} extraRows={SAVE_FAILED_EXTRA_ROWS} />
+      <Box flexDirection="column" marginTop={spacing.section}>
+        <Box paddingX={spacing.indent}>
+          <Text color={inkColors.error}>
+            {glyphs.cross} Couldn&apos;t save the ticket: {step.problem}
+          </Text>
+        </Box>
+        <SelectPrompt
+          message="Nothing is lost. What now?"
+          options={SAVE_FAILED_CHOICES}
+          escLabel="edit"
+          onSubmit={choose}
+          onCancel={onBack}
         />
       </Box>
     </Box>
   );
 };
 
-const renderAskCreateStep = (
-  step: Extract<Step, { kind: 'ask-create' }>,
-  ctx: StepRenderCtx,
-  onSubmit: StepViewProps['onSubmit']
-): React.JSX.Element => (
-  <Box flexDirection="column" paddingX={spacing.indent}>
+const AskCreateStep = ({
+  draft,
+  onBack,
+  onSubmit,
+}: {
+  readonly draft: TicketDraft;
+  readonly onBack: () => void;
+  readonly onSubmit: StepViewProps['onSubmit'];
+}): React.JSX.Element => (
+  <ConfirmPrompt
+    message="Create a tracker issue?"
+    defaultYes={false}
+    escLabel="back"
+    onSubmit={(value) => void onSubmit({ ...draft, createTrackerIssue: value })}
+    onCancel={onBack}
+  />
+);
+
+/** The wizard claims the prompt channel, so both endings own their exit through this confirm. */
+const AddAnotherPrompt = ({ onChange, onCancel }: Pick<StepViewProps, 'onChange' | 'onCancel'>): React.JSX.Element => (
+  <Box marginTop={spacing.section}>
     <ConfirmPrompt
-      message="Create a tracker issue?"
-      defaultYes={false}
-      onSubmit={(value) => {
-        void onSubmit({ ...step, createTrackerIssue: value });
-      }}
-      onCancel={ctx.cancelOrBack}
+      message="Add another ticket?"
+      escLabel="done"
+      onSubmit={(value) => (value ? onChange(START) : onCancel())}
+      onCancel={onCancel}
     />
   </Box>
 );
 
-const renderSavingStep = (): React.JSX.Element => <Spinner label="saving sprint…" />;
-
-const renderAddedStep = (
-  step: Extract<Step, { kind: 'added' }>,
-  onChange: StepViewProps['onChange'],
-  onCancel: StepViewProps['onCancel']
-): React.JSX.Element => {
-  const plural = step.count === 1 ? 'ticket' : 'tickets';
-  return (
-    <Box flexDirection="column" paddingX={spacing.indent}>
-      <Text color={inkColors.success}>
-        {glyphs.check} added &quot;{step.title}&quot; — {step.count} {plural} added this session
-      </Text>
-      <Box marginTop={spacing.section}>
-        <ConfirmPrompt
-          message="Add another ticket?"
-          onSubmit={(value) => {
-            if (value) onChange({ kind: 'link' });
-            else onCancel();
-          }}
-          onCancel={onCancel}
-        />
-      </Box>
-    </Box>
-  );
-};
-
-/**
- * Failed save — nothing was written. The wizard claims the prompt channel, so the global Esc
- * never reaches the router here; the confirm owns the exit instead of leaving a dead end.
- */
-const renderErrorStep = (
-  step: Extract<Step, { kind: 'error' }>,
-  onChange: StepViewProps['onChange'],
-  onCancel: StepViewProps['onCancel']
-): React.JSX.Element => (
+const AddedStep = ({
+  step,
+  children,
+}: {
+  readonly step: StepOf<'added'>;
+  readonly children: React.ReactNode;
+}): React.JSX.Element => (
   <Box flexDirection="column" paddingX={spacing.indent}>
-    <Text color={inkColors.error}>
-      {glyphs.cross} {step.message}
+    <Text color={inkColors.success}>
+      {glyphs.check} added &quot;{step.title}&quot; {glyphs.inlineDot} {step.count}{' '}
+      {step.count === 1 ? 'ticket' : 'tickets'} added this session
     </Text>
-    <Text dimColor>Nothing was saved.</Text>
-    <Box marginTop={spacing.section}>
-      <ConfirmPrompt
-        message="Start over with a new ticket?"
-        onSubmit={(value) => {
-          if (value) onChange({ kind: 'link' });
-          else onCancel();
-        }}
-        onCancel={onCancel}
-      />
-    </Box>
+    {children}
   </Box>
 );
 
-/** Tracker step failed after the local save — same confirm-owned exit as the `added` step. */
-const renderCreateFailedStep = (
-  step: Extract<Step, { kind: 'create-failed' }>,
-  onChange: StepViewProps['onChange'],
-  onCancel: StepViewProps['onCancel']
-): React.JSX.Element => (
+/** The tracker step failed after the local save. */
+const CreateFailedStep = ({
+  step,
+  children,
+}: {
+  readonly step: StepOf<'create-failed'>;
+  readonly children: React.ReactNode;
+}): React.JSX.Element => (
   <Box flexDirection="column" paddingX={spacing.indent}>
     <Text color={inkColors.error}>
       {glyphs.cross} {step.message}
     </Text>
     <Text dimColor>{step.hint}</Text>
-    <Box marginTop={spacing.section}>
-      <ConfirmPrompt
-        message="Add another ticket?"
-        onSubmit={(value) => {
-          if (value) onChange({ kind: 'link' });
-          else onCancel();
-        }}
-        onCancel={onCancel}
-      />
-    </Box>
+    {children}
   </Box>
 );
 
+/** Each step is its own component type, so moving between two text steps never shares a buffer. */
 export const StepView = ({ step, onChange, onCancel, onSubmit }: StepViewProps): React.JSX.Element => {
-  // Per-step `key` so each TextPrompt is a fresh instance — otherwise React's reconciliation
-  // preserves the previous step's buffer at the same tree position. Esc on a non-first step
-  // steps back instead of exiting the wizard.
-  const prev = backStep(step);
-  const cancelOrBack = prev !== undefined ? (): void => onChange(prev) : onCancel;
-  const escLabel = prev !== undefined ? 'back' : 'cancel';
-  const ctx: StepRenderCtx = { onChange, cancelOrBack, escLabel };
+  const backFrom = (from: Step): void => {
+    const prev = backStep(from);
+    if (prev === undefined) onCancel();
+    else onChange(prev);
+  };
+  const onBack = (): void => backFrom(step);
   switch (step.kind) {
-    case 'link':
-      return renderLinkStep(ctx);
+    case 'start':
+      return <StartStep step={step} onChange={onChange} onCancel={onCancel} />;
+    case 'discard':
+      return <DiscardStep onBack={onBack} onCancel={onCancel} />;
     case 'fetching':
-      return renderFetchingStep(step);
+      return <FetchingStep link={step.draft.link} onBack={onBack} />;
     case 'fetch-failed':
-      return renderFetchFailedStep(step, ctx);
+      return <FetchFailedStep step={step} onChange={onChange} onBack={onBack} />;
     case 'title':
-      return renderTitleStep(step, ctx);
+      return <TitleStep draft={step.draft} onChange={onChange} />;
     case 'description':
-      return renderDescriptionStep(step, ctx);
+      return <DescriptionStep step={step} onChange={onChange} onBack={backFrom} />;
     case 'confirm':
-      return renderConfirmStep(step, ctx, onSubmit);
+      return <ConfirmStep step={step} onBack={onBack} onCancel={onCancel} onSubmit={onSubmit} />;
     case 'ask-create':
-      return renderAskCreateStep(step, ctx, onSubmit);
+      return <AskCreateStep draft={step.draft} onBack={onBack} onSubmit={onSubmit} />;
     case 'saving':
-      return renderSavingStep();
+      return <Spinner label="Saving ticket…" />;
     case 'added':
-      return renderAddedStep(step, onChange, onCancel);
-    case 'error':
-      return renderErrorStep(step, onChange, onCancel);
+      return (
+        <AddedStep step={step}>
+          <AddAnotherPrompt onChange={onChange} onCancel={onCancel} />
+        </AddedStep>
+      );
     case 'create-failed':
-      return renderCreateFailedStep(step, onChange, onCancel);
+      return (
+        <CreateFailedStep step={step}>
+          <AddAnotherPrompt onChange={onChange} onCancel={onCancel} />
+        </CreateFailedStep>
+      );
   }
 };
 
 /**
- * Fetch the issue at `url` and map the result onto the next wizard step. Mirrors the chain-
- * side `fetchPrefill`: `ok(issue)` becomes a `title` step with prefill; `ok(null)` and
- * `Result.error` both become a `fetch-failed` ack screen with a short reason. The URL is
- * always preserved on the eventual `link` field so the user never loses what they typed.
+ * Fetch the linked issue and map the result onto the next wizard step: an issue becomes a `title`
+ * step with its text filled in; `ok(null)` and `Result.error` become a `fetch-failed` step that
+ * keeps the draft, link included.
  */
-export const runFetch = async (fetcher: IssueFetcher, url: string): Promise<Step> => {
-  const result = await fetcher(url);
-  if (result.ok && result.value !== null) {
-    return {
-      kind: 'title',
-      link: result.value.url.length > 0 ? result.value.url : url,
-      titleInitial: result.value.title,
-      descriptionInitial: result.value.body,
-    };
-  }
-  const reason = !result.ok ? result.error.message : 'URL not recognised or issue not accessible.';
-  return { kind: 'fetch-failed', link: url, reason };
+export const runFetch = async (fetcher: IssueFetcher, draft: TicketDraft): Promise<Step> => {
+  const result = await fetcher(draft.link);
+  if (result.ok && result.value !== null) return { kind: 'title', draft: applyIssue(draft, result.value) };
+  const reason = !result.ok ? result.error.message : 'not an issue page, or you have no access to it.';
+  return { kind: 'fetch-failed', draft, reason };
 };

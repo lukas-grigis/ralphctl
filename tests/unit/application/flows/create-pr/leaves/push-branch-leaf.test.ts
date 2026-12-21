@@ -6,7 +6,11 @@ import {
   type GitRunOptions,
   type GitRunResult,
 } from '@src/integration/io/git-runner.ts';
-import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
+import {
+  createSprintExecution,
+  setExecutionBranch,
+  type SprintExecution,
+} from '@src/domain/entity/sprint-execution.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { PullRequestCreator } from '@src/business/scm/pull-request-creator.ts';
 import type { FindTasksBySprintId } from '@src/domain/repository/task/find-tasks-by-sprint-id.ts';
@@ -22,6 +26,7 @@ import { emptySkillSource, noopSkillsAdapter } from '@tests/fixtures/skills-fake
 import type { CreatePrDeps } from '@src/application/flows/create-pr/deps.ts';
 import type { HeadlessAiProvider } from '@src/integration/ai/providers/_engine/headless-ai-provider.ts';
 import type { TemplateLoader } from '@src/integration/ai/prompts/_engine/template-loader.ts';
+import { generateBranchName } from '@src/integration/io/branch-name.ts';
 import { inMemoryExecutionRepo } from '@tests/fixtures/in-memory-repos.ts';
 
 const CWD = absolutePath('/tmp/repo');
@@ -81,9 +86,10 @@ const stubCreatePrDeps = (overrides: {
   runner: GitRunner;
   eventBus?: ReturnType<typeof createInMemoryEventBus>;
   sprint?: Sprint;
+  execution?: SprintExecution;
 }): CreatePrDeps => ({
   sprintRepo: sprintRepoFor(overrides.sprint ?? sprint),
-  sprintExecutionRepo: inMemoryExecutionRepo(execution).repo,
+  sprintExecutionRepo: inMemoryExecutionRepo(overrides.execution ?? execution).repo,
   taskRepo: stubTaskRepo(),
   pullRequestCreator: stubPullRequestCreator,
   gitRunner: overrides.runner,
@@ -279,5 +285,49 @@ describe('push-branch-leaf', () => {
     expect(await messageFor('error: Permission denied (os error 13)\nerror: failed to push some refs')).not.toContain(
       'credential helper'
     );
+  });
+});
+
+describe('push-branch-leaf — a sprint that stayed on the current branch', () => {
+  const stayed = setExecutionBranch(createSprintExecution({ sprintId: sprint.id }), '');
+  const gitOn = (branch: string): ReturnType<typeof scriptedGitRunner> =>
+    scriptedGitRunner([
+      { args: ['rev-parse'], result: Result.ok({ stdout: `${branch}\n`, stderr: '', exitCode: 0 }) },
+      { args: ['push'], result: Result.ok({ stdout: '', stderr: '', exitCode: 0 }) },
+    ]);
+
+  it('pushes the checked-out branch and hands it to the later steps', async () => {
+    const { runner, calls } = gitOn('feature/x');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toEqual(['push', '-u', 'origin', 'feature/x']);
+    expect(out.ok && out.value.ctx.headBranch).toBe('feature/x');
+  });
+
+  it('refuses the base branch before any push, with a command that fixes it', async () => {
+    const { runner, calls } = gitOn('main');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toBeUndefined();
+    const message = out.ok ? '' : out.error.error.message;
+    expect(message).toContain('on main');
+    expect(message).toContain(`git switch -c ${generateBranchName(String(sprint.slug), String(sprint.id))}`);
+    expect(message).toContain(String(CWD));
+  });
+
+  it('judges the base branch the caller asked for, not a fixed one', async () => {
+    const { runner } = gitOn('develop');
+    const leaf = createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed }));
+
+    expect((await leaf.execute(baseCtx)).ok).toBe(true);
+    expect((await leaf.execute({ input: { ...baseCtx.input, base: 'develop' } })).ok).toBe(false);
+  });
+
+  it('refuses a detached HEAD instead of pushing a ref called HEAD', async () => {
+    const { runner, calls } = gitOn('HEAD');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toBeUndefined();
+    expect(!out.ok && out.error.error.message).toContain('git switch -c');
   });
 });

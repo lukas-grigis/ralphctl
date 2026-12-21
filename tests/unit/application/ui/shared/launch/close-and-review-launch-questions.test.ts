@@ -1,31 +1,7 @@
 /**
- * Abort-safety of the distill confirm gate in `launchCloseSprint` and `launchReview`.
- *
- * Both launchers gate on an `askConfirm` result before creating a runner:
- *
- *   const distillConfirm = await deps.interactive.askConfirm({ message: '…' });
- *   if (!distillConfirm.ok) return { ok: false, reason: 'Cancelled.' };
- *
- * These tests pin three behaviours per launcher:
- *
- *  1. CANCEL — distill confirm returns `Result.error(AbortError)` →
- *     `{ ok: false, reason: 'Cancelled.' }`, no runner created, no sprint transition.
- *     This is the load-bearing test: removing or inverting the `if (!distillConfirm.ok)` guard
- *     makes it fail.
- *
- *  2. NO (opt-out) — distill confirm returns `Result.ok(false)` →
- *     launch proceeds with `distillRequested: false` (the in-chain guard skips the distill body).
- *
- *  3. YES (opt-in) — distill confirm returns `Result.ok(true)` →
- *     launch proceeds with `distillRequested: true`.
- *
- * For close-sprint, the FIRST confirm (the irreversible "close the sprint?" guard) must also be
- * driven to `ok(true)` so the test reaches the distill confirm. These tests only assert the
- * distill-gate path; the close/review flow execution is not started (the returned runner is not
- * run, so no chain leaves execute).
- *
- * The non-cancel cases assert `result.ok === true` (runner was created). That assertion is
- * sufficient here — the chain behaviour is covered by the e2e flow tests.
+ * What `launchCloseSprint` and `launchReview` ask before a runner exists. Closing is terminal, so it
+ * keeps one confirm; a review starts straight away. The question about saving learnings belongs to
+ * the end of both chains, so a scripted prompt with no answers left throws when a launcher asks it.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -83,42 +59,42 @@ const scriptedConfirm = (responses: ReadonlyArray<() => Result<boolean, DomainEr
       return fn();
     },
     async askText(): Promise<never> {
-      throw new Error('scriptedConfirm: askText not used in distill-confirm tests');
+      throw new Error('scriptedConfirm: askText not used in these tests');
     },
     async askTextArea(): Promise<never> {
-      throw new Error('scriptedConfirm: askTextArea not used in distill-confirm tests');
+      throw new Error('scriptedConfirm: askTextArea not used in these tests');
     },
     async askChoice(): Promise<never> {
-      throw new Error('scriptedConfirm: askChoice not used in distill-confirm tests');
+      throw new Error('scriptedConfirm: askChoice not used in these tests');
     },
     async askMultiChoice(): Promise<never> {
-      throw new Error('scriptedConfirm: askMultiChoice not used in distill-confirm tests');
+      throw new Error('scriptedConfirm: askMultiChoice not used in these tests');
     },
   };
 };
 
 const abort = (): Result<boolean, DomainError> =>
-  Result.error(new AbortError({ elementName: 'distill-confirm-test', reason: 'user pressed Ctrl+C' }));
+  Result.error(new AbortError({ elementName: 'launch-questions-test', reason: 'user pressed Ctrl+C' }));
 const yes = (): Result<boolean, DomainError> => Result.ok(true);
 const no = (): Result<boolean, DomainError> => Result.ok(false);
 
 /** Identity bridge — no event bus needed for launcher-unit tests. */
 const identityBridge = <T>(runner: Runner<T>): Runner<T> => runner;
 
-const FAKE_DATA_ROOT = absolutePath('/tmp/ralphctl-distill-confirm-test/data');
-const FAKE_LOCKS_ROOT = absolutePath('/tmp/ralphctl-distill-confirm-test/state/locks');
-const FAKE_MEMORY_ROOT = absolutePath('/tmp/ralphctl-distill-confirm-test/data/memory');
+const FAKE_DATA_ROOT = absolutePath('/tmp/ralphctl-launch-questions-test/data');
+const FAKE_LOCKS_ROOT = absolutePath('/tmp/ralphctl-launch-questions-test/state/locks');
+const FAKE_MEMORY_ROOT = absolutePath('/tmp/ralphctl-launch-questions-test/data/memory');
 
 const STUB_STORAGE = {
   dataRoot: FAKE_DATA_ROOT,
   locksRoot: FAKE_LOCKS_ROOT,
   memoryRoot: FAKE_MEMORY_ROOT,
-  appRoot: absolutePath('/tmp/ralphctl-distill-confirm-test'),
-  configRoot: absolutePath('/tmp/ralphctl-distill-confirm-test/config'),
-  stateRoot: absolutePath('/tmp/ralphctl-distill-confirm-test/state'),
-  runsRoot: absolutePath('/tmp/ralphctl-distill-confirm-test/data/runs'),
-  operatorSkillsRoot: absolutePath('/tmp/ralphctl-distill-confirm-test/skills'),
-  operatorAgentDefinitionsRoot: absolutePath('/tmp/ralphctl-distill-confirm-test/agents'),
+  appRoot: absolutePath('/tmp/ralphctl-launch-questions-test'),
+  configRoot: absolutePath('/tmp/ralphctl-launch-questions-test/config'),
+  stateRoot: absolutePath('/tmp/ralphctl-launch-questions-test/state'),
+  runsRoot: absolutePath('/tmp/ralphctl-launch-questions-test/data/runs'),
+  operatorSkillsRoot: absolutePath('/tmp/ralphctl-launch-questions-test/skills'),
+  operatorAgentDefinitionsRoot: absolutePath('/tmp/ralphctl-launch-questions-test/agents'),
 };
 
 /** No-op append — review and close-sprint both thread this port into the flow factory. */
@@ -238,122 +214,45 @@ const buildCtx = (interactive: InteractivePrompt, snapshot: AppStateSnapshot): L
   };
 };
 
-// ---------------------------------------------------------------------------
-// launchCloseSprint — distill confirm gate
-// ---------------------------------------------------------------------------
-
-describe('launchCloseSprint — distill confirm gate', () => {
-  it('returns Cancelled when distill confirm is aborted via Ctrl+C (AbortError) — cancel path', async () => {
-    // close-sprint has TWO confirms: first the irreversible close guard, then the distill prompt.
-    // Drive the first to `ok(true)` so we reach the distill confirm, then abort there.
-    const interactive = scriptedConfirm([yes, abort]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchCloseSprint(ctx);
-
-    // The load-bearing assertion: this FAILS if `if (!distillConfirm.ok) return { ok: false, … }`
-    // is removed or the condition is inverted.
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toBe('Cancelled.');
-  });
-
-  it('returns ok runner when distill confirm is deliberately declined (Result.ok(false))', async () => {
-    // "No" to distill → distillRequested: false → launch proceeds, runner returned, no cancel.
-    const interactive = scriptedConfirm([yes, no]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchCloseSprint(ctx);
-
-    // No cancel — a runner is returned. We do not start it (chain execution is not the focus here).
-    expect(result.ok).toBe(true);
-  });
-
-  it('returns ok runner when distill confirm is affirmatively accepted (Result.ok(true))', async () => {
-    // "Yes" to distill → distillRequested: true → launch proceeds, runner returned.
-    const interactive = scriptedConfirm([yes, yes]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchCloseSprint(ctx);
+describe('launchCloseSprint — launch questions', () => {
+  it('asks only whether to close, then returns a runner', async () => {
+    const result = await launchCloseSprint(buildCtx(scriptedConfirm([yes]), makeSnapshot()));
 
     expect(result.ok).toBe(true);
   });
 
-  it('returns Cancelled when the first close confirm is aborted (pre-distill guard)', async () => {
-    // Belt-and-suspenders: the first guard also cancels on abort. If both guards are intact,
-    // abort on the first confirm must also yield Cancelled.
-    const interactive = scriptedConfirm([abort]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchCloseSprint(ctx);
+  it('returns Cancelled when the close confirm is aborted', async () => {
+    const result = await launchCloseSprint(buildCtx(scriptedConfirm([abort]), makeSnapshot()));
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.reason).toBe('Cancelled.');
   });
 
-  it('returns Cancelled (not ok) when no sprint is selected', async () => {
-    const interactive = scriptedConfirm([]);
-    const snapshot = makeSnapshot({ omitSprint: true });
-    const ctx = buildCtx(interactive, snapshot);
+  it('returns Cancelled when the close confirm is declined', async () => {
+    const result = await launchCloseSprint(buildCtx(scriptedConfirm([no]), makeSnapshot()));
 
-    const result = await launchCloseSprint(ctx);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe('Cancelled.');
+  });
+
+  it('returns failure when no sprint is selected', async () => {
+    const result = await launchCloseSprint(buildCtx(scriptedConfirm([]), makeSnapshot({ omitSprint: true })));
 
     expect(result.ok).toBe(false);
   });
 });
 
-// ---------------------------------------------------------------------------
-// launchReview — distill confirm gate
-// ---------------------------------------------------------------------------
-
-describe('launchReview — distill confirm gate', () => {
-  it('returns Cancelled when distill confirm is aborted via Ctrl+C (AbortError) — cancel path', async () => {
-    // launchReview has ONE HITL before the chain: the distill confirm. Drive it to abort.
-    const interactive = scriptedConfirm([abort]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchReview(ctx);
-
-    // The load-bearing assertion: this FAILS if `if (!distillConfirm.ok) return { ok: false, … }`
-    // is removed or the condition is inverted.
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toBe('Cancelled.');
-  });
-
-  it('returns ok runner when distill confirm is deliberately declined (Result.ok(false))', async () => {
-    // "No" to distill → distillRequested: false → launch proceeds, runner returned, no cancel.
-    const interactive = scriptedConfirm([no]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchReview(ctx);
-
-    expect(result.ok).toBe(true);
-  });
-
-  it('returns ok runner when distill confirm is affirmatively accepted (Result.ok(true))', async () => {
-    const interactive = scriptedConfirm([yes]);
-    const snapshot = makeSnapshot();
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchReview(ctx);
+describe('launchReview — launch questions', () => {
+  it('asks nothing and returns a runner', async () => {
+    const result = await launchReview(buildCtx(scriptedConfirm([]), makeSnapshot()));
 
     expect(result.ok).toBe(true);
   });
 
   it('returns failure when no sprint is selected', async () => {
-    const interactive = scriptedConfirm([]);
-    const snapshot = makeSnapshot({ omitSprint: true });
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchReview(ctx);
+    const result = await launchReview(buildCtx(scriptedConfirm([]), makeSnapshot({ omitSprint: true })));
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -361,11 +260,7 @@ describe('launchReview — distill confirm gate', () => {
   });
 
   it('returns failure when no project is loaded', async () => {
-    const interactive = scriptedConfirm([]);
-    const snapshot = makeSnapshot({ omitProject: true });
-    const ctx = buildCtx(interactive, snapshot);
-
-    const result = await launchReview(ctx);
+    const result = await launchReview(buildCtx(scriptedConfirm([]), makeSnapshot({ omitProject: true })));
 
     expect(result.ok).toBe(false);
     if (result.ok) return;

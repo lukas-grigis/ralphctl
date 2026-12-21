@@ -24,6 +24,7 @@ import { EmptyState } from '@src/application/ui/tui/components/empty-state.tsx';
 import { FeedbackLine } from '@src/application/ui/tui/components/feedback-line.tsx';
 import { ConfirmCard } from '@src/application/ui/tui/components/confirm-card.tsx';
 import { renameSprint, type Sprint } from '@src/domain/entity/sprint.ts';
+import { plural } from '@src/application/ui/shared/plural.ts';
 import { loadTaskHealthBySprintId, type TaskHealthCounts } from '@src/application/ui/shared/state-snapshot.ts';
 import { editFresh } from '@src/application/ui/tui/runtime/edit-fresh.ts';
 import { useEditField } from '@src/application/ui/tui/runtime/use-edit-field.ts';
@@ -310,7 +311,7 @@ const SprintsBody = ({
           Duplicating the keys inline would re-advertise them ungated and contradict the gate. */}
         <Box paddingX={spacing.indent} marginTop={spacing.section}>
           <Text dimColor>
-            {glyphs.bullet} {total} sprint(s)
+            {glyphs.bullet} {plural(total, 'sprint')}
           </Text>
         </Box>
         <FeedbackLine text={feedback} />

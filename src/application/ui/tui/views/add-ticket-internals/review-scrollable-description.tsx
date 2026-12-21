@@ -5,14 +5,13 @@
  * line yank, no g/G). The ConfirmPrompt's y/n/↵/esc are unaffected — arrows are exclusively
  * ours, and ConfirmPrompt itself only listens for ←/→/h/l/y/n/↵/esc.
  *
- * When the body fits the viewport, the global `↑/↓ scroll` footer hint is suppressed so the
- * status bar never lies about what arrows do on this screen; when the body overflows, the
- * hint remains because arrows now legitimately scroll the description.
+ * The scroll keys are named next to the position cue, only while the body overflows: the footer
+ * shows no view keys while a prompt is open.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { useSuppressGlobalHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
+import { glyphs } from '@src/application/ui/tui/theme/tokens.ts';
 import { useTerminalSize } from '@src/application/ui/tui/runtime/use-terminal-size.ts';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 
@@ -49,9 +48,14 @@ const REVIEW_MIN_VIEWPORT = 4;
 
 interface ReviewScrollableDescriptionProps {
   readonly text: string;
+  /** Rows the caller draws below the card beyond the plain Yes / No confirm. */
+  readonly extraRows?: number;
 }
 
-export const ReviewScrollableDescription = ({ text }: ReviewScrollableDescriptionProps): React.JSX.Element => {
+export const ReviewScrollableDescription = ({
+  text,
+  extraRows = 0,
+}: ReviewScrollableDescriptionProps): React.JSX.Element => {
   const term = useTerminalSize();
   const ui = useOverlayState();
   const lines = useMemo<readonly string[]>(() => text.split('\n'), [text]);
@@ -61,7 +65,7 @@ export const ReviewScrollableDescription = ({ text }: ReviewScrollableDescriptio
   // under-reserves on a wide terminal showing the full banner.
   const bannerIsCompact = ui.bannerCompact || term.columns < BANNER_FULL_MIN_WIDTH;
   const chromeRows = bannerIsCompact ? REVIEW_CHROME_COMPACT : REVIEW_CHROME_COMPACT + REVIEW_CHROME_FULL_BANNER_EXTRA;
-  const viewport = Math.max(REVIEW_MIN_VIEWPORT, term.rows - chromeRows);
+  const viewport = Math.max(REVIEW_MIN_VIEWPORT, term.rows - chromeRows - extraRows);
   const overflows = lines.length > viewport;
   const maxOffset = Math.max(0, lines.length - viewport);
   const [offset, setOffset] = useState(0);
@@ -71,10 +75,6 @@ export const ReviewScrollableDescription = ({ text }: ReviewScrollableDescriptio
   useEffect(() => {
     setOffset((o) => Math.max(0, Math.min(o, maxOffset)));
   }, [maxOffset]);
-
-  // Suppress the global ↑/↓ scroll hint while the description fits — arrows are inert and the
-  // footer should not advertise them.
-  useSuppressGlobalHints(overflows ? [] : ['↑/↓']);
 
   useInput((_input, key) => {
     if (!overflows) return;
@@ -97,7 +97,7 @@ export const ReviewScrollableDescription = ({ text }: ReviewScrollableDescriptio
         <Text key={`desc-${String(offset + i)}`}>{line.length === 0 ? ' ' : line}</Text>
       ))}
       <Text dimColor>
-        lines {String(offset + 1)}–{String(lastVisible)} of {String(lines.length)}
+        lines {String(offset + 1)}–{String(lastVisible)} of {String(lines.length)} {glyphs.bullet} ↑/↓ scroll
       </Text>
     </Box>
   );

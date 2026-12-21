@@ -39,13 +39,6 @@ export const launchReview = async (ctx: LaunchContext): Promise<LaunchResult> =>
   if (snapshot.project.repositories.length === 0) {
     return { ok: false, reason: 'Project has no repositories — add one first.' };
   }
-  // Opt-in, default-NO HITL — symmetric with close-sprint.
-  const distillConfirm = await deps.interactive.askConfirm({
-    message: "Distill this sprint's learnings into project context files when review finishes? [y/N]",
-    defaultValue: false,
-  });
-  if (!distillConfirm.ok) return { ok: false, reason: 'Cancelled.' };
-  const distillRequested = distillConfirm.value === true;
   // The canonical `<id>--<slug>/` sprint dir, with any legacy dir moved onto it first.
   const sprintDir = AbsolutePath.parse(
     await ensureCanonicalSprintDir(deps.storage.dataRoot, snapshot.sprint.id, snapshot.sprint.slug)
@@ -113,7 +106,7 @@ export const launchReview = async (ctx: LaunchContext): Promise<LaunchResult> =>
   const runner = createRunner<ReviewCtx>({
     id: sessionId(),
     element,
-    initialCtx: { sprintId: snapshot.sprint.id, distillRequested },
+    initialCtx: { sprintId: snapshot.sprint.id, distillRequested: false },
   });
   return { ok: true, runner: bridge(runner), title: `Review — ${snapshot.sprint.name}` };
 };

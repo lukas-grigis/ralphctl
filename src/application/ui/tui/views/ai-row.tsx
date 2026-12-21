@@ -15,49 +15,52 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
-import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
 import { spacing } from '@src/application/ui/tui/theme/tokens.ts';
+import { SettingsRows, type SettingsRowSpec } from '@src/application/ui/tui/views/settings-rows.tsx';
 import type { SectionId } from '@src/application/ui/tui/views/settings-view-model.ts';
 
-export interface AiRowProps {
+interface RowProps {
   readonly title: string;
-  /** The per-flow section id — drives the dotted-path keys (`ai.<sectionId>.<field>`). */
-  readonly sectionId: Exclude<SectionId, 'implement' | 'presets' | 'global' | 'harness' | 'other' | 'storage'>;
   readonly valueFor: (key: string) => React.ReactNode;
+  readonly anchorKey: string | undefined;
 }
 
-export const AiRow = ({ title, sectionId, valueFor }: AiRowProps): React.JSX.Element => (
+export interface AiRowProps extends RowProps {
+  /** The per-flow section id — drives the dotted-path keys (`ai.<sectionId>.<field>`). */
+  readonly sectionId: Exclude<
+    SectionId,
+    'implement' | 'overview' | 'presets' | 'global' | 'harness' | 'other' | 'storage'
+  >;
+}
+
+const tripleRows = (prefix: string): readonly SettingsRowSpec[] => [
+  { key: `${prefix}.provider`, label: 'Provider' },
+  { key: `${prefix}.model`, label: 'Model' },
+  { key: `${prefix}.effort`, label: 'Effort' },
+];
+
+export const AiRow = ({ title, sectionId, valueFor, anchorKey }: AiRowProps): React.JSX.Element => (
   <Card title={title} tone="primary">
-    <FieldList
-      fields={[
-        { label: 'Provider', value: valueFor(`ai.${sectionId}.provider`) },
-        { label: 'Model', value: valueFor(`ai.${sectionId}.model`) },
-        { label: 'Effort', value: valueFor(`ai.${sectionId}.effort`) },
-      ]}
-    />
+    <SettingsRows rows={tripleRows(`ai.${sectionId}`)} valueFor={valueFor} anchorKey={anchorKey} />
   </Card>
 );
 
-export interface ImplementAiRowProps {
-  readonly title: string;
-  readonly valueFor: (key: string) => React.ReactNode;
-}
+export type ImplementAiRowProps = RowProps;
 
-export const ImplementAiRow = ({ title, valueFor }: ImplementAiRowProps): React.JSX.Element => (
+export const ImplementAiRow = ({ title, valueFor, anchorKey }: ImplementAiRowProps): React.JSX.Element => (
   <Card title={title} tone="primary">
-    {(['generator', 'evaluator'] as const).map((role, idx) => (
-      <Box key={role} flexDirection="column" paddingLeft={spacing.indent} marginTop={idx === 0 ? 0 : spacing.section}>
+    {(['generator', 'evaluator'] as const).map((role, idx) => {
+      const [first, ...rest] = tripleRows(`ai.implement.${role}`);
+      const heading = (
         <Text dimColor bold>
           {role}
         </Text>
-        <FieldList
-          fields={[
-            { label: 'Provider', value: valueFor(`ai.implement.${role}.provider`) },
-            { label: 'Model', value: valueFor(`ai.implement.${role}.model`) },
-            { label: 'Effort', value: valueFor(`ai.implement.${role}.effort`) },
-          ]}
-        />
-      </Box>
-    ))}
+      );
+      return (
+        <Box key={role} flexDirection="column" paddingLeft={spacing.indent} marginTop={idx === 0 ? 0 : spacing.section}>
+          <SettingsRows rows={[{ ...first!, before: heading }, ...rest]} valueFor={valueFor} anchorKey={anchorKey} />
+        </Box>
+      );
+    })}
   </Card>
 );

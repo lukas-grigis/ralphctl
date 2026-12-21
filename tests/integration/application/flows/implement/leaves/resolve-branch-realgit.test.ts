@@ -9,22 +9,18 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Result } from '@src/domain/result.ts';
 import { AbortError } from '@src/domain/value/error/abort-error.ts';
-import { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
 import type { InteractivePrompt } from '@src/business/interactive/prompt.ts';
 import { createGitRunner } from '@src/integration/io/git-runner.ts';
 import { resolveBranchLeaf } from '@src/application/flows/implement/leaves/resolve-branch.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import { createFakeProject, type FakeProject } from '@tests/helpers/fake-project.ts';
-import { absolutePath } from '@tests/fixtures/domain.ts';
+import { absolutePath, makePlannedSprint } from '@tests/fixtures/domain.ts';
 import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import { isAlive, killQuietly, waitForDeath } from '@tests/helpers/process-tree.ts';
 
-const sprintId = ((): SprintId => {
-  const r = SprintId.parse('0193ed2b-1234-7abc-8def-0123456789ab');
-  if (!r.ok) throw new Error('test setup');
-  return r.value;
-})();
+const sprint = makePlannedSprint();
+const sprintId = sprint.id;
 
 const noPrompt = new Proxy({} as InteractivePrompt, {
   get: () => () => {
@@ -64,7 +60,7 @@ describe.skipIf(process.platform === 'win32')('resolve-branch against a real rep
       },
       { cwds: [absolutePath(project.path)] }
     );
-    const ctx: ImplementCtx = { sprintId, execution };
+    const ctx: ImplementCtx = { sprintId, sprint, execution };
     const controller = new AbortController();
 
     const pending = leaf.execute(ctx, controller.signal);

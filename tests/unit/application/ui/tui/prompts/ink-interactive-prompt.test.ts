@@ -25,6 +25,20 @@ describe('createInkInteractivePrompt', () => {
     queue.drain(new Error('done'));
   });
 
+  it("carries the caller's wording for esc onto the queued prompt", () => {
+    const queue = createPromptQueue();
+    const prompt = createInkInteractivePrompt(queue);
+    const text = { initial: 'draft', escLabel: 'back' };
+    const picks = { initial: [1], escLabel: 'back' };
+    void prompt.askText('a?', text);
+    void prompt.askTextArea('b?', text);
+    const confirm = { message: 'c?', escLabel: 'back' };
+    void prompt.askConfirm(confirm);
+    void prompt.askMultiChoice('d?', [{ label: 'One', value: 1 }], picks);
+    expect(queue.pending.map((p) => p.escLabel)).toEqual(['back', 'back', 'back', 'back']);
+    queue.drain(new Error('done'));
+  });
+
   it("publishes 'awaiting-input' with the message and session", () => {
     const queue = createPromptQueue();
     const bus = createInMemoryEventBus();

@@ -1,16 +1,15 @@
 /**
- * Sprint-detail header card — crash-resume next-action alignment (audit L8).
- *
- * The header card's `phaseAction` projection and its `NextPhaseCard` companion must give the
- * same advice as Home for a crash-resumed sprint. Home counts `todo + in_progress` as resumable;
- * the header card previously counted only `todo`, so a sprint left mid-run by a prior crash
- * (only `in_progress` tasks remaining) was told "No todo tasks — review" while Home correctly
- * said "implement N pending task(s)". These tests fence the two surfaces back into agreement.
+ * Sprint detail's next-step card for a sprint whose run was cut short. Home counts `todo` plus
+ * `in_progress` as work left; the card must give the same advice, and say that a started task is
+ * continued rather than begun again.
  */
 
 import { render } from 'ink-testing-library';
 import { describe, expect, it } from 'vitest';
-import { NextPhaseCard, phaseAction } from '@src/application/ui/tui/views/sprint-detail-internals/header-card.tsx';
+import {
+  NextStepCard,
+  sprintNextSteps,
+} from '@src/application/ui/tui/views/sprint-detail-internals/next-step-card.tsx';
 import {
   makeActiveSprint,
   makeDoneTask,
@@ -18,48 +17,40 @@ import {
   makeTodoTask,
 } from '@tests/fixtures/domain.ts';
 
-describe('phaseAction — active sprint resumable count', () => {
-  it('counts in_progress alongside todo as resumable', () => {
-    const sprint = makeActiveSprint();
+describe('sprintNextSteps — active sprint task count', () => {
+  it('counts in_progress alongside todo as work left', () => {
     const tasks = [makeTodoTask(), makeInProgressTaskWithRunningAttempt(), makeDoneTask()];
-    const action = phaseAction(sprint, tasks);
-    expect(action?.label).toBe('Implement 2 resumable task(s)');
+    const { steps } = sprintNextSteps(makeActiveSprint(), tasks);
+    expect(steps).toEqual([{ flow: 'implement', label: 'Implement', detail: '2 tasks to build and review' }]);
   });
 
-  it('advises resuming — not "review" — when only in_progress tasks remain (crash-resumed sprint)', () => {
-    const sprint = makeActiveSprint();
+  it('advises Implement when only in_progress tasks remain', () => {
     const tasks = [makeInProgressTaskWithRunningAttempt(), makeDoneTask()];
-    const action = phaseAction(sprint, tasks);
-    expect(action?.label).toBe('Implement 1 resumable task(s)');
-    expect(action?.label).not.toMatch(/review/i);
-    expect(action?.hint).not.toMatch(/no todo tasks/i);
+    const { steps } = sprintNextSteps(makeActiveSprint(), tasks);
+    expect(steps).toEqual([{ flow: 'implement', label: 'Implement', detail: '1 task to build and review' }]);
   });
 
-  it('falls back to review only when no todo and no in_progress tasks remain', () => {
-    const sprint = makeActiveSprint();
-    const tasks = [makeDoneTask()];
-    const action = phaseAction(sprint, tasks);
-    expect(action?.label).toBe('Review pending tasks');
+  it('stops advising Implement once no todo and no in_progress tasks remain', () => {
+    const { steps } = sprintNextSteps(makeActiveSprint(), [makeDoneTask()]);
+    expect(steps.some((s) => s.flow === 'implement')).toBe(false);
   });
 });
 
-describe('NextPhaseCard — resume secondary line', () => {
-  it('renders the resume line when in_progress > 0 and todo === 0', () => {
-    const sprint = makeActiveSprint();
+describe('NextStepCard — started tasks', () => {
+  it('says a started task is continued when nothing fresh is queued', () => {
     const tasks = [makeInProgressTaskWithRunningAttempt(), makeDoneTask()];
-    const { lastFrame } = render(<NextPhaseCard sprint={sprint} tasks={tasks} />);
+    const { lastFrame } = render(<NextStepCard sprint={makeActiveSprint()} tasks={tasks} />);
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('Implement 1 resumable task(s)');
-    expect(frame).toContain('Resume in-progress task');
-    expect(frame).toContain('partially');
+    expect(frame).toContain('Implement — 1 task to build and review');
+    expect(frame).toContain('1 task already started. Implement continues from there.');
+    expect(frame).toContain('n opens Flows');
   });
 
-  it('omits the resume line when a fresh todo task is queued', () => {
-    const sprint = makeActiveSprint();
+  it('omits that line when a fresh todo task is queued', () => {
     const tasks = [makeTodoTask(), makeInProgressTaskWithRunningAttempt()];
-    const { lastFrame } = render(<NextPhaseCard sprint={sprint} tasks={tasks} />);
+    const { lastFrame } = render(<NextStepCard sprint={makeActiveSprint()} tasks={tasks} />);
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('Implement 2 resumable task(s)');
-    expect(frame).not.toContain('Resume in-progress task');
+    expect(frame).toContain('Implement — 2 tasks to build and review');
+    expect(frame).not.toContain('already started');
   });
 });

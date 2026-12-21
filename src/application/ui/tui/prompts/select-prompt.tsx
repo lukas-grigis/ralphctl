@@ -30,6 +30,8 @@ export interface SelectPromptProps {
    * user can act on the gate without leaving the prompt.
    */
   readonly footer?: string;
+  /** What Esc does here, shown after `esc` in the hint row. Defaults to "cancel". */
+  readonly escLabel?: string;
 }
 
 const isEnabled = (opt: Choice<unknown> | undefined): boolean => opt !== undefined && opt.disabled !== true;
@@ -66,6 +68,7 @@ export const SelectPrompt = ({
   onSubmit,
   onCancel,
   footer,
+  escLabel = 'cancel',
 }: SelectPromptProps): React.JSX.Element => {
   // Seed the cursor on the first enabled option so the initial frame doesn't land on a
   // disabled row (e.g. when every provider's CLI is missing the picker still must show
@@ -135,7 +138,7 @@ export const SelectPrompt = ({
         </Text>
       )}
       {footer !== undefined && <Text dimColor>{footer}</Text>}
-      <Text dimColor>↑/↓ move · ↵ submit · esc cancel</Text>
+      <Text dimColor>↑/↓ move · ↵ submit · esc {escLabel}</Text>
     </Box>
   );
 };

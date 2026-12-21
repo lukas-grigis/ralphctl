@@ -176,6 +176,9 @@ describe('TasksPanelHost — own-failure block renders as blocked, not completed
       />
     );
     await waitForPredicate(() => (r.lastFrame() ?? '').includes('Self-blocked task'));
+    // Settled cards start closed; the elaboration belongs to the open card.
+    r.stdin.write(' ');
+    await waitForPredicate(() => (r.lastFrame() ?? '').includes('Which'));
     const frame = r.lastFrame() ?? '';
 
     expect(frame).toContain('Which auth provider should tickets use?');

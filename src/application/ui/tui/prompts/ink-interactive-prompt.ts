@@ -9,6 +9,14 @@ import { IsoTimestamp } from '@src/domain/value/iso-timestamp.ts';
 import { currentRunSignal, rootSessionId } from '@src/application/session/session.ts';
 import type { PendingPromptInput, PromptQueue } from '@src/application/ui/tui/prompts/prompt-queue.ts';
 
+/** Lets a caller name what Esc does when it is not "cancel run", e.g. "back" or "reject". */
+interface EscHint {
+  readonly escLabel?: string;
+}
+
+const escHint = (opts: EscHint | undefined): EscHint =>
+  opts?.escLabel !== undefined ? { escLabel: opts.escLabel } : {};
+
 type Enqueuer = Pick<PromptQueue, 'enqueue'>;
 
 const wrapError = (err: unknown, elementName: string): AbortError =>
@@ -33,7 +41,7 @@ const ask = async <T>(
 const runAskText = async (
   queue: Enqueuer,
   prompt: string,
-  opts?: AskTextOptions
+  opts?: AskTextOptions & EscHint
 ): Promise<Result<string, DomainError>> =>
   (
     await ask<string>(queue, 'interactive.text', (resolve, reject) => ({
@@ -41,6 +49,7 @@ const runAskText = async (
       message: prompt,
       ...(opts?.initial !== undefined ? { initial: opts.initial } : {}),
       ...(opts?.validate !== undefined ? { validate: opts.validate } : {}),
+      ...escHint(opts),
       resolve,
       reject,
     }))
@@ -51,12 +60,13 @@ const runAskText = async (
 const runAskTextArea = (
   queue: Enqueuer,
   prompt: string,
-  opts?: { readonly initial?: string }
+  opts?: EscHint & { readonly initial?: string }
 ): Promise<Result<string, DomainError>> =>
   ask<string>(queue, 'interactive.textarea', (resolve, reject) => ({
     kind: 'textarea',
     message: prompt,
     ...(opts?.initial !== undefined ? { initial: opts.initial } : {}),
+    ...escHint(opts),
     resolve,
     reject,
   }));
@@ -64,7 +74,8 @@ const runAskTextArea = (
 const runAskChoice = async <T>(
   queue: Enqueuer,
   prompt: string,
-  options: ReadonlyArray<Choice<T>>
+  options: ReadonlyArray<Choice<T>>,
+  opts?: EscHint
 ): Promise<Result<T, DomainError>> => {
   if (options.length === 0) {
     return Result.error(wrapError(new Error('askChoice requires at least one option'), 'interactive.choice'));
@@ -73,6 +84,7 @@ const runAskChoice = async <T>(
     kind: 'choice',
     message: prompt,
     options: options as ReadonlyArray<Choice<unknown>>,
+    ...escHint(opts),
     resolve,
     reject,
   }));
@@ -82,7 +94,7 @@ const runAskMultiChoice = async <T>(
   queue: Enqueuer,
   prompt: string,
   options: ReadonlyArray<Choice<T>>,
-  opts?: { readonly initial?: readonly T[] }
+  opts?: EscHint & { readonly initial?: readonly T[] }
 ): Promise<Result<readonly T[], DomainError>> => {
   if (options.length === 0) return Result.ok([]) as Result<readonly T[], DomainError>;
   return ask<readonly T[]>(queue, 'interactive.multi-choice', (resolve, reject) => ({
@@ -90,16 +102,18 @@ const runAskMultiChoice = async <T>(
     message: prompt,
     options: options as ReadonlyArray<Choice<unknown>>,
     ...(opts?.initial !== undefined ? { initial: opts.initial as readonly unknown[] } : {}),
+    ...escHint(opts),
     resolve,
     reject,
   }));
 };
 
-const runAskConfirm = (queue: Enqueuer, input: AskConfirmInput): Promise<Result<boolean, DomainError>> =>
+const runAskConfirm = (queue: Enqueuer, input: AskConfirmInput & EscHint): Promise<Result<boolean, DomainError>> =>
   ask<boolean>(queue, 'interactive.confirm', (resolve, reject) => ({
     kind: 'confirm',
     message: input.message,
     ...(input.defaultValue !== undefined ? { defaultValue: input.defaultValue } : {}),
+    ...escHint(input),
     resolve,
     reject,
   }));
@@ -143,8 +157,8 @@ export const createInkInteractivePrompt = (rawQueue: PromptQueue, eventBus?: Eve
   return {
     askText: (prompt, opts) => runAskText(queue, prompt, opts),
     askTextArea: (prompt, opts) => runAskTextArea(queue, prompt, opts),
-    askChoice<T>(prompt: string, options: ReadonlyArray<Choice<T>>): Promise<Result<T, DomainError>> {
-      return runAskChoice(queue, prompt, options);
+    askChoice<T>(prompt: string, options: ReadonlyArray<Choice<T>>, opts?: EscHint): Promise<Result<T, DomainError>> {
+      return runAskChoice(queue, prompt, options, opts);
     },
     askMultiChoice<T>(
       prompt: string,

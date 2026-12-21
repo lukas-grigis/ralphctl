@@ -274,3 +274,52 @@ describe('CreatePrView — provider rebuild + PATH gate', () => {
     expect(factoryRef.calls.every((c) => c.flow === 'createPr')).toBe(true);
   });
 });
+
+describe('CreatePrView — a sprint that stayed on the current branch', () => {
+  const stayedOn = (head: { branch: string }, over: Partial<AppDeps> = {}): AppDeps =>
+    makeDeps({
+      sprintExecutionRepo: {
+        async findById() {
+          return Result.ok(makeExecution(''));
+        },
+        async save() {
+          return Result.ok(undefined);
+        },
+      },
+      gitRunner: {
+        async run(_cwd: unknown, args: readonly string[]) {
+          return Result.ok({ stdout: args[0] === 'rev-parse' ? `${head.branch}\n` : '', stderr: '', exitCode: 0 });
+        },
+      },
+      ...over,
+    } as unknown as Partial<AppDeps>);
+
+  const mount = (deps: AppDeps): ReturnType<typeof renderView>['result'] =>
+    renderView(<CreatePrView />, {
+      deps,
+      initial: { id: 'create-pr' },
+      selection: { projectId: PROJECT_ID, sprintId: SPRINT_ID },
+    }).result;
+
+  it('names the checked-out branch on the confirm card', async () => {
+    const result = mount(stayedOn({ branch: 'feature/mine' }));
+    await waitForViewReady(result, (f) => f.includes('Confirm'));
+
+    expect(result.lastFrame() ?? '').toContain('feature/mine');
+  });
+
+  it('refuses the base branch before the confirm card, then picks up the new branch on r', async () => {
+    const head = { branch: 'main' };
+    const result = mount(stayedOn(head));
+    await waitForViewReady(result, (f) => f.includes('Cannot open PR'));
+
+    const refused = result.lastFrame() ?? '';
+    expect(refused).toContain('git switch -c');
+    expect(refused).not.toContain('Confirm');
+
+    head.branch = 'feature/rescued';
+    result.stdin.write('r');
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('feature/rescued'));
+    expect(result.lastFrame() ?? '').toContain('Confirm');
+  });
+});

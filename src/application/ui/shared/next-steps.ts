@@ -65,8 +65,8 @@ const runStatusRows = (input: NextStepsInput): readonly NextStep[] => {
         label: 're-run',
         detail:
           input.failedLeafLabel !== undefined
-            ? `${input.failedLeafLabel} failed — triggers are re-checked first`
-            : 'triggers are re-checked against the current sprint state',
+            ? `${input.failedLeafLabel} failed; start it again from Flows`
+            : 'start it again from Flows',
       },
     ];
   }
@@ -191,10 +191,17 @@ const sprintRows = (status: SprintStatus, input: NextStepsInput): readonly NextS
   }
 };
 
+const withoutKey = ({ key: _unbound, ...step }: NextStep): NextStep => {
+  void _unbound;
+  return step;
+};
+
 /** Pure — never touches the filesystem and never builds a path. */
 export const buildNextSteps = (input: NextStepsInput): NextSteps => {
   const stateRows = input.sprintStatus !== undefined ? sprintRows(input.sprintStatus, input) : preSprintRows(input);
-  return { steps: [...runStatusRows(input), ...stateRows], forensics: input.forensics ?? [] };
+  // The settled-run screen does not bind `a`; the step waits under Home's cursor instead.
+  const rows = input.runStatus === undefined ? stateRows : stateRows.map((s) => (s.key === 'a' ? withoutKey(s) : s));
+  return { steps: [...runStatusRows(input), ...rows], forensics: input.forensics ?? [] };
 };
 
 /** Adapter for the two surfaces that hold an {@link AppStateSnapshot}. */

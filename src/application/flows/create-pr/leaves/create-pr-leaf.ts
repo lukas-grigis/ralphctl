@@ -14,6 +14,11 @@ import type { CreatePrCtx, CreatePrInput, CreatePrOutput } from '@src/applicatio
 import type { CreatePrDeps } from '@src/application/flows/create-pr/deps.ts';
 import { assertSprintEligible } from '@src/application/flows/create-pr/eligibility.ts';
 
+interface CreatePrLeafInput extends CreatePrInput {
+  /** Branch `push-branch` resolved and pushed; absent when the leaf runs on its own. */
+  readonly headBranch?: string;
+}
+
 /** Honour the caller-supplied tasks override (ctx-input seam); otherwise load from the repo. */
 const resolveTasks = async (
   deps: CreatePrDeps,
@@ -96,7 +101,7 @@ const persistPrResult = async (
  * `push-branch-leaf` so the platform CLI doesn't see a remote-missing head.
  */
 export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
-  leaf<CreatePrCtx, CreatePrInput, CreatePrOutput>('create-pr', {
+  leaf<CreatePrCtx, CreatePrLeafInput, CreatePrOutput>('create-pr', {
     useCase: {
       async execute(input) {
         const sprint = await deps.sprintRepo.findById(input.sprintId);
@@ -109,7 +114,8 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
         if (!execLoaded.ok) return Result.error(execLoaded.error);
         const execution = execLoaded.value;
 
-        if (execution.branch === null) {
+        const branch = input.headBranch ?? execution.branch;
+        if (branch === null || branch === '') {
           return Result.error(
             new InvalidStateError({
               entity: 'sprint-execution',
@@ -129,14 +135,14 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
         deps.eventBus.publish({
           type: 'log',
           level: 'info',
-          message: `create-pr: opening ${input.draft ? 'draft ' : ''}PR ${execution.branch} → ${input.base}`,
-          meta: { sprintId: String(execution.sprintId), branch: execution.branch, base: input.base },
+          message: `create-pr: opening ${input.draft ? 'draft ' : ''}PR ${branch} → ${input.base}`,
+          meta: { sprintId: String(execution.sprintId), branch, base: input.base },
           at: deps.clock(),
         });
 
         const created = await deps.pullRequestCreator({
           cwd: input.cwd,
-          branch: execution.branch,
+          branch,
           base: input.base,
           title,
           body,
@@ -162,7 +168,11 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
         return Result.ok({ url: created.value.url });
       },
     },
-    input: (c) => (c.aiContent !== undefined ? { ...c.input, aiContent: c.aiContent } : c.input),
+    input: (c) => ({
+      ...c.input,
+      ...(c.aiContent !== undefined ? { aiContent: c.aiContent } : {}),
+      ...(c.headBranch !== undefined ? { headBranch: c.headBranch } : {}),
+    }),
     output: (c, o) => ({ ...c, output: o }),
     label: 'Open pull request',
   });

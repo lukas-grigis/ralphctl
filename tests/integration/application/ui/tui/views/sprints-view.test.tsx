@@ -90,7 +90,7 @@ describe('SprintsView', () => {
     expect(frame).toContain('Spring Sprint');
     expect(frame).toContain('spring');
     expect(frame).toMatch(/DRAFT/i);
-    expect(frame).toContain('1 sprint(s)');
+    expect(frame).toContain('1 sprint');
   });
 
   it('publishes c / d / r hints to the status bar', async () => {
@@ -611,7 +611,7 @@ describe('SprintsView', () => {
     await waitForViewReady(result, (f) => f.includes('Solo Sprint'));
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('Solo Sprint');
-    expect(frame).toContain('1 sprint(s)');
+    expect(frame).toContain('1 sprint');
   });
 
   it('windows the list: a sprint past the viewport becomes visible after End focuses it', async () => {

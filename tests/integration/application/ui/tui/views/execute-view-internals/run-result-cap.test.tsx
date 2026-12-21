@@ -4,14 +4,14 @@
  * The Execute page yields the page-scroll keys to the Tasks cursor (`ViewShell
  * suppressScrollArrows`), so anything that grows past the viewport is unreachable by keyboard.
  * Every other section on the page is capped against terminal rows in `responsive-layout.ts`;
- * the settled card is capped in `result-footer.tsx`, and this is its fence. The unbounded input
+ * the settled card is capped in `run-result.tsx`, and this is its fence. The unbounded input
  * is the error summary — `DomainError.message` carries a provider's stderr tail on a real
  * failure.
  */
 
 import { describe, expect, it } from 'vitest';
 import { render } from 'ink-testing-library';
-import { ResultFooter } from '@src/application/ui/tui/views/execute-view-internals/result-footer.tsx';
+import { RunResult } from '@src/application/ui/tui/views/execute-view-internals/run-result.tsx';
 import type { SessionDescriptor } from '@src/application/ui/tui/runtime/session-manager.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import type { NextSteps } from '@src/application/ui/shared/next-steps.ts';
@@ -30,9 +30,10 @@ const descriptorWithError = (message: string): SessionDescriptor =>
 
 const renderFooter = (descriptor: SessionDescriptor, nextSteps: NextSteps): string => {
   const r = render(
-    <ResultFooter
+    <RunResult
       descriptor={descriptor}
-      isRunning={false}
+      tasksBlocked={0}
+      taskOpen={false}
       tasksDone={1}
       tasksTotal={3}
       elapsed="1s"

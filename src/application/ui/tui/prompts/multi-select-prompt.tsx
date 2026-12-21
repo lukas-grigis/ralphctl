@@ -149,6 +149,8 @@ export interface MultiSelectPromptProps {
    * option are ignored — a disabled row can never be pre-selected.
    */
   readonly initialSelectedValues?: readonly unknown[];
+  /** What Esc does here, shown after `esc` in the hint row. Defaults to "cancel". */
+  readonly escLabel?: string;
 }
 
 export const MultiSelectPrompt = ({
@@ -157,6 +159,7 @@ export const MultiSelectPrompt = ({
   onSubmit,
   onCancel,
   initialSelectedValues,
+  escLabel = 'cancel',
 }: MultiSelectPromptProps): React.JSX.Element => {
   const [cursor, setCursor] = useState(() => firstEnabledIndex(options));
   const [picked, setPicked] = useState<ReadonlySet<number>>(() => computeInitialPicked(options, initialSelectedValues));
@@ -185,7 +188,7 @@ export const MultiSelectPrompt = ({
         </Text>
       )}
       <Text dimColor>
-        ↑/↓ move · space toggle · a select-all · n clear · ↵ submit ({String(picked.size)} selected) · esc cancel
+        ↑/↓ move · space toggle · a select-all · n clear · ↵ submit ({String(picked.size)} selected) · esc {escLabel}
       </Text>
     </Box>
   );

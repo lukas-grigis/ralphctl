@@ -15,6 +15,8 @@ export interface BasePrompt {
   readonly sessionId?: string;
   /** Epoch ms the prompt was queued — stamped by `enqueue`. */
   readonly askedAt?: number;
+  /** What Esc does to this question, when it is not the default ("cancel run" for a run, else "cancel"). */
+  readonly escLabel?: string;
 }
 
 export interface TextPrompt extends BasePrompt {

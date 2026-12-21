@@ -48,9 +48,9 @@ const stubRepo = (): { readonly repo: SettingsRepository; readonly saved: () => 
   };
 };
 
-/** Section order mirrors buildSections — harness is 8 `→` presses from the initial presets. */
+/** Section order mirrors buildSections — harness is 9 `→` presses from the initial overview. */
 const goToHarness = async (stdin: { write: (s: string) => void }): Promise<void> => {
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 9; i += 1) {
     stdin.write(RIGHT);
     await tick(20);
   }
@@ -67,7 +67,7 @@ describe('SettingsView — escalation map editor', () => {
     await waitForPredicate(() => (result.lastFrame() ?? '').includes('Escalation map'));
 
     // The defaults summary is visible before any override exists.
-    expect(result.lastFrame() ?? '').toContain('Effective ladder');
+    expect(result.lastFrame() ?? '').toContain('Stronger-model ladder for claude-code');
     expect(result.lastFrame() ?? '').toContain('defaults apply');
 
     // Cursor: 10 knob rows precede the map-add row.

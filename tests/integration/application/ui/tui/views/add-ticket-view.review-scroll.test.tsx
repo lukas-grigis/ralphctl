@@ -64,7 +64,7 @@ const makeDepsWithFetchedDescription = (description: string): { deps: AppDeps; s
 };
 
 /**
- * Walk the wizard via the URL-prefill path (link → fetch → title prefilled → description
+ * Walk the wizard via the issue-link path (link → fetch → title prefilled → description
  * prefilled → confirm). Returns once the Review step is on screen. The harness's auto-cleanup
  * unmounts on test end so callers do not need to dispose explicitly.
  */
@@ -77,7 +77,7 @@ const walkToReview = async (
     initial: { id: 'add-ticket', props: { sprintId } },
   });
 
-  await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
+  await waitFor(() => expect(result.lastFrame()).toContain('or paste an issue link'));
   result.stdin.write('https://github.com/acme/repo/issues/42');
   await waitFor(() => expect(result.lastFrame()).toContain('issues/42'));
   result.stdin.write(ENTER);
@@ -108,7 +108,7 @@ describe('AddTicketView — Review step scrollable description', () => {
     const initial = result.lastFrame() ?? '';
     expect(initial).toContain('FIRST-LINE-SENTINEL');
     expect(initial).not.toContain('LAST-LINE-SENTINEL');
-    expect(initial).toMatch(/lines 1[–-]\d+ of 20/);
+    expect(initial).toMatch(/lines 1[–-]\d+ of 20 · ↑\/↓ scroll/);
 
     // ↓ shifts the window by one line — FIRST-LINE leaves; the indicator advances to start at 2.
     result.stdin.write(DOWN);
@@ -132,14 +132,8 @@ describe('AddTicketView — Review step scrollable description', () => {
     // single-`<Text>` value. Both lines visible end-to-end.
     expect(frame).toContain('A short two-line description.');
     expect(frame).toContain('Nothing more to scroll.');
-    // Footer ↑/↓ scroll hint is suppressed on this view because arrows are inert here. The
-    // footer hint row is the last line that ends with `quit`.
-    const footerLine =
-      frame
-        .split('\n')
-        .reverse()
-        .find((l) => l.includes('quit')) ?? '';
-    expect(footerLine).not.toContain('↑/↓');
+    // Arrows do nothing here, so nothing on the screen offers them.
+    expect(frame).not.toContain('↑/↓');
   });
 
   it('PgDn then PgUp: window shifts by a page then returns', async () => {

@@ -145,7 +145,7 @@ export const useSettledNextSteps = ({
   const sprintStatus = sprint?.status;
   const hasProject = descriptor?.pinnedProjectId !== undefined;
 
-  // Memoized on primitives: `ResultFooter` is `React.memo`'d, and a fresh object every render
+  // Memoized on primitives: `RunResult` is `React.memo`'d, and a fresh object every render
   // would silently defeat that on the 1 Hz clock tick.
   return React.useMemo(
     () =>

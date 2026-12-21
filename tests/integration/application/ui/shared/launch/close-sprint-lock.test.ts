@@ -35,12 +35,10 @@ describe('launchCloseSprint — while a run holds the sprint', () => {
       { projectRepo: app.deps.projectRepo, sprintRepo: app.deps.sprintRepo, taskRepo: app.deps.taskRepo },
       { projectId: project.id, sprintId: sprint.id }
     );
-    // Close yes, distill no.
-    const answers = [true, false];
     const deps: LauncherDeps = {
       app: app.deps,
       storage: app.paths,
-      interactive: { askConfirm: async () => Result.ok(answers.shift() ?? false) } as unknown as InteractivePrompt,
+      interactive: { askConfirm: async () => Result.ok(true) } as unknown as InteractivePrompt,
       runInTerminal: passthroughRunInTerminal,
     };
 

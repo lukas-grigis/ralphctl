@@ -117,7 +117,7 @@ describe('Execute view — settled-run next steps', () => {
     expect(frame).toContain('◆ Close sprint');
   });
 
-  it('advertises re-run and progress alongside home once the run settles', async () => {
+  it('advertises flows and progress alongside home once the run completes', async () => {
     const sessions = createSessionManager();
     sessions.register({
       runner: fakeRunner('r-settled-hints', 'completed'),
@@ -133,10 +133,10 @@ describe('Execute view — settled-run next steps', () => {
       initial: { id: 'execute', props: { sessionId: 'r-settled-hints' } },
       sessions,
     });
-    await waitForViewReady(result, (f) => f.includes('re-run'));
+    await waitForViewReady(result, (f) => f.includes('r flows'));
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('home');
-    expect(frame).toContain('re-run');
+    expect(frame).not.toContain('re-run');
     expect(frame).toContain('progress');
   });
 
@@ -153,9 +153,9 @@ describe('Execute view — settled-run next steps', () => {
       initial: { id: 'execute', props: { sessionId: 'r-settled-nopin' } },
       sessions,
     });
-    await waitForViewReady(result, (f) => f.includes('re-run'));
+    await waitForViewReady(result, (f) => f.includes('r flows'));
     const frame = result.lastFrame() ?? '';
-    expect(frame).toContain('re-run');
+    expect(frame).toContain('r flows');
     expect(frame).not.toContain('progress');
   });
 
@@ -179,7 +179,7 @@ describe('Execute view — settled-run next steps', () => {
     result.stdin.write('r');
     await waitForPredicate(() => routeIds().at(-1) === 'flows');
     expect(routeIds().at(-1)).toBe('flows');
-    // A reset (not a push): Home is never routed through, and the run is off the stack.
+    // One jump: Home sits underneath but is never rendered on the way.
     expect(routeIds()).not.toContain('home');
   });
 
@@ -307,7 +307,7 @@ describe('Execute view — settled-run next steps', () => {
       initial: { id: 'execute', props: { sessionId: 'r-settled-nopath' } },
       sessions,
     });
-    await waitForViewReady(result, (f) => f.includes('Create Sprint — Failed'));
+    await waitForViewReady(result, (f) => f.includes('Create sprint failed'));
     const frame = result.lastFrame() ?? '';
     expect(frame).not.toContain('Post-mortem');
   });

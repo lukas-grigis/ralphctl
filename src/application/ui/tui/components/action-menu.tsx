@@ -18,12 +18,20 @@
  *
  * Navigation is implemented via `useListWindow` over the *enabled* item subset. Section headers
  * are render-only rows excluded from the cursorable set, mirroring the pick-sprint group approach.
+ *
+ * Inside a page `ScrollRegion` the focused row is the scroll anchor, so the page follows the cursor
+ * and prints how many rows are cut off.
  */
 
 import React, { useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { useListWindow, OverflowRow } from '@src/application/ui/tui/components/windowed-list.tsx';
+import {
+  type ScrollAnchorEdge,
+  useScrollAnchor,
+  useScrollRow,
+} from '@src/application/ui/tui/components/scroll-region.tsx';
 import { listKeys } from '@src/application/ui/tui/runtime/keyboard-map.ts';
 
 export interface MenuItem {
@@ -247,16 +255,19 @@ const RowDisabledReason = ({
 interface ActionMenuRowProps {
   readonly item: MenuItem;
   readonly focused: boolean;
+  readonly edge: ScrollAnchorEdge | undefined;
   readonly showHeader: boolean;
   readonly renderIdx: number;
 }
 
-const ActionMenuRow = ({ item: it, focused, showHeader, renderIdx }: ActionMenuRowProps): React.JSX.Element => {
+const ActionMenuRow = ({ item: it, focused, edge, showHeader, renderIdx }: ActionMenuRowProps): React.JSX.Element => {
   const enabled = isEnabled(it);
+  const anchorRef = useScrollAnchor(focused, edge);
+  const rowRef = useScrollRow();
   return (
-    <Box flexDirection="column">
+    <Box ref={anchorRef} flexDirection="column">
       {showHeader && <SectionHeader section={it.section} renderIdx={renderIdx} />}
-      <Box flexDirection="column" paddingX={spacing.indent}>
+      <Box ref={rowRef} flexDirection="column" paddingX={spacing.indent}>
         <Box>
           <Text color={focused ? inkColors.primary : inkColors.muted} bold={focused}>
             {focused ? glyphs.actionCursor : ' '}{' '}
@@ -272,6 +283,11 @@ const ActionMenuRow = ({ item: it, focused, showHeader, renderIdx }: ActionMenuR
       </Box>
     </Box>
   );
+};
+
+const edgeOf = (enabledItems: readonly MenuItem[], id: string): ScrollAnchorEdge | undefined => {
+  if (enabledItems[0]?.id === id) return 'first';
+  return enabledItems.at(-1)?.id === id ? 'last' : undefined;
 };
 
 export const ActionMenu = ({
@@ -338,7 +354,14 @@ export const ActionMenu = ({
     <Box flexDirection="column">
       <OverflowRow direction="above" count={aboveCount} />
       {renderRows.map(({ item: it, focused, showHeader }, renderIdx) => (
-        <ActionMenuRow key={it.id} item={it} focused={focused} showHeader={showHeader} renderIdx={renderIdx} />
+        <ActionMenuRow
+          key={it.id}
+          item={it}
+          focused={focused}
+          edge={edgeOf(enabledItems, it.id)}
+          showHeader={showHeader}
+          renderIdx={renderIdx}
+        />
       ))}
       <OverflowRow direction="below" count={belowCount} />
     </Box>

@@ -4,7 +4,7 @@
  * jump-to-next-blocked — into one place so the orchestrator only has to wire state and handler
  * callbacks.
  *
- * Mute conditions (help overlay open, a queued prompt is active, the remove-confirm sub-view is
+ * Mute conditions (help overlay open, a queued prompt is active, a remove / publish question is
  * mounted, the sprint hasn't loaded yet) are checked once at the top and short-circuit every
  * key, mirroring the original inline handler.
  */
@@ -17,7 +17,8 @@ import type { FocusItem, JumpControls } from '@src/application/ui/tui/views/spri
 
 interface SprintDetailShortcutArgs {
   readonly modalOpen: boolean;
-  readonly confirmRemoveActive: boolean;
+  /** A remove or publish question is on screen and owns the keyboard. */
+  readonly confirmActive: boolean;
   readonly sprint: Sprint | undefined;
   readonly inDetail: boolean;
   readonly ticketsEditable: boolean;
@@ -95,7 +96,7 @@ const SHORTCUT_ROWS: readonly ShortcutRow[] = [
     action: (args, sprint) => args.markCurrent(sprint),
   },
   {
-    // The view advertises `n — flows` as "scoped to this sprint", so honour it: reseat the
+    // `n` pressed here should open Flows for THIS sprint, so reseat the
     // selection onto the viewed sprint before the navigation lands. The actual route push is
     // owned by the GLOBAL `n` handler (use-global-keys), which processes the same keystroke —
     // this hook only fixes up the selection, so the two handlers compose instead of
@@ -128,7 +129,7 @@ const SHORTCUT_ROWS: readonly ShortcutRow[] = [
     // `p` is unused globally (`P` is pick-project) and unused elsewhere in this view. Fires
     // on any focused ticket row of an open sprint — draft or not — so the comment path is
     // reachable after the sprint leaves draft; inert once `done` (done sprints are immutable).
-    // No prompt; the flow writes or surfaces the tracker error.
+    // Asks first and names the target; the tracker is visible to the whole team.
     key: (input) => input === 'p',
     guard: (args, sprint) => sprint.status !== 'done' && focusedItem(args)?.kind === 'ticket',
     action: (args) => {
@@ -205,7 +206,7 @@ const SHORTCUT_ROWS: readonly ShortcutRow[] = [
 
 export const useSprintDetailShortcuts = (args: SprintDetailShortcutArgs): void => {
   useInput((input, key) => {
-    if (args.modalOpen || args.confirmRemoveActive || args.sprint === undefined) return;
+    if (args.modalOpen || args.confirmActive || args.sprint === undefined) return;
     const sprint = args.sprint;
     const row = SHORTCUT_ROWS.find((r) => r.key(input, key) && r.guard(args, sprint));
     row?.action(args, sprint);

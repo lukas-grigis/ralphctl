@@ -40,8 +40,11 @@ const normalizePasteNewlines = (text: string): string => text.replace(/\r\n?/gu,
 export interface TextAreaPromptProps {
   readonly message: string;
   readonly onSubmit: (value: string) => void;
-  readonly onCancel: () => void;
+  /** Esc. Receives the unsubmitted text, so a wizard can step back without dropping it. */
+  readonly onCancel: (value: string) => void;
   readonly initial?: string;
+  /** One dim line of guidance between the label and the field. */
+  readonly hint?: string;
   /**
    * Label shown after `esc` in the hint row. Defaults to "cancel"; wizards that interpret Esc
    * as "step back" should pass "back" so the hint matches the actual behaviour.
@@ -166,7 +169,7 @@ interface TextAreaKeyCtx {
   readonly updateBufAndCursor: (transform: (b: string, c: number) => [string, number]) => void;
   readonly insertAtCursor: (text: string) => void;
   readonly onSubmit: (value: string) => void;
-  readonly onCancel: () => void;
+  readonly onCancel: (value: string) => void;
 }
 
 /**
@@ -187,7 +190,7 @@ const resolveDesiredCol = (ctx: TextAreaKeyCtx): { line: number; targetCol: numb
  */
 const handleControlKeys = (_input: string, key: Key, ctx: TextAreaKeyCtx): boolean => {
   if (key.escape) {
-    ctx.onCancel();
+    ctx.onCancel(ctx.bufRef.current);
     return true;
   }
   if (key.return) {
@@ -395,6 +398,7 @@ const TextAreaRow = ({
 
 interface TextAreaFrameProps {
   readonly message: string;
+  readonly hint: string | undefined;
   readonly escLabel: string;
   readonly hasAbove: boolean;
   readonly hasBelow: boolean;
@@ -408,6 +412,7 @@ interface TextAreaFrameProps {
 /** The header line, the bordered viewport (rows + hidden-content cues), and the hint row. */
 const TextAreaFrame = ({
   message,
+  hint,
   escLabel,
   hasAbove,
   hasBelow,
@@ -421,6 +426,7 @@ const TextAreaFrame = ({
     <Text color={inkColors.primary} bold>
       {glyphs.actionCursor} {message}
     </Text>
+    {hint !== undefined && <Text dimColor>{hint}</Text>}
     <Box
       flexDirection="column"
       borderStyle="round"
@@ -459,6 +465,7 @@ export const TextAreaPrompt = ({
   onSubmit,
   onCancel,
   initial = '',
+  hint,
   escLabel = 'cancel',
 }: TextAreaPromptProps): React.JSX.Element => {
   const term = useTerminalSize();
@@ -534,6 +541,7 @@ export const TextAreaPrompt = ({
   return (
     <TextAreaFrame
       message={message}
+      hint={hint}
       escLabel={escLabel}
       hasAbove={hasAbove}
       hasBelow={hasBelow}

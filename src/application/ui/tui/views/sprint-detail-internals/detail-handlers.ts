@@ -1,7 +1,7 @@
 /**
  * Sprint detail — async action handlers.
  *
- * `buildSprintDetailHandlers` assembles the `e` / `u` / confirmed-`d` handlers `useSprintDetailBody`
+ * `buildSprintDetailHandlers` assembles the `e` / `u` / `p` / confirmed-`d` handlers `useSprintDetailBody`
  * wires into `useSprintDetailShortcuts`. `runUnblock` and `runRemoveTicket` are the underlying
  * async operations, split out as plain helpers so the mounted-ref guard is written once.
  */
@@ -15,8 +15,6 @@ import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { Task } from '@src/domain/entity/task.ts';
 import type { Ticket } from '@src/domain/entity/ticket.ts';
 import { glyphs } from '@src/application/ui/tui/theme/tokens.ts';
-import { createTicketPublishFlow } from '@src/application/flows/publish-ticket/flow.ts';
-import type { TicketPublishDeps } from '@src/application/flows/publish-ticket/deps.ts';
 import { createTicketRemoveFlow } from '@src/application/flows/remove-ticket/flow.ts';
 import type { TicketRemoveDeps } from '@src/application/flows/remove-ticket/deps.ts';
 import type { UnblockTasks } from '@src/application/ui/tui/runtime/use-unblock-task.ts';
@@ -24,6 +22,11 @@ import type { UnblockTaskOutput } from '@src/business/task/unblock-task.ts';
 import type { Project } from '@src/domain/entity/project.ts';
 import { priorWorkClause, unblockCancelledToast, type QuarantineProbe } from '@src/application/ui/shared/prior-work.ts';
 import { runEdit } from '@src/application/ui/tui/views/sprint-detail-internals/field-editors.ts';
+import {
+  planPublish,
+  type PublishPlan,
+  runPublish,
+} from '@src/application/ui/tui/views/sprint-detail-internals/publish-ticket.ts';
 import type { FocusModel } from '@src/application/ui/tui/views/sprint-detail-internals/detail-body.tsx';
 
 interface RunUnblockArgs {
@@ -126,40 +129,6 @@ const runRemoveTicket = async (args: RunRemoveTicketArgs): Promise<void> => {
   reload();
 };
 
-interface RunPublishTicketArgs {
-  readonly target: Ticket;
-  readonly sprintId: SprintId;
-  readonly sprintRepo: TicketPublishDeps['sprintRepo'];
-  readonly projectRepo: TicketPublishDeps['projectRepo'];
-  readonly issuePusher: TicketPublishDeps['issuePusher'] | undefined;
-  readonly mountedRef: RefObject<boolean>;
-  readonly setFeedback: (message: string) => void;
-  readonly reload: () => void;
-}
-
-/**
- * Run the ticket-publish flow for the focused ticket (the `p` chord) and thread the result
- * to feedback. Reloads only after a successful write so a tracker failure leaves the ticket
- * on screen unchanged. Same `mountedRef` guard as {@link runUnblock}.
- */
-const runPublishTicket = async (args: RunPublishTicketArgs): Promise<void> => {
-  const { target, sprintId, sprintRepo, projectRepo, issuePusher, mountedRef, setFeedback, reload } = args;
-  if (issuePusher === undefined) {
-    if (mountedRef.current) setFeedback(`${glyphs.cross} issue tracker is unavailable`);
-    return;
-  }
-  const flow = createTicketPublishFlow({ sprintRepo, projectRepo, issuePusher });
-  const r = await flow.execute({ input: { sprintId, ticketId: target.id } });
-  if (!r.ok) {
-    if (mountedRef.current) setFeedback(`${glyphs.cross} ${r.error.error.message}`);
-    return;
-  }
-  if (!mountedRef.current) return;
-  const out = r.value.ctx.output!;
-  setFeedback(`${glyphs.check} ${out.outcome} "${target.title}"`);
-  reload();
-};
-
 export interface BuildSprintDetailHandlersArgs {
   readonly sprint: Sprint | undefined;
   readonly deps: AppDeps;
@@ -172,9 +141,10 @@ export interface BuildSprintDetailHandlersArgs {
   readonly unblockTask: UnblockTasks['unblockOne'];
   readonly project: Project | undefined;
   readonly setConfirmRemove: (ticket: Ticket | undefined) => void;
+  readonly setConfirmPublish: (plan: PublishPlan | undefined) => void;
   /**
-   * In-flight latch for `p`. Set synchronously before the flow's first await and cleared in
-   * `finally`, so a key-repeat or a quick double press can't create the same issue twice.
+   * In-flight latch for `p`, held while the target is looked up and again while the write runs, so
+   * a second press can't create the same issue twice.
    */
   readonly publishInFlightRef: RefObject<boolean>;
 }
@@ -183,10 +153,11 @@ export interface SprintDetailHandlers {
   readonly handleEdit: () => void;
   readonly handleUnblock: (task: Task) => Promise<void>;
   readonly handlePublish: (ticket: Ticket) => Promise<void>;
+  readonly handlePublishConfirmed: (plan: PublishPlan, confirmed: boolean) => Promise<void>;
   readonly handleRemoveConfirmed: (target: Ticket, confirmed: boolean) => Promise<void>;
 }
 
-/** Build the `e` / `u` / `p` / confirmed-`d` handlers — thin wrappers over `runEdit` / `runUnblock` / `runPublishTicket` / `runRemoveTicket`. */
+/** Build the `e` / `u` / `p` / confirmed-`d` handlers — thin wrappers over `runEdit` / `runUnblock` / `planPublish` + `runPublish` / `runRemoveTicket`. */
 export const buildSprintDetailHandlers = (args: BuildSprintDetailHandlersArgs): SprintDetailHandlers => {
   const {
     sprint,
@@ -200,6 +171,7 @@ export const buildSprintDetailHandlers = (args: BuildSprintDetailHandlersArgs): 
     unblockTask,
     project,
     setConfirmRemove,
+    setConfirmPublish,
     publishInFlightRef,
   } = args;
 
@@ -222,23 +194,35 @@ export const buildSprintDetailHandlers = (args: BuildSprintDetailHandlersArgs): 
     await runUnblock({ target, sprint, project, unblockTask, mountedRef, setFeedback, reload });
   };
 
-  const handlePublish = async (target: Ticket): Promise<void> => {
-    if (sprint === undefined || publishInFlightRef.current) return;
+  const latched = async (work: () => Promise<void>): Promise<void> => {
+    if (publishInFlightRef.current) return;
     publishInFlightRef.current = true;
     try {
-      await runPublishTicket({
-        target,
-        sprintId: sprint.id,
-        sprintRepo: deps.sprintRepo,
-        projectRepo: deps.projectRepo,
-        issuePusher: deps.issuePusher,
-        mountedRef,
-        setFeedback,
-        reload,
-      });
+      await work();
     } finally {
       publishInFlightRef.current = false;
     }
+  };
+
+  const handlePublish = async (target: Ticket): Promise<void> => {
+    if (sprint === undefined) return;
+    await latched(async () => {
+      const planned = await planPublish(deps, sprint, target);
+      if (!mountedRef.current) return;
+      if (planned.ok) setConfirmPublish(planned.plan);
+      else setFeedback(planned.feedback);
+    });
+  };
+
+  const handlePublishConfirmed = async (plan: PublishPlan, confirmed: boolean): Promise<void> => {
+    setConfirmPublish(undefined);
+    if (!confirmed || sprint === undefined) return;
+    await latched(async () => {
+      const out = await runPublish(deps, sprint.id, plan.ticket);
+      if (!mountedRef.current) return;
+      setFeedback(out.feedback);
+      if (out.ok) reload();
+    });
   };
 
   const handleRemoveConfirmed = async (target: Ticket, confirmed: boolean): Promise<void> => {
@@ -254,5 +238,5 @@ export const buildSprintDetailHandlers = (args: BuildSprintDetailHandlersArgs): 
     });
   };
 
-  return { handleEdit, handleUnblock, handlePublish, handleRemoveConfirmed };
+  return { handleEdit, handleUnblock, handlePublish, handlePublishConfirmed, handleRemoveConfirmed };
 };

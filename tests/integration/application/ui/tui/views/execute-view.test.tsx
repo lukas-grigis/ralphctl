@@ -88,7 +88,7 @@ describe('ExecuteView', () => {
     });
     await waitForViewReady(result, (f) => f.includes('ready to go'));
     const stamp = (result.lastFrame() ?? '').split('\n').find((l) => l.includes('▣')) ?? '';
-    expect(stamp).toContain(`${label} — ready to go · abc123`.replace(/^create sprint/i, 'Create Sprint'));
+    expect(stamp).toContain(`${label} — ready to go · abc123`);
     expect(stamp.toLowerCase().split(label.toLowerCase()).length - 1).toBe(1);
   });
 
@@ -106,8 +106,8 @@ describe('ExecuteView', () => {
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('Refine — Done');
     expect(frame).toMatch(/completed/i);
-    // ResultCard renders fields including a Status row.
-    expect(frame).toContain('Status');
+    expect(frame).toContain('✓ Refine finished');
+    expect(frame).toContain('It took');
     // A settled run must also say what to do next — the card's `nextSteps` block was dead code
     // until the footer started feeding it.
     expect(frame).toContain('Next steps');
@@ -139,9 +139,10 @@ describe('ExecuteView', () => {
     );
     await waitForViewReady(result, (f) => f.includes('Implement — No Scroll'));
     const before = withoutSpinnerFrames(result.lastFrame() ?? '');
-    // Non-vacuity: the settled card sits below the fold, so the page genuinely has somewhere to
+    // Non-vacuity: the run details sit below the fold, so the page genuinely has somewhere to
     // scroll to. If this ever starts rendering, the wrapper is no longer clipping anything.
-    expect(before).not.toContain('Next steps');
+    expect(before).toContain('Next steps');
+    expect(before).not.toContain('Run details');
 
     for (const seq of [DOWN, DOWN, PAGE_DOWN, UP]) {
       result.stdin.write(seq);
@@ -695,7 +696,7 @@ describe('ExecuteView', () => {
   it('derives the section title from the flowId (audit 1-C)', async () => {
     // Each non-implement flowId should produce its own display name in the SectionStamp, not
     // the hardcoded "Implement" that previously appeared for every flow. SectionStamp renders
-    // the title string verbatim (no forced uppercasing); flowIdToTitle returns title-cased names.
+    // the title string verbatim (no forced uppercasing); names are in sentence case.
     const flowCases: ReadonlyArray<[string, string]> = [
       ['refine', 'Refine'],
       ['plan', 'Plan'],
@@ -703,14 +704,14 @@ describe('ExecuteView', () => {
       ['review', 'Review'],
       ['create-pr', 'Create PR'],
       ['readiness', 'Readiness'],
-      ['detect-scripts', 'Detect Scripts'],
-      ['detect-skills', 'Detect Skills'],
-      ['create-sprint', 'Create Sprint'],
-      ['close-sprint', 'Close Sprint'],
-      ['add-ticket', 'Add Ticket'],
-      ['remove-ticket', 'Remove Ticket'],
-      ['export-context', 'Export Context'],
-      ['export-requirements', 'Export Requirements'],
+      ['detect-scripts', 'Detect scripts'],
+      ['detect-skills', 'Detect skills'],
+      ['create-sprint', 'Create sprint'],
+      ['close-sprint', 'Close sprint'],
+      ['add-ticket', 'Add ticket'],
+      ['remove-ticket', 'Remove ticket'],
+      ['export-context', 'Export context'],
+      ['export-requirements', 'Export requirements'],
       ['doctor', 'Doctor'],
       ['settings', 'Settings'],
     ];
@@ -729,7 +730,7 @@ describe('ExecuteView', () => {
       const frame = result.lastFrame() ?? '';
       expect(frame, `flowId="${flowId}" should show "${expectedTitle}"`).toContain(expectedTitle);
       // The old hardcoded title must not appear for non-implement flows.
-      // (We check for the word boundary to avoid false positives in titles like "Create Sprint"
+      // (We check for the word boundary to avoid false positives in titles like "Create sprint"
       // which do not contain "Implement".)
       result.unmount();
     }

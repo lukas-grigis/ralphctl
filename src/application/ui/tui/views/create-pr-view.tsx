@@ -21,6 +21,7 @@ import { useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { createCreatePrFlow } from '@src/application/flows/create-pr/flow.ts';
+import { resolveCheckedOutHead } from '@src/application/flows/create-pr/head-branch.ts';
 import { resolveEffort } from '@src/business/settings/resolve-effort.ts';
 import { createAiProvider } from '@src/application/bootstrap/provider-factory.ts';
 import { createSkillsAdapter } from '@src/integration/ai/skills/adapter-factory.ts';
@@ -28,6 +29,7 @@ import { buildComposedSkillSource } from '@src/application/ui/shared/launcher.ts
 import { checkCli } from '@src/application/ui/shared/launch/check-cli.ts';
 import { resolveSprintDir } from '@src/integration/persistence/storage.ts';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
+import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import { Result } from '@src/domain/result.ts';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import type { ProjectId } from '@src/domain/value/id/project-id.ts';
@@ -54,14 +56,16 @@ export const CreatePrView = (): React.JSX.Element => {
   const [prep, setPrep] = useState<PrepState>({ kind: 'loading' });
   const [run, setRun] = useState<RunState>({ kind: 'idle' });
   const [useAi, setUseAi] = useState<boolean>(true);
+  const [prepAttempt, setPrepAttempt] = useState(0);
+  const canOpen = prep.kind === 'ready' && run.kind === 'idle';
   useViewHints([
-    { keys: '↵', label: 'open PR' },
-    { keys: 'a', label: 'toggle AI' },
-    { keys: 'r', label: 'retry', enabledWhen: run.kind === 'error' },
+    { keys: '↵', label: 'open PR', enabledWhen: canOpen },
+    { keys: 'a', label: 'toggle AI', enabledWhen: canOpen },
+    { keys: 'r', label: 'retry', enabledWhen: prep.kind === 'error' || run.kind === 'error' },
     { keys: 'esc', label: 'back' },
   ]);
 
-  // Resolve cwd (project's first repo path) and branch (sprint-execution.branch) up front,
+  // Resolve cwd (project's first repo path) and the branch the PR opens from up front,
   // so the confirm card can show concrete values rather than spinning twice.
   useEffect(() => {
     // Guard the setPrep write behind a `cancelled` flag: if the selection changes (a new load
@@ -76,7 +80,7 @@ export const CreatePrView = (): React.JSX.Element => {
     return () => {
       cancelled = true;
     };
-  }, [deps, selection.projectId, selection.sprintId]);
+  }, [deps, selection.projectId, selection.sprintId, prepAttempt]);
 
   const runCreate = useCallback(
     async (cwd: AbsolutePath): Promise<void> => {
@@ -110,10 +114,13 @@ export const CreatePrView = (): React.JSX.Element => {
       setUseAi((prev) => !prev);
       return;
     }
-    if (input === 'r' && run.kind === 'error') {
+    if (input === 'r' && (prep.kind === 'error' || run.kind === 'error')) {
       // Back to the confirm card (re-enabling the `a` toggle) rather than re-firing directly —
       // this view creates an upstream PR, so every attempt goes through the explicit Enter.
       setRun({ kind: 'idle' });
+      // Re-read the branch: switching it in another terminal is how a refusal gets fixed.
+      setPrep({ kind: 'loading' });
+      setPrepAttempt((n) => n + 1);
     }
   });
 
@@ -125,8 +132,8 @@ export const CreatePrView = (): React.JSX.Element => {
 };
 
 /**
- * Resolve the confirm card's inputs: the project's first repo path (`cwd`) and the sprint
- * execution's branch. Pure I/O, no state writes — the caller's effect owns the cancelled-flag
+ * Resolve the confirm card's inputs: the project's first repo path (`cwd`) and the branch the PR
+ * opens from. Pure I/O, no state writes — the caller's effect owns the cancelled-flag
  * gate around the resulting `setPrep`, so (like `useAsyncLoad`'s untracked loaders) this runs
  * to natural completion even if the caller ends up discarding the result.
  */
@@ -149,7 +156,22 @@ const resolvePrepState = async (
   if (execution.value.branch === null) {
     return { kind: 'error', message: 'Sprint has no branch — implement at least one task first.' };
   }
-  return { kind: 'ready', cwd, branch: execution.value.branch };
+  const branch = await resolveHeadBranch(deps, sprintId, cwd, execution.value.branch);
+  if (!branch.ok) return { kind: 'error', message: branch.error.message };
+  return { kind: 'ready', cwd, branch: branch.value };
+};
+
+/** A sprint without a pinned branch stores an empty one; the PR then opens from what is checked out. */
+const resolveHeadBranch = async (
+  deps: AppDeps,
+  sprintId: SprintId,
+  cwd: AbsolutePath,
+  stored: string
+): Promise<Result<string, DomainError>> => {
+  if (stored !== '') return Result.ok(stored);
+  const sprint = await deps.sprintRepo.findById(sprintId);
+  if (!sprint.ok) return Result.error(sprint.error);
+  return resolveCheckedOutHead(deps.gitRunner, { cwd, base: DEFAULT_BASE, sprint: sprint.value });
 };
 
 /**
@@ -291,6 +313,7 @@ const renderBody = (prep: PrepState, run: RunState, useAi: boolean): React.JSX.E
         <Text color={inkColors.error}>
           {glyphs.bullet} {prep.message}
         </Text>
+        <Text dimColor>press r to check again</Text>
       </Card>
     );
   }

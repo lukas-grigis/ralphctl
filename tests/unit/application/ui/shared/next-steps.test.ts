@@ -254,6 +254,12 @@ describe('buildNextSteps — settled-run prepend', () => {
     expect(steps[0]?.detail).toContain('unchanged');
   });
 
+  it('drops the a chord once a run has ended, because that screen does not bind it', () => {
+    const { steps } = buildNextSteps(withSprint('draft', { runStatus: 'completed' }));
+    expect(steps[0]?.label).toBe('add a ticket');
+    expect(steps[0]?.key).toBeUndefined();
+  });
+
   it('a completed run prepends nothing — the state rows ARE the answer', () => {
     const { steps } = buildNextSteps({ ...withSprint('review'), runStatus: 'completed' });
     expect(steps.map((s) => s.key)).not.toContain('r');

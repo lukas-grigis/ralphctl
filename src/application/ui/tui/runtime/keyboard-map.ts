@@ -65,6 +65,14 @@ export const footerGlobalHints: ReadonlyArray<{ readonly keys: string; readonly 
   .map((b) => ({ keys: b.keys.join('/'), label: b.label }));
 
 /**
+ * The whole footer while a prompt owns the keyboard: every other global chord is muted then (`q`
+ * types a letter), and the prompt prints its own keys right below its input.
+ */
+export const promptFooterHints: ReadonlyArray<{ readonly keys: string; readonly label: string }> = [
+  { keys: globalKeys.quit.keys[1], label: globalKeys.quit.label },
+];
+
+/**
  * Bindings local to the sprint picker — the cross-project sprint list mounted from `S`.
  *
  * `t` toggles between "all projects" (the default) and the current project only. Free across
@@ -113,6 +121,9 @@ export const contextualKeys = {
   disableSkill: { keys: ['d'], label: 'disable skill for picked flows' },
   updateSkill: { keys: ['u'], label: 'update skill from bundle' },
   updateAllSkills: { keys: ['U'], label: 'update every out-of-date skill' },
+  publishTicket: { keys: ['p'], label: 'create or comment on the ticket issue (asks first)' },
+  detectScripts: { keys: ['c'], label: 'detect setup and verify scripts for the focused repo' },
+  detectSkills: { keys: ['t'], label: 'detect skills for the focused repo' },
   openEvaluation: { keys: ['v'], label: "open the focused task's evaluation verdict" },
   reloadFromDisk: { keys: ['r'], label: 're-read the sprint list / sprint detail from disk' },
 } as const satisfies Record<string, KeyBinding>;
@@ -231,13 +242,13 @@ const signalReference: KeySection = {
     { keys: [], label: 'learning', description: 'cross-task insight worth noting' },
     { keys: [], label: 'decision', description: 'design choice the AI committed to' },
     { keys: [], label: 'verified', description: 'task self-check gate passed' },
-    { keys: [], label: 'blocked', description: 'task halted — check gate failed or AI self-reported stuck' },
+    { keys: [], label: 'blocked', description: 'task halted: check failed or the AI reported stuck' },
     { keys: [], label: 'commit', description: 'proposed commit message for the task' },
     { keys: [], label: 'note', description: 'general annotation' },
     { keys: [], label: 'script', description: 'setup or check script discovered or run' },
     { keys: [], label: 'proposal', description: 'AI-authored context file or skill draft' },
     { keys: [], label: 'skills', description: 'skill suggestions surfaced for this run' },
-    { keys: [], label: 'reproduce', description: 'failing test written to demonstrate a reported defect' },
+    { keys: [], label: 'reproduce', description: 'failing test that shows a reported defect' },
     { keys: [], label: 'judge', description: 'best-of-N candidate comparison verdict' },
   ],
 };

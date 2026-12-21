@@ -86,6 +86,7 @@ describe('createCloseSprintFlow', () => {
     expect(runner.trace.map((t) => t.elementName)).toEqual([
       'load-sprint',
       'assert-sprint-status',
+      'offer-distill',
       'distill-learnings',
       'transition-sprint-to-done',
       'progress-journal-close',
@@ -133,6 +134,7 @@ describe('createCloseSprintFlow', () => {
       'load-sprint',
       'assert-sprint-status',
       'refresh-memory-mirror',
+      'offer-distill',
       'distill-learnings',
       'transition-sprint-to-done',
       'progress-journal-close',

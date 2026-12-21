@@ -1,8 +1,8 @@
 /**
  * Sprint detail — presentational render branch.
  *
- * `SprintDetailContent` is the top-level branch (help overlay > load/error states > remove
- * confirm > the loaded body) and `Body` is the loaded-state layout. Both are pure render —
+ * `SprintDetailContent` is the top-level branch (help overlay > load/error states > remove or
+ * publish confirm > the loaded body) and `Body` is the loaded-state layout. Both are pure render —
  * every prop is handed down from `useSprintDetailBody` in `detail-body.tsx`.
  */
 
@@ -14,7 +14,9 @@ import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { Project } from '@src/domain/entity/project.ts';
 import type { Ticket } from '@src/domain/entity/ticket.ts';
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
-import { NextPhaseCard, SprintHeader } from '@src/application/ui/tui/views/sprint-detail-internals/header-card.tsx';
+import { SprintHeader } from '@src/application/ui/tui/views/sprint-detail-internals/header-card.tsx';
+import { NextStepCard } from '@src/application/ui/tui/views/sprint-detail-internals/next-step-card.tsx';
+import type { PublishPlan } from '@src/application/ui/tui/views/sprint-detail-internals/publish-ticket.ts';
 import { OutcomeReportCard } from '@src/application/ui/tui/views/sprint-detail-internals/outcome-card.tsx';
 import { TicketsSection } from '@src/application/ui/tui/views/sprint-detail-internals/ticket-list.tsx';
 import { TasksSection } from '@src/application/ui/tui/views/sprint-detail-internals/task-summary.tsx';
@@ -29,6 +31,8 @@ export interface SprintDetailContentProps {
   readonly confirmRemove: Ticket | undefined;
   readonly onCancelRemove: () => void;
   readonly onRemoveConfirmed: (target: Ticket, confirmed: boolean) => void;
+  readonly confirmPublish: PublishPlan | undefined;
+  readonly onPublishConfirmed: (plan: PublishPlan, confirmed: boolean) => void;
   readonly project: Project | undefined;
   readonly focusList: readonly FocusItem[];
   readonly cursorIdx: number;
@@ -38,7 +42,7 @@ export interface SprintDetailContentProps {
 }
 
 /**
- * Top-level render branch: help overlay > load/error states > remove confirm > the loaded
+ * Top-level render branch: help overlay > load/error states > remove / publish confirm > the loaded
  * body. Flat if-returns instead of a nested ternary chain — same branch order and same props
  * as before, just laid out as one branch per line.
  */
@@ -48,6 +52,8 @@ export const SprintDetailContent = ({
   confirmRemove,
   onCancelRemove,
   onRemoveConfirmed,
+  confirmPublish,
+  onPublishConfirmed,
   project,
   focusList,
   cursorIdx,
@@ -72,6 +78,9 @@ export const SprintDetailContent = ({
       />
     );
   }
+  if (confirmPublish !== undefined) {
+    return <PublishConfirm plan={confirmPublish} onAnswer={(yes) => onPublishConfirmed(confirmPublish, yes)} />;
+  }
   return (
     <Body
       bundle={state.value}
@@ -84,6 +93,33 @@ export const SprintDetailContent = ({
     />
   );
 };
+
+const PublishConfirm = ({
+  plan,
+  onAnswer,
+}: {
+  readonly plan: PublishPlan;
+  readonly onAnswer: (confirmed: boolean) => void;
+}): React.JSX.Element => (
+  <ConfirmCard
+    title={
+      plan.kind === 'create' ? (
+        <Text>
+          Create a {plan.tracker} issue in <Text bold>{plan.target}</Text> for <Text bold>{plan.ticket.title}</Text>?
+        </Text>
+      ) : (
+        <Text>
+          Post the approved requirements of <Text bold>{plan.ticket.title}</Text> as a comment on{' '}
+          <Text bold>{plan.target}</Text>?
+        </Text>
+      )
+    }
+    body={<Text dimColor>Everyone who can see that repository will see it.</Text>}
+    message={plan.kind === 'create' ? 'Create it?' : 'Post it?'}
+    onSubmit={onAnswer}
+    onCancel={() => onAnswer(false)}
+  />
+);
 
 interface BodyProps {
   readonly bundle: SprintBundle;
@@ -108,8 +144,9 @@ const Body = ({
   return (
     <Box flexDirection="column">
       <SprintHeader sprint={sprint} tasks={tasks} isCurrent={isCurrent} />
-      <NextPhaseCard sprint={sprint} tasks={tasks} />
       {(sprint.status === 'review' || sprint.status === 'done') && <OutcomeReportCard sprint={sprint} tasks={tasks} />}
+      {/* Right above the list: on a short terminal the page follows the focused card, and only its neighbour stays visible. */}
+      <NextStepCard sprint={sprint} tasks={tasks} />
       <TicketsSection
         sprint={sprint}
         tasks={tasks}

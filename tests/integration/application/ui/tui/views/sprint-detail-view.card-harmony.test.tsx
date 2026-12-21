@@ -41,8 +41,7 @@ const makeSprint = (tickets: readonly unknown[]): Sprint =>
     slug: 'demo-sprint',
     name: 'Demo Sprint',
     projectId: 'proj-fixture' as never,
-    // `done` keeps the "Next phase" affordance as plain text rather than a card so the only
-    // bordered frames in the rendered tree are the sprint header, the tickets, and the tasks.
+    // A closed sprint: the frames are matched by their marker text, so the other cards do not interfere.
     status: 'done',
     tickets,
   }) as unknown as Sprint;

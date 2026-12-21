@@ -1,22 +1,17 @@
 /**
- * Sprint-detail header — the bordered card at the top of the view, its inline phase ribbon, and
- * the phase-aware "Next phase" card that sits immediately below.
- *
- * Renders the sprint name, status chip, slug, ticket / task counts, the phase timeline (with
- * elapsed-between-transitions), and the pipeline map. The companion `NextPhaseCard` suggests
- * the operator's next action — "Add tickets", "Refine N pending ticket(s)", … — keyed off the
- * sprint status; its projection logic (`phaseAction`) is exported so non-rendering surfaces can
- * reuse it without pulling in Ink.
+ * Sprint-detail header — the bordered card at the top of the view: sprint name, status chip, slug,
+ * ticket / task counts, the phase timeline (with elapsed-between-transitions) and the stage line.
  */
 
 import React from 'react';
 import { Box, Text } from 'ink';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
-import { PipelineMap } from '@src/application/ui/tui/components/pipeline-map.tsx';
+import { SprintPipeline } from '@src/application/ui/tui/components/sprint-pipeline.tsx';
 import { sprintStatusKind, StatusChip } from '@src/application/ui/tui/components/status-chip.tsx';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { fmtDuration, fmtIsoAbsolute } from '@src/application/ui/tui/theme/duration.ts';
+import { snapshotFromLoadedSprint } from '@src/application/ui/shared/state-snapshot.ts';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { Task } from '@src/domain/entity/task.ts';
 
@@ -60,7 +55,7 @@ export const SprintHeader = ({
         <PhaseTimeline sprint={sprint} />
       </Box>
       <Box marginTop={spacing.section}>
-        <PipelineMap status={sprint.status} />
+        <SprintPipeline snapshot={snapshotFromLoadedSprint({ sprint, tasks })} />
       </Box>
     </Card>
   );
@@ -136,129 +131,6 @@ const PhaseTimeline = ({ sprint }: { readonly sprint: Sprint }): React.JSX.Eleme
           )}
         </Box>
       ))}
-    </Box>
-  );
-};
-
-interface PhaseAction {
-  readonly label: string;
-  readonly hint: string;
-}
-
-export const phaseAction = (sprint: Sprint, tasks: readonly Task[]): PhaseAction | undefined => {
-  const pending = sprint.tickets.filter((t) => t.status === 'pending').length;
-  const approved = sprint.tickets.filter((t) => t.status === 'approved').length;
-  const todo = tasks.filter((t) => t.status === 'todo').length;
-  const inProgress = tasks.filter((t) => t.status === 'in_progress').length;
-  const blocked = tasks.filter((t) => t.status === 'blocked').length;
-  // Both `todo` and `in_progress` tasks are resumable on the next implement launch — an
-  // `in_progress` task is one left mid-run by a prior crash and is reset to `todo` on relaunch.
-  // Counting only `todo` here contradicted Home (which counts both) for crash-resumed sprints.
-  const resumable = todo + inProgress;
-  switch (sprint.status) {
-    case 'draft':
-      if (sprint.tickets.length === 0) {
-        return { label: 'Add tickets', hint: 'Press a to start adding inputs to this sprint.' };
-      }
-      if (pending > 0) {
-        return {
-          label: `Refine ${String(pending)} pending ticket(s)`,
-          hint: 'Press n → refine. Tickets become inputs for plan once approved.',
-        };
-      }
-      if (approved > 0) {
-        return {
-          label: `Plan ${String(approved)} approved ticket(s)`,
-          hint: 'Press n → plan. Generates a dependency-ordered task list.',
-        };
-      }
-      return undefined;
-    case 'planned':
-    case 'active':
-      if (resumable > 0) {
-        return {
-          label: `Implement ${String(resumable)} resumable task(s)`,
-          hint: 'Press n → implement. The loop picks tasks in dependency order and commits as it goes.',
-        };
-      }
-      return { label: 'Review pending tasks', hint: 'No pending tasks — check the list below for blocked / done.' };
-    case 'review':
-      // Blocked-aware on purpose: this is the guidance surface that used to walk an operator
-      // straight into closing a sprint with unfinished work without ever mentioning it.
-      if (blocked > 0) {
-        return {
-          label: `${String(blocked)} task(s) blocked`,
-          hint: `Press B to jump to one, u to retry it, or n → close-sprint to accept as-is — close does not refuse, but it will ask you to confirm with ${String(blocked)} still blocked.`,
-        };
-      }
-      return {
-        label: 'Open a pull request, then close',
-        hint: 'Press n → create-pr to surface for human approval, then n → close-sprint when you are done.',
-      };
-    case 'done':
-      // A closed sprint is not a dead end when it still has blocked work: unblocking a task here
-      // reopens the sprint (done → review → active) so the fix is actually reachable again.
-      if (blocked > 0) {
-        return {
-          label: `Sprint closed — ${String(blocked)} task(s) still blocked`,
-          hint: 'Press B to jump to one, then u to reopen this sprint and retry it.',
-        };
-      }
-      return {
-        label: 'Sprint closed',
-        hint: 'No further work happens here. Press S to switch to another sprint.',
-      };
-  }
-};
-
-export const NextPhaseCard = ({
-  sprint,
-  tasks,
-}: {
-  readonly sprint: Sprint;
-  readonly tasks: readonly Task[];
-}): React.JSX.Element | null => {
-  const action = phaseAction(sprint, tasks);
-  if (action === undefined) return null;
-  if (sprint.status === 'done') {
-    // Blocked work in a closed sprint is no longer a dead end (unblocking reopens the sprint),
-    // so this line switches from a dim all-clear checkmark to the same warning presentation the
-    // task cards themselves use — the operator should not mistake "closed" for "nothing left".
-    const stillBlocked = tasks.some((t) => t.status === 'blocked');
-    return (
-      <Box paddingX={spacing.indent} marginTop={spacing.section}>
-        <Text color={stillBlocked ? inkColors.warning : inkColors.muted}>
-          {stillBlocked ? glyphs.warningGlyph : glyphs.check} {action.hint}
-        </Text>
-      </Box>
-    );
-  }
-  // When the only remaining work is partially-complete (`in_progress`, no fresh `todo`), the
-  // sprint was left mid-run by a prior crash. Call out that the next launch resumes that work
-  // so the operator doesn't read "Implement" as starting from scratch.
-  const todo = tasks.filter((t) => t.status === 'todo').length;
-  const inProgress = tasks.filter((t) => t.status === 'in_progress').length;
-  const isResume = (sprint.status === 'planned' || sprint.status === 'active') && inProgress > 0 && todo === 0;
-  return (
-    <Box marginTop={spacing.section}>
-      <Card title="Next phase" tone="primary">
-        <Box flexDirection="column" paddingX={spacing.indent}>
-          <Text bold color={inkColors.primary}>
-            {glyphs.actionCursor} {action.label}
-          </Text>
-          <Box marginTop={spacing.section}>
-            <Text dimColor>{action.hint}</Text>
-          </Box>
-          {isResume && (
-            <Box marginTop={spacing.section}>
-              <Text dimColor>
-                {glyphs.actionCursor} Resume in-progress task {glyphs.emDash} {String(inProgress)} task(s) partially
-                complete from a prior run; press n {glyphs.arrowRight} implement to resume.
-              </Text>
-            </Box>
-          )}
-        </Box>
-      </Card>
     </Box>
   );
 };

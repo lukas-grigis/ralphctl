@@ -311,6 +311,7 @@ export const PathPickerPrompt = ({
           <TextPrompt
             message="Path"
             initial={cwd}
+            escLabel="back"
             onSubmit={(value) => void submitTypedPath(value, { setError, setTyping, onSubmit })}
             onCancel={() => setTyping(false)}
           />

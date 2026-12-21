@@ -1,13 +1,9 @@
 /**
- * End-to-end tests for the add-ticket wizard. Two paths:
- *  - manual entry (no `IssueFetcher` wired): link → title → description → confirm.
- *  - URL-prefilled entry: link → fetch → title (prefilled) → description (prefilled) → confirm.
+ * End-to-end tests for the add-ticket wizard. One first field, two paths:
+ *  - plain text is the title: start → description → confirm.
+ *  - an issue link is fetched: start → fetch → title (filled in) → description (filled in) → confirm.
  *
- * The second path is the whole point of the wizard's ordering — the user pastes a GitHub
- * URL once instead of copy-pasting title and description by hand.
- *
- * Description is required: submitting an empty description on the description step does not
- * advance the wizard. The confirm step always shows the trimmed description text.
+ * Description is optional. Whatever the user typed survives Esc, a failed fetch and a failed save.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -25,13 +21,15 @@ import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { SprintRepository } from '@src/domain/repository/sprint/sprint-repository.ts';
 import type { ExternalIssue, IssueFetcher } from '@src/business/scm/issue-fetcher.ts';
 import { makeDraftSprint, makeProject } from '@tests/fixtures/domain.ts';
-import { ENTER, ESC } from '@tests/integration/application/ui/tui/_keys.ts';
+import { CTRL_U, DOWN, ENTER, ESC } from '@tests/integration/application/ui/tui/_keys.ts';
 import { waitFor, waitForPredicate } from '@tests/integration/application/ui/tui/_wait.ts';
 import { renderView } from '@tests/integration/application/ui/tui/_harness.tsx';
 import { withUpdate } from '@tests/fixtures/sprint-repo-update.ts';
 
+const FIRST_FIELD = 'What do you want built? (or paste an issue link)';
+
 describe('AddTicketView — wizard e2e', () => {
-  it('manual entry: skip link → enter title → enter description → confirm appends the ticket', async () => {
+  it('plain text becomes the title: start → description → confirm appends the ticket', async () => {
     const sprint = makeDraftSprint();
     const save = vi.fn(async (s: Sprint) => {
       void s;
@@ -50,29 +48,21 @@ describe('AddTicketView — wizard e2e', () => {
       initial: { id: 'add-ticket', props: { sprintId: sprint.id } },
     });
 
-    // Step 1: link — skip with an empty URL.
-    await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
-    result.stdin.write(ENTER);
-
-    // Step 2: title (required).
-    await waitFor(() => expect(result.lastFrame()).toMatch(/^\s*▸\s*Title/m));
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    expect(result.lastFrame()).not.toContain('What we');
     result.stdin.write('Implement caching layer');
     await waitFor(() => expect(result.lastFrame()).toContain('Implement caching layer'));
     result.stdin.write(ENTER);
 
-    // Step 3: description (now required — must enter something).
-    await waitFor(() => expect(result.lastFrame()).toContain('Description'));
+    await waitFor(() => expect(result.lastFrame()).toContain('Description (optional)'));
+    expect(result.lastFrame()).toContain('Rough is fine');
     result.stdin.write('Adds a per-request cache');
     await waitFor(() => expect(result.lastFrame()).toContain('Adds a per-request cache'));
     result.stdin.write(ENTER);
 
-    // Step 4: confirm — description should be shown as text, not "(skipped)".
     await waitFor(() => expect(result.lastFrame()).toContain('Add this ticket?'));
     expect(result.lastFrame()).toContain('Adds a per-request cache');
-    // Description field must not show "(skipped)" — it was required and entered.
-    const frame = result.lastFrame() ?? '';
-    const descLine = frame.split('\n').find((l) => l.includes('Description'));
-    expect(descLine).not.toContain('skipped');
+    expect(result.lastFrame()).not.toContain('Link');
     result.stdin.write(ENTER);
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -82,7 +72,7 @@ describe('AddTicketView — wizard e2e', () => {
     expect(saved?.tickets[0]?.status).toBe('pending');
   });
 
-  it('empty description: wizard does not advance when description is empty', async () => {
+  it('description is optional: enter on an empty one goes on to the review and saves', async () => {
     const sprint = makeDraftSprint();
     const save = vi.fn(async (s: Sprint) => {
       void s;
@@ -101,23 +91,20 @@ describe('AddTicketView — wizard e2e', () => {
       initial: { id: 'add-ticket', props: { sprintId: sprint.id } },
     });
 
-    // Step 1: link — skip.
-    await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
-    result.stdin.write(ENTER);
-
-    // Step 2: title.
-    await waitFor(() => expect(result.lastFrame()).toMatch(/^\s*▸\s*Title/m));
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
     result.stdin.write('My ticket');
     await waitFor(() => expect(result.lastFrame()).toContain('My ticket'));
     result.stdin.write(ENTER);
 
-    // Step 3: description — press Enter with empty buffer.
-    await waitFor(() => expect(result.lastFrame()).toContain('Description'));
+    await waitFor(() => expect(result.lastFrame()).toContain('Description (optional)'));
     result.stdin.write(ENTER);
-    await waitFor(() => expect(result.lastFrame()).toContain('Description'));
-    // Wizard should still show the description step — confirm never appears.
-    expect(result.lastFrame()).not.toContain('Add this ticket?');
-    expect(save).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.lastFrame()).toContain('Add this ticket?'));
+    result.stdin.write(ENTER);
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const ticket = save.mock.calls[0]?.[0].tickets[0];
+    expect(ticket?.title).toBe('My ticket');
+    expect(ticket?.description).toBeUndefined();
   });
 
   it('URL prefill: enter link → fetch populates title + description → user accepts both → save', async () => {
@@ -148,7 +135,7 @@ describe('AddTicketView — wizard e2e', () => {
     });
 
     // Step 1: paste the URL.
-    await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
     result.stdin.write('https://github.com/acme/repo/issues/42');
     await waitFor(() => expect(result.lastFrame()).toContain('issues/42'));
     result.stdin.write(ENTER);
@@ -161,11 +148,9 @@ describe('AddTicketView — wizard e2e', () => {
     await waitFor(() => expect(result.lastFrame()).toContain(fetched.body));
     result.stdin.write(ENTER);
 
-    // Step 4: confirm — description field shows the text, not "(skipped)".
+    // Step 4: confirm.
     await waitFor(() => expect(result.lastFrame()).toContain('Add this ticket?'));
-    const frame = result.lastFrame() ?? '';
-    const descLine = frame.split('\n').find((l) => l.includes('Description'));
-    expect(descLine).not.toContain('skipped');
+    expect(result.lastFrame()).toContain(fetched.url);
     result.stdin.write(ENTER);
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -196,9 +181,7 @@ const fillTicket = async (
   result: { stdin: { write: (s: string) => void }; lastFrame: () => string | undefined },
   title: string
 ): Promise<void> => {
-  await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
-  result.stdin.write(ENTER);
-  await waitFor(() => expect(result.lastFrame()).toMatch(/^\s*▸\s*Title/m));
+  await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
   result.stdin.write(title);
   result.stdin.write(ENTER);
   await waitFor(() => expect(result.lastFrame()).toContain('Description'));
@@ -207,6 +190,138 @@ const fillTicket = async (
   await waitFor(() => expect(result.lastFrame()).toContain('Add this ticket?'));
   result.stdin.write(ENTER);
 };
+
+/** The first `failures` saves fail with "disk full", the rest go through. */
+const failingSaves = (
+  sprint: Sprint,
+  failures: number
+): { readonly deps: AppDeps; readonly saved: () => Sprint | undefined } => {
+  let attempts = 0;
+  let saved: Sprint | undefined;
+  const sprintRepo = withUpdate({
+    findById: async () => Result.ok(sprint),
+    save: async (next: Sprint) => {
+      attempts += 1;
+      if (attempts <= failures) return Result.error(new StorageError({ subCode: 'io', message: 'disk full' }));
+      saved = next;
+      return Result.ok(undefined);
+    },
+  }) as unknown as SprintRepository;
+  return { deps: { sprintRepo } as unknown as AppDeps, saved: () => saved };
+};
+
+describe('AddTicketView — nothing typed is lost', () => {
+  const mount = (over: Partial<AppDeps> = {}): ReturnType<typeof renderView> => {
+    const sprint = makeDraftSprint();
+    const { deps } = failingSaves(sprint, 0);
+    return renderView(<PushedAddTicket sprintId={sprint.id} />, {
+      deps: { ...deps, ...over },
+      initial: { id: 'sprints', props: { sprintId: sprint.id } },
+    });
+  };
+  const ISSUE_URL = 'https://github.com/acme/repo/issues/42';
+
+  it('says what is missing when enter is pressed on an empty first field', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Type what you want built'));
+  });
+
+  it('esc keeps a half-typed description for when the user comes back', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    result.stdin.write('Goodbye command');
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Description (optional)'));
+    result.stdin.write('half a thought');
+    result.stdin.write(ESC);
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    expect(result.lastFrame()).toContain('Goodbye command');
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('half a thought'));
+  });
+
+  it('esc on the first field asks before dropping text, and leaves at once when there is none', async () => {
+    const { result, routeIds } = mount();
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    result.stdin.write('Goodbye command');
+    await waitFor(() => expect(result.lastFrame()).toContain('Goodbye command'));
+    result.stdin.write(ESC);
+    await waitFor(() => expect(result.lastFrame()).toContain('Leave without adding this ticket?'));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    expect(result.lastFrame()).toContain('Goodbye command');
+    result.stdin.write(CTRL_U);
+    await waitFor(() => expect(result.lastFrame()).not.toContain('Goodbye command'));
+    result.stdin.write(ESC);
+    await waitForPredicate(() => routeIds().at(-1) === 'sprints');
+  });
+
+  it('a failed fetch keeps the link and lets the user write the title', async () => {
+    const issueFetcher: IssueFetcher = async () =>
+      Result.error(new StorageError({ subCode: 'io', message: 'gh is not signed in' }));
+    const { result } = mount({ issueFetcher });
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    result.stdin.write(ISSUE_URL);
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('gh is not signed in'));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toMatch(/▸\s*Title/));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Title is required.'));
+    result.stdin.write('Write it myself');
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Description (optional)'));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Add this ticket?'));
+    expect(result.lastFrame()).toContain('Write it myself');
+    expect(result.lastFrame()).toContain(ISSUE_URL);
+  });
+
+  it('esc while the issue loads goes back to the link', async () => {
+    const issueFetcher: IssueFetcher = () => new Promise(() => undefined);
+    const { result } = mount({ issueFetcher });
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    result.stdin.write(ISSUE_URL);
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('esc back'));
+    result.stdin.write(ESC);
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
+    expect(result.lastFrame()).toContain(ISSUE_URL);
+  });
+
+  it('a second enter while the repository is checked does not add the ticket twice', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const issuePusher = {
+      resolveOrigin: async () => {
+        await gate;
+        return Result.ok(null);
+      },
+    } as unknown as IssuePusher;
+    const sprint = makeDraftSprint();
+    const save = vi.fn(async (next: Sprint) => {
+      void next;
+      return Result.ok(undefined);
+    });
+    const { result } = renderView(<AddTicketView />, {
+      deps: {
+        sprintRepo: withUpdate({ findById: async () => Result.ok(sprint), save }) as unknown as SprintRepository,
+        projectRepo: { findById: async () => Result.ok(makeProject()) } as unknown as ProjectRepository,
+        issuePusher,
+      } as unknown as AppDeps,
+      initial: { id: 'add-ticket', props: { sprintId: sprint.id } },
+    });
+    await fillTicket(result, 'Only once');
+    result.stdin.write(ENTER);
+    release();
+    await waitFor(() => expect(result.lastFrame()).toContain('Add another ticket?'));
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('AddTicketView — failure steps always have an exit', () => {
   const failingTrackerDeps = (sprint: Sprint): AppDeps => {
@@ -257,27 +372,42 @@ describe('AddTicketView — failure steps always have an exit', () => {
   it('create-failed: yes starts a fresh ticket and counts the saved one', async () => {
     const { result } = await reachCreateFailed(makeDraftSprint());
     result.stdin.write('y');
-    await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
+    await waitFor(() => expect(result.lastFrame()).toContain(FIRST_FIELD));
     expect(result.lastFrame()).toContain('1 ticket added this session');
   });
 
-  it('error step (save failed) offers a way out instead of a dead end', async () => {
+  it('a failed save returns to the review with everything kept, and can be left', async () => {
     const sprint = makeDraftSprint();
-    const deps = {
-      sprintRepo: withUpdate({
-        findById: async () => Result.ok(sprint),
-        save: async () => Result.error(new StorageError({ subCode: 'io', message: 'disk full' })),
-      }) as unknown as SprintRepository,
-    } as unknown as AppDeps;
+    const { deps } = failingSaves(sprint, Number.POSITIVE_INFINITY);
     const { result, routeIds } = renderView(<PushedAddTicket sprintId={sprint.id} />, {
       deps,
       initial: { id: 'sprints', props: { sprintId: sprint.id } },
     });
     await fillTicket(result, 'Will not save');
     await waitFor(() => expect(result.lastFrame()).toContain('disk full'));
-    expect(result.lastFrame()).toContain('Start over with a new ticket?');
-    result.stdin.write('n');
+    const frame = result.lastFrame() ?? '';
+    expect(frame).toContain('Will not save');
+    expect(frame).toContain('some detail');
+    expect(frame).toContain('Try again');
+    result.stdin.write(DOWN);
+    result.stdin.write(DOWN);
+    await waitFor(() => expect(result.lastFrame()).toContain('▸ Leave without saving'));
+    result.stdin.write(ENTER);
     await waitForPredicate(() => routeIds().at(-1) === 'sprints');
+  });
+
+  it('a failed save can be tried again without typing anything twice', async () => {
+    const sprint = makeDraftSprint();
+    const { deps, saved } = failingSaves(sprint, 1);
+    const { result } = renderView(<AddTicketView />, {
+      deps,
+      initial: { id: 'add-ticket', props: { sprintId: sprint.id } },
+    });
+    await fillTicket(result, 'Second time lucky');
+    await waitFor(() => expect(result.lastFrame()).toContain('disk full'));
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(result.lastFrame()).toContain('Add another ticket?'));
+    expect(saved()?.tickets.map((t) => [t.title, t.description])).toEqual([['Second time lucky', 'some detail']]);
   });
 });
 

@@ -38,9 +38,9 @@ export interface CreateCreatePrFlowOpts {
  * Shape (useAi=true):
  *
  *   sequential('create-pr', [
- *     push-branch,                      // git push -u origin <sprint-branch>
+ *     push-branch,                      // git push -u origin <head-branch>
  *     continue-on-error(create-pr-ai, [ // any non-abort failure → warn banner + template fallback
- *       load-create-pr-context,         // hydrate sprint + tasks + headBranch onto ctx
+ *       load-create-pr-context,         // hydrate sprint + tasks onto ctx
  *       build-create-pr-unit,           // mkdir <sprintDir>/create-pr/<run-slug>/
  *       render-prompt-to-file,          // write prompt.md
  *       install-skills,                 // copy the createPr flow's skills into the unit root

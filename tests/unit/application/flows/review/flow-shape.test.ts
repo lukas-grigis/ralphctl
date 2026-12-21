@@ -55,7 +55,7 @@ describe('createReviewFlow — chain-topology fence', () => {
     ]);
   });
 
-  it('splices distill-learnings-step into review-settle, immediately BEFORE the done transition, when deps.distill is present', () => {
+  it('splices offer-distill and distill-learnings-step into review-settle, immediately BEFORE the done transition, when deps.distill is present', () => {
     expect(names(createReviewFlow(stubDeps({ withDistill: true }), makeOpts()))).toStrictEqual([
       'with-repo-lock(review)',
       'review',
@@ -70,6 +70,7 @@ describe('createReviewFlow — chain-topology fence', () => {
       'load-tasks',
       'confirm-blocked-tasks-gate',
       'confirm-blocked-tasks',
+      'offer-distill',
       'distill-learnings-step',
       'transition-sprint-to-done',
     ]);
@@ -124,6 +125,7 @@ describe('createReviewFlow — chain-topology fence', () => {
     expect(settleBody?.children?.map((c) => c.name)).toStrictEqual([
       'load-tasks',
       'confirm-blocked-tasks-gate',
+      'offer-distill',
       'distill-learnings-step',
       'transition-sprint-to-done',
     ]);
@@ -137,6 +139,7 @@ describe('createReviewFlow — chain-topology fence', () => {
     expect(settleBody?.children?.map((c) => c.name)).toStrictEqual([
       'load-tasks',
       'confirm-blocked-tasks-gate',
+      'offer-distill',
       'distill-learnings-step',
       'transition-sprint-to-done',
       'progress-journal-close',

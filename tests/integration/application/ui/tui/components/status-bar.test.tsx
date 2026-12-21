@@ -7,6 +7,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
+import { useInput } from 'ink';
 import { Result } from '@src/domain/result.ts';
 import { StatusBar } from '@src/application/ui/tui/components/status-bar.tsx';
 import { useSystemStatus } from '@src/application/ui/tui/runtime/system-status-context.tsx';
@@ -14,6 +15,8 @@ import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import type { DoctorReport } from '@src/application/flows/doctor/ctx.ts';
 import { waitForPredicate } from '@tests/integration/application/ui/tui/_wait.ts';
 import { renderView, stripAnsi } from '@tests/integration/application/ui/tui/_harness.tsx';
+import { ESC } from '@tests/integration/application/ui/tui/_keys.ts';
+import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 
 const reportRef = vi.hoisted(() => ({ current: undefined as DoctorReport | undefined }));
@@ -99,5 +102,34 @@ describe('StatusBar — hint group separator', () => {
     const flat = stripAnsi(result.lastFrame() ?? '').replace(/\s+/g, ' ');
     expect(flat).toContain('u unblock (3) ·');
     expect(flat).not.toMatch(/unblock \(3\) es/);
+  });
+});
+
+describe('StatusBar — while a prompt owns the keyboard', () => {
+  const PromptedView = (): React.JSX.Element => {
+    const ui = useOverlayState();
+    const [open, setOpen] = React.useState(true);
+    const claimPrompt = ui.claimPrompt;
+    React.useEffect(() => (open ? claimPrompt() : undefined), [open, claimPrompt]);
+    useViewHints([{ keys: 'u', label: 'unblock' }]);
+    useInput((_input, key) => {
+      if (key.escape) setOpen(false);
+    });
+    return <StatusBar />;
+  };
+
+  it('offers only ctrl+c quit, and the full strip again once the prompt closes', async () => {
+    const { result } = renderView(<PromptedView />, { deps, initial: { id: 'home' } });
+    const footer = (): string =>
+      stripAnsi(result.lastFrame() ?? '')
+        .trimEnd()
+        .split('\n')
+        .at(-1)
+        ?.trim() ?? '';
+    await waitForPredicate(() => footer() === 'ctrl+c quit', { label: 'the footer shows only ctrl+c quit' });
+    result.stdin.write(ESC);
+    await waitForPredicate(() => footer().startsWith('u unblock') && footer().includes('h home'), {
+      label: 'the view and global hints are back',
+    });
   });
 });

@@ -1,8 +1,8 @@
 /**
  * Body composition for the execute view — the contents of the running-frame `Box` when no
  * help overlay is mounted. Stitches together the multi-flow strip, baseline-health chip,
- * header card, responsive layout, log section, settled-run footer, and the cancel-scope
- * overlay. Mostly pure presentational — the orchestrator does the data wrangling and just
+ * header card, responsive layout, log section and the cancel-scope overlay; once the run has
+ * settled, the result card leads and the header card follows the tasks as run details. Mostly pure presentational — the orchestrator does the data wrangling and just
  * threads the derived values + handlers down — with one exception: it recomputes the header/
  * footer `tasksDone` counter from `bucketed` + `taskState` via `overlayEntityBlockedStatus`
  * rather than trusting the orchestrator's own (trace-only) count, so the counter agrees with
@@ -19,13 +19,14 @@ import type { SprintExecution } from '@src/domain/entity/sprint-execution.ts';
 import type { Task } from '@src/domain/entity/task.ts';
 import { overlayEntityBlockedStatus } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
 import type { TaskBucket } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
+import { spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import type { TokenUsage } from '@src/application/ui/tui/runtime/use-token-usage.ts';
 
 import { HeaderCard } from '@src/application/ui/tui/views/execute-view-internals/header-card.tsx';
 import { ExecuteLayout } from '@src/application/ui/tui/views/execute-view-internals/layout.tsx';
 import { ImplementLayout } from '@src/application/ui/tui/views/execute-view-internals/implement-layout.tsx';
 import { LogPanel } from '@src/application/ui/tui/views/execute-view-internals/log-panel.tsx';
-import { ResultFooter } from '@src/application/ui/tui/views/execute-view-internals/result-footer.tsx';
+import { RunResult } from '@src/application/ui/tui/views/execute-view-internals/run-result.tsx';
 import type { ResponsiveLayout } from '@src/application/ui/tui/views/execute-view-internals/responsive-layout.ts';
 import type { BucketedExecution } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
 import type { LogEvent } from '@src/business/observability/events.ts';
@@ -65,8 +66,10 @@ export interface ExecuteBodyProps {
   readonly onCancelAttempt: () => void;
   readonly onCancelFlow: () => void;
   readonly onDismissCancelScope: () => void;
-  /** Settled-run "what next" + post-mortem paths, forwarded verbatim to the {@link ResultFooter}. */
+  /** Settled-run "what next" + post-mortem paths, forwarded verbatim to the {@link RunResult}. */
   readonly nextSteps: NextSteps;
+  /** Settled run only: a task card is open below the result. */
+  readonly taskOpen?: boolean;
   /** Runs blocked on a prompt → waiting since (epoch ms). */
   readonly awaiting?: ReadonlyMap<string, number>;
 }
@@ -174,6 +177,7 @@ export const ExecuteBody = (props: ExecuteBodyProps): React.JSX.Element => {
     currentSubStep,
     logEntries,
     nextSteps,
+    taskOpen = false,
   } = props;
   // `tasksDone` is trace-derived (`use-bucketed-tasks.ts`'s `summariseProgress`) and can undercount
   // a task's own-failure block as a pass — see `overlayEntityBlockedStatus`'s doc for why the trace
@@ -182,47 +186,53 @@ export const ExecuteBody = (props: ExecuteBodyProps): React.JSX.Element => {
   // counter never disagrees with what the cards show. `tasksTotal` needs no correction — the
   // overlay only ever changes a task's `status`, never the task count. Falls back to the raw prop
   // when there's no bucket yet, mirroring `summariseProgress`'s own `bucketed?.tasks ?? []`.
-  const effectiveTasksDone = useMemo(
-    () =>
-      bucketed !== undefined
-        ? overlayEntityBlockedStatus(bucketed, taskState, isRunning).tasks.filter((t) => t.status === 'completed')
-            .length
-        : tasksDone,
-    [bucketed, taskState, tasksDone, isRunning]
+  const { done: effectiveTasksDone, blocked: tasksBlocked } = useMemo(() => {
+    if (bucketed === undefined) return { done: tasksDone, blocked: 0 };
+    const { tasks } = overlayEntityBlockedStatus(bucketed, taskState, isRunning);
+    return {
+      done: tasks.filter((t) => t.status === 'completed').length,
+      blocked: tasks.filter((t) => t.status === 'blocked').length,
+    };
+  }, [bucketed, taskState, tasksDone, isRunning]);
+  const headerCard = (
+    <HeaderCard
+      descriptor={descriptor}
+      isRunning={isRunning}
+      tasksDone={effectiveTasksDone}
+      tasksTotal={tasksTotal}
+      currentTask={currentTask}
+      currentTaskIdx={currentTaskIdx}
+      currentTaskName={currentTaskName}
+      currentSubStep={currentSubStep}
+      progress={progress}
+      width={termColumns}
+      waitingSince={awaiting?.get(sessionId)}
+    />
   );
   return (
     <Box flexDirection="column">
       {/* Multi-flow chip strip — renders only when ≥2 sessions are running, so a single-
         flow run pays zero pixels. */}
       <MultiFlowStrip sessions={sessionList} activeId={sessionId} now={now} {...(awaiting ? { awaiting } : {})} />
-      {/* HeaderCard — rendered at all widths. At ≥140 cols the BaselineHealthCard lives in the
-        sidebar; at <140 cols it appears in the narrow layout via ExecuteLayout. */}
-      <HeaderCard
-        descriptor={descriptor}
-        isRunning={isRunning}
-        tasksDone={effectiveTasksDone}
-        tasksTotal={tasksTotal}
-        currentTask={currentTask}
-        currentTaskIdx={currentTaskIdx}
-        currentTaskName={currentTaskName}
-        currentSubStep={currentSubStep}
-        progress={progress}
-        width={termColumns}
-        waitingSince={awaiting?.get(sessionId)}
-      />
+      {isRunning ? (
+        headerCard
+      ) : (
+        <RunResult
+          descriptor={descriptor}
+          tasksDone={effectiveTasksDone}
+          tasksTotal={tasksTotal}
+          tasksBlocked={tasksBlocked}
+          elapsed={elapsed}
+          taskOpen={taskOpen}
+          nextSteps={nextSteps}
+        />
+      )}
 
       <MainRegion {...props} />
 
-      <LogPanel entries={logEntries} maxRows={layout.logRows} />
+      {!isRunning && <Box marginTop={spacing.section}>{headerCard}</Box>}
 
-      <ResultFooter
-        descriptor={descriptor}
-        isRunning={isRunning}
-        tasksDone={effectiveTasksDone}
-        tasksTotal={tasksTotal}
-        elapsed={elapsed}
-        nextSteps={nextSteps}
-      />
+      <LogPanel entries={logEntries} maxRows={layout.logRows} />
 
       <CancelScopePicker {...props} />
     </Box>

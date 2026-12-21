@@ -43,14 +43,6 @@ export const launchCloseSprint = async (ctx: LaunchContext): Promise<LaunchResul
   if (!confirmed.ok || confirmed.value !== true) {
     return { ok: false, reason: 'Cancelled.' };
   }
-  // Second HITL, opt-in and defaulting NO: promoting learnings rewrites the project's native context files (CLAUDE.md
-  // / AGENTS.md / …) — never auto-accept.
-  const distillConfirm = await deps.interactive.askConfirm({
-    message: "Distill this sprint's learnings into project context files? [y/N]",
-    defaultValue: false,
-  });
-  if (!distillConfirm.ok) return { ok: false, reason: 'Cancelled.' };
-  const distillRequested = distillConfirm.value === true;
 
   // The canonical `<id>--<slug>/` sprint dir, with any legacy dir moved onto it first.
   const sprintDir = await ensureCanonicalSprintDir(deps.storage.dataRoot, snapshot.sprint.id, snapshot.sprint.slug);
@@ -88,7 +80,7 @@ export const launchCloseSprint = async (ctx: LaunchContext): Promise<LaunchResul
   const runner = createRunner<CloseSprintCtx>({
     id: sessionId(),
     element,
-    initialCtx: { sprintId: snapshot.sprint.id, distillRequested },
+    initialCtx: { sprintId: snapshot.sprint.id, distillRequested: false },
   });
   return {
     ok: true,

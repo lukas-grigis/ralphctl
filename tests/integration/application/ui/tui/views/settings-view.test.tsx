@@ -72,6 +72,7 @@ const stubRepoWith = (settings: Settings): { readonly repo: SettingsRepository; 
  * `→` the right number of times to land on a known section.
  */
 const SECTIONS = [
+  'overview',
   'presets',
   'global',
   'refine',
@@ -85,7 +86,7 @@ const SECTIONS = [
   'storage',
 ] as const;
 
-/** Step the section cursor from the initial `presets` to the named section. */
+/** Step the section cursor from the initial `overview` to the named section. */
 const goToSection = async (stdin: { write: (s: string) => void }, target: (typeof SECTIONS)[number]): Promise<void> => {
   const steps = SECTIONS.indexOf(target);
   for (let i = 0; i < steps; i += 1) {
@@ -97,10 +98,11 @@ const goToSection = async (stdin: { write: (s: string) => void }, target: (typeo
 describe('SettingsView', () => {
   it('renders the section strip and the active section after the load completes', async () => {
     const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-    await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+    await waitForViewReady(result, (f) => f.includes('What runs now'));
     const frame = result.lastFrame() ?? '';
     // Every section label is in the strip.
     for (const label of [
+      'Overview',
       'Presets',
       'Global',
       'Refine',
@@ -114,8 +116,8 @@ describe('SettingsView', () => {
     ]) {
       expect(frame).toContain(label);
     }
-    // The active (initial) section is Presets; its card title renders below the strip.
-    expect(frame).toContain('Apply: Mixed');
+    // The active (initial) section is Overview; its card renders below the strip.
+    expect(frame).toContain('What runs now');
   });
 
   it('shows an animated Spinner (not static text) while settings are loading', () => {
@@ -130,7 +132,7 @@ describe('SettingsView', () => {
 
   it('shows the storage paths card when the storage section is active', async () => {
     const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-    await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+    await waitForViewReady(result, (f) => f.includes('What runs now'));
     await goToSection(result.stdin, 'storage');
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('Storage paths');
@@ -139,7 +141,9 @@ describe('SettingsView', () => {
 
   it('exposes ←/→ section, ↑/↓ move, ↵/e edit hints', async () => {
     const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-    await waitForViewReady(result, (f) => f.includes('section'));
+    await waitForViewReady(result, (f) => f.includes('What runs now'));
+    // Overview is read-only; the edit hints belong to the editable sections.
+    await goToSection(result.stdin, 'global');
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('section');
     expect(frame).toContain('move');
@@ -148,7 +152,7 @@ describe('SettingsView', () => {
 
   it('renders Implement as a parent card with indented generator and evaluator sub-rows', async () => {
     const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-    await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+    await waitForViewReady(result, (f) => f.includes('What runs now'));
     await goToSection(result.stdin, 'implement');
     const frame = result.lastFrame() ?? '';
     // The parent card carries the non-editable Implement label exactly once; the two role
@@ -199,7 +203,7 @@ describe('SettingsView', () => {
     // evaluator triple) and is the right stress-test for the ≤ ~8-row cap.
     it('caps ↓ at the Implement section last row no matter how many presses arrive', async () => {
       const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await goToSection(result.stdin, 'implement');
       // The Implement section has six fields (generator.{provider,model,effort} +
       // evaluator.{provider,model,effort}). Ten ↓ presses pin the cursor at the last row.
@@ -225,7 +229,7 @@ describe('SettingsView', () => {
 
     it('caps ↑ at the first row inside a section', async () => {
       const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await goToSection(result.stdin, 'harness');
       // Park the cursor on the last row first, then hammer ↑.
       for (let i = 0; i < 5; i += 1) {
@@ -246,7 +250,7 @@ describe('SettingsView', () => {
   describe('model field is catalog-only', () => {
     it('does not mount a TextPrompt on a model row (no free-text input affordance)', async () => {
       const { result } = renderView(<SettingsView />, { deps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await goToSection(result.stdin, 'refine');
       // Refine section field order: 0 provider, 1 model, 2 effort. One ↓ lands on the model
       // row; ↵ opens the picker.
@@ -281,15 +285,14 @@ describe('SettingsView', () => {
     const stub = stubRepoWith(initial);
     const stubDeps: AppDeps = { settingsRepo: stub.repo } as unknown as AppDeps;
     const { result } = renderView(<SettingsView />, { deps: stubDeps, initial: { id: 'settings' } });
-    await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+    await waitForViewReady(result, (f) => f.includes('What runs now'));
     await goToSection(result.stdin, 'refine');
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain(offCatalogModel);
   });
 
   describe('provider availability gate', () => {
-    // Section ordering puts Refine third (presets → global → refine), so two RIGHT presses
-    // step from the initial Presets section to Refine; ENTER on the first row (provider)
+    // Refine is the fourth section (overview → presets → global → refine); ENTER on the first row (provider)
     // opens the picker.
     const openRefineProviderPicker = async (
       stdin: { write: (s: string) => void },
@@ -305,7 +308,7 @@ describe('SettingsView', () => {
       const stub = stubRepoWith(DEFAULT_SETTINGS);
       const stubDeps: AppDeps = { settingsRepo: stub.repo } as unknown as AppDeps;
       const { result } = renderView(<SettingsView />, { deps: stubDeps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await openRefineProviderPicker(result.stdin, result.lastFrame);
       const frame = result.lastFrame() ?? '';
       expect(frame).toContain('github-copilot (not installed)');
@@ -320,7 +323,7 @@ describe('SettingsView', () => {
       const stub = stubRepoWith(DEFAULT_SETTINGS);
       const stubDeps: AppDeps = { settingsRepo: stub.repo } as unknown as AppDeps;
       const { result } = renderView(<SettingsView />, { deps: stubDeps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await openRefineProviderPicker(result.stdin, result.lastFrame);
       // Strip the rendered frame's word-wrap whitespace before asserting — ink may break the
       // footer across multiple lines depending on terminal width, but the install command must
@@ -342,7 +345,7 @@ describe('SettingsView', () => {
       const stub = stubRepoWith(DEFAULT_SETTINGS);
       const stubDeps: AppDeps = { settingsRepo: stub.repo } as unknown as AppDeps;
       const { result } = renderView(<SettingsView />, { deps: stubDeps, initial: { id: 'settings' } });
-      await waitForViewReady(result, (f) => f.includes('Apply: Mixed'));
+      await waitForViewReady(result, (f) => f.includes('What runs now'));
       await openRefineProviderPicker(result.stdin, result.lastFrame);
       const frame = result.lastFrame() ?? '';
       expect(frame).toContain('No AI provider CLI is installed.');
