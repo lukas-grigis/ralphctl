@@ -197,8 +197,9 @@ const launchEntry = async (entry: FlowEntry, snapshot: AppStateSnapshot, ctx: La
     return false;
   }
   attachRepositoryCapture(result.runner, ui);
-  // `replace` so the launching view isn't left on the stack behind the run.
-  openFlowSession({ sessions, router }, result, entry.manifest.id, { mode: 'replace' });
+  // `replace` so the Flows menu isn't left behind the run; a launch from the root pushes, or esc would have nowhere to go.
+  const mode = router.stack.length > 1 ? 'replace' : 'push';
+  openFlowSession({ sessions, router }, result, entry.manifest.id, { mode });
   reload();
   return true;
 };

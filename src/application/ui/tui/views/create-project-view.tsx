@@ -1,18 +1,12 @@
 /**
- * Create-project view — interactive wizard for assembling a new {@link Project} aggregate.
+ * Create-project view — from a repository to a saved {@link Project} in one keystroke.
  *
- * Walks the user through:
- *   1. Project display name (required)
- *   2. Project slug (defaults to kebab-case(name); editable)
- *   3. Project description (optional, blank to skip)
- *   4. First repository path (required, absolute; `~/` is expanded against `os.homedir()`)
- *   5. First repository name (defaults to basename(path))
- *   6. Confirm → save via `createProjectUseCase` (rejects a taken slug), stamp the new id as current, then route home.
- *      On a failure, esc returns to the step the error points at (confirm for storage), answers kept.
+ *   1. The git repository ralphctl was started in (or a picked folder) is offered as the project, named after its folder.
+ *   2. ↵ saves it. "Change name and details" walks name → slug → description → path → repo name → confirm instead,
+ *      prefilled with the same values.
  *
- * Mirrors the welcome-view embedding style: prompts are rendered inline rather than going
- * through the prompt queue, since this view *is* a sequence of prompts and has nothing else
- * competing for keyboard focus.
+ * On a failure, esc returns to the step the error points at (confirm for storage), answers kept. Prompts render inline
+ * rather than through the prompt queue: this view is a sequence of prompts and nothing competes for the keyboard.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -25,185 +19,52 @@ import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { usePromptInput } from '@src/application/ui/tui/prompts/use-prompt-input.ts';
 import { TextPrompt } from '@src/application/ui/tui/prompts/text-prompt.tsx';
 import { ConfirmPrompt } from '@src/application/ui/tui/prompts/confirm-prompt.tsx';
+import { SelectPrompt } from '@src/application/ui/tui/prompts/select-prompt.tsx';
 import { PathPickerPrompt } from '@src/application/ui/tui/prompts/path-picker-prompt.tsx';
-import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import { useDeps } from '@src/application/ui/tui/runtime/deps-context.tsx';
+import { isGitRoot } from '@src/application/ui/tui/runtime/find-git-root.ts';
 import { expandHome } from '@src/application/ui/tui/runtime/expand-home.ts';
 import { useRouter } from '@src/application/ui/tui/runtime/router.tsx';
 import { useSelection } from '@src/application/ui/tui/runtime/selection-context.tsx';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
-import { createProjectUseCase } from '@src/business/project/create-project.ts';
-import type { Project } from '@src/domain/entity/project.ts';
-import { createRepository } from '@src/domain/entity/repository.ts';
-import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import { ConflictError } from '@src/domain/value/error/conflict-error.ts';
-import { Slug } from '@src/domain/value/slug.ts';
+import type { Choice } from '@src/business/interactive/prompt.ts';
+import {
+  backStep,
+  carry,
+  draftFromFolder,
+  firstStep,
+  saveProject,
+  type ConfirmStep,
+  type Step,
+} from '@src/application/ui/tui/views/create-project-internals/steps.ts';
 import { toKebabCase } from '@src/domain/value/kebab-case.ts';
-
-/** Every answer the wizard collects — the confirm step's payload. */
-interface Draft {
-  readonly name: string;
-  readonly slug: string;
-  readonly description: string;
-  readonly repoPath: string;
-  readonly repoName: string;
-}
-
-/** `prefill` holds answers from a later step the user stepped back from, used as prompt defaults. */
-interface Prefill {
-  readonly prefill?: Draft;
-}
-
-type Step =
-  | { readonly kind: 'name' }
-  | ({ readonly kind: 'slug'; readonly name: string } & Prefill)
-  | ({ readonly kind: 'description'; readonly name: string; readonly slug: string } & Prefill)
-  | ({
-      readonly kind: 'repo-path';
-      readonly name: string;
-      readonly slug: string;
-      readonly description: string;
-    } & Prefill)
-  | ({
-      readonly kind: 'repo-name';
-      readonly name: string;
-      readonly slug: string;
-      readonly description: string;
-      readonly repoPath: string;
-    } & Prefill)
-  | ({ readonly kind: 'confirm' } & Draft)
-  | { readonly kind: 'saving' }
-  | { readonly kind: 'error'; readonly message: string; readonly back: Step };
-
-type ConfirmStep = Extract<Step, { kind: 'confirm' }>;
-
-const carry = (prefill: Draft | undefined): Prefill => (prefill !== undefined ? { prefill } : {});
-
-const draftOf = (s: ConfirmStep): Draft => ({
-  name: s.name,
-  slug: s.slug,
-  description: s.description,
-  repoPath: s.repoPath,
-  repoName: s.repoName,
-});
-
-/**
- * Previous step for the current one. Used as the `esc` target so the user can fix a typo
- * without starting the wizard over. Returns `undefined` on the first step (esc cancels the
- * wizard entirely) and while saving.
- */
-const backStep = (step: Step): Step | undefined => {
-  switch (step.kind) {
-    case 'name':
-      return undefined;
-    case 'slug':
-      // A new name re-derives the slug default, so kept answers stop here.
-      return { kind: 'name' };
-    case 'description':
-      return { kind: 'slug', name: step.name, ...carry(step.prefill) };
-    case 'repo-path':
-      return { kind: 'description', name: step.name, slug: step.slug, ...carry(step.prefill) };
-    case 'repo-name':
-      return {
-        kind: 'repo-path',
-        name: step.name,
-        slug: step.slug,
-        description: step.description,
-        ...carry(step.prefill),
-      };
-    case 'confirm':
-      return {
-        kind: 'repo-name',
-        name: step.name,
-        slug: step.slug,
-        description: step.description,
-        repoPath: step.repoPath,
-        prefill: draftOf(step),
-      };
-    case 'saving':
-      return undefined;
-    case 'error':
-      return step.back;
-  }
-};
-
-type ErrorStep = Extract<Step, { kind: 'error' }>;
-
-/** Validates the confirmed answers and persists them; a failure names the step esc returns to. */
-const saveProject = async (
-  deps: Pick<AppDeps, 'projectRepo' | 'logger'>,
-  s: ConfirmStep
-): Promise<{ readonly kind: 'saved'; readonly project: Project } | ErrorStep> => {
-  const prefill = draftOf(s);
-  const atSlug: Step = { kind: 'slug', name: s.name, prefill };
-
-  const pathResult = AbsolutePath.parse(expandHome(s.repoPath.trim()));
-  if (!pathResult.ok) {
-    return {
-      kind: 'error',
-      message: `repo path: ${pathResult.error.message}`,
-      back: { kind: 'repo-path', name: s.name, slug: s.slug, description: s.description, prefill },
-    };
-  }
-
-  const repoNameTrim = s.repoName.trim();
-  const repoResult = createRepository({
-    path: pathResult.value,
-    ...(repoNameTrim.length > 0 ? { name: repoNameTrim } : {}),
-  });
-  if (!repoResult.ok) {
-    return {
-      kind: 'error',
-      message: `repo: ${repoResult.error.message}`,
-      back: {
-        kind: 'repo-name',
-        name: s.name,
-        slug: s.slug,
-        description: s.description,
-        repoPath: s.repoPath,
-        prefill,
-      },
-    };
-  }
-
-  const slugInput = s.slug.trim().length > 0 ? Slug.parse(s.slug.trim()) : undefined;
-  if (slugInput !== undefined && !slugInput.ok) {
-    return { kind: 'error', message: `slug: ${slugInput.error.message}`, back: atSlug };
-  }
-
-  const projectResult = await createProjectUseCase({
-    input: {
-      displayName: s.name.trim(),
-      ...(slugInput !== undefined && slugInput.ok ? { slug: slugInput.value } : {}),
-      ...(s.description.trim().length > 0 ? { description: s.description.trim() } : {}),
-      repositories: [repoResult.value],
-    },
-    projectRepo: deps.projectRepo,
-    logger: deps.logger,
-  });
-  if (!projectResult.ok) {
-    const error = projectResult.error;
-    const slugTaken = error instanceof ConflictError && error.field === 'slug';
-    // A failure tied to no single answer (storage) returns to confirm, so a retry is one key.
-    return { kind: 'error', message: error.message, back: slugTaken ? atSlug : s };
-  }
-  return { kind: 'saved', project: projectResult.value };
-};
 
 export const CreateProjectView = (): React.JSX.Element => {
   const deps = useDeps();
   const router = useRouter();
   const selection = useSelection();
   const ui = useOverlayState();
-  const [step, setStep] = useState<Step>({ kind: 'name' });
+  const [step, setStep] = useState<Step>({ kind: 'detecting' });
+
+  const { projectRepo } = deps;
+  useEffect(() => {
+    let cancelled = false;
+    void firstStep(projectRepo).then((next) => {
+      if (!cancelled) setStep(next);
+    });
+    return (): void => {
+      cancelled = true;
+    };
+  }, [projectRepo]);
 
   // The wizard owns input focus end-to-end; suspend global keybindings so `n`/`s`/etc don't
   // hijack characters the user is typing into the prompt.
   const claimPrompt = ui.claimPrompt;
   useEffect(() => claimPrompt(), [claimPrompt]);
 
-  const cancel = (): void => router.pop();
+  // On a first run this view is the stack's root, where a pop goes nowhere.
+  const cancel = (): void => (router.stack.length > 1 ? router.pop() : router.reset({ id: 'home' }));
 
   const submit = async (s: ConfirmStep): Promise<void> => {
     setStep({ kind: 'saving' });
@@ -217,22 +78,9 @@ export const CreateProjectView = (): React.JSX.Element => {
   };
 
   return (
-    <ViewShell title="Create project" subtitle="One project ties together repositories and sprints.">
+    <ViewShell title="Create project" subtitle="point ralphctl at the code you want to work on">
       <Box flexDirection="column">
-        <Card title="What we'll collect" tone="rule">
-          <Box flexDirection="column" paddingX={spacing.indent}>
-            <Text dimColor>
-              {glyphs.bullet} a display name and short slug
-              {'\n'}
-              {glyphs.bullet} an optional description
-              {'\n'}
-              {glyphs.bullet} the absolute path of at least one repository
-            </Text>
-          </Box>
-        </Card>
-        <Box marginTop={spacing.section} flexDirection="column">
-          <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
-        </Box>
+        <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
       </Box>
     </ViewShell>
   );
@@ -245,14 +93,76 @@ interface StepViewProps {
   readonly onSubmit: (s: ConfirmStep) => Promise<void>;
 }
 
-const renderNameStep = (onChange: StepViewProps['onChange'], cancelOrBack: () => void): React.JSX.Element => (
+const renderPickFolderStep = (onChange: StepViewProps['onChange'], cancelOrBack: () => void): React.JSX.Element => (
+  <PathPickerPrompt
+    key="pick-folder"
+    message="Which repository do you want to work on?"
+    onSubmit={(value) => {
+      void isGitRoot(expandHome(value.trim())).then((isGitRepo) =>
+        onChange({ kind: 'offer', repoPath: value, isGitRepo })
+      );
+    }}
+    onCancel={cancelOrBack}
+  />
+);
+
+type OfferAnswer = 'use' | 'other' | 'details';
+
+const renderOfferStep = (
+  step: Extract<Step, { kind: 'offer' }>,
+  onChange: StepViewProps['onChange'],
+  onSubmit: StepViewProps['onSubmit'],
+  onCancel: () => void
+): React.JSX.Element => {
+  const draft = draftFromFolder(step.repoPath, step.isGitRepo);
+  const options: ReadonlyArray<Choice<OfferAnswer>> = [
+    { label: `Yes, set up ${draft.name}`, value: 'use' },
+    { label: 'Choose another folder', value: 'other' },
+    { label: 'Change name and details', value: 'details' },
+  ];
+  return (
+    <Box flexDirection="column">
+      <Card title={draft.name} tone="primary">
+        <Box flexDirection="column" paddingX={spacing.indent}>
+          <Text dimColor>{expandHome(step.repoPath)}</Text>
+          {!step.isGitRepo && (
+            <Text color={inkColors.warning}>
+              {glyphs.warningGlyph} Not a git repository yet. Run `git init` there first: ralphctl commits each finished
+              task.
+            </Text>
+          )}
+        </Box>
+      </Card>
+      <Box marginTop={spacing.section}>
+        <SelectPrompt
+          key="offer"
+          message="Work on this repository?"
+          options={options}
+          onSubmit={(answer) => {
+            if (answer === 'use') void onSubmit({ kind: 'confirm', ...draft });
+            else if (answer === 'other') onChange({ kind: 'pick-folder' });
+            else onChange({ kind: 'name', prefill: draft });
+          }}
+          onCancel={onCancel}
+        />
+      </Box>
+    </Box>
+  );
+};
+
+const renderNameStep = (
+  step: Extract<Step, { kind: 'name' }>,
+  onChange: StepViewProps['onChange'],
+  cancelOrBack: () => void
+): React.JSX.Element => (
   <TextPrompt
     key="name"
     message="Project display name"
+    initial={step.prefill?.name ?? ''}
     onSubmit={(value) => {
       const trimmed = value.trim();
       if (trimmed.length === 0) return;
-      onChange({ kind: 'slug', name: trimmed });
+      onChange({ kind: 'slug', name: trimmed, ...carry(step.prefill) });
     }}
     onCancel={cancelOrBack}
   />
@@ -332,6 +242,7 @@ const renderRepoNameStep = (
           description: step.description,
           repoPath: step.repoPath,
           repoName: value,
+          isGitRepo: step.prefill?.isGitRepo ?? true,
         })
       }
       onCancel={cancelOrBack}
@@ -400,8 +311,15 @@ const StepView = ({ step, onChange, onCancel, onSubmit }: StepViewProps): React.
   const prev = backStep(step);
   const cancelOrBack = prev !== undefined ? (): void => onChange(prev) : onCancel;
   switch (step.kind) {
+    case 'detecting':
+      return <Spinner label="looking for a repository…" />;
+    case 'pick-folder':
+      return renderPickFolderStep(onChange, cancelOrBack);
+    case 'offer':
+      // esc leaves: the picker is one of the options, not something the user came from.
+      return renderOfferStep(step, onChange, onSubmit, onCancel);
     case 'name':
-      return renderNameStep(onChange, cancelOrBack);
+      return renderNameStep(step, onChange, cancelOrBack);
     case 'slug':
       return renderSlugStep(step, onChange, cancelOrBack);
     case 'description':

@@ -4,6 +4,10 @@ import type { SprintStatus } from '@src/domain/entity/sprint.ts';
 import { computeTaskHealthCounts, type AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import { plural } from '@src/application/ui/shared/plural.ts';
 
+/** What a non-flow step does. A surface that can act on it (Home) maps this; the others print the label. */
+export type NextStepAction =
+  'create-project' | 'pick-project' | 'create-sprint' | 'pick-sprint' | 'add-ticket' | 'open-sprint';
+
 export interface NextStep {
   /**
    * A chord that does the step's job (`c` create, `a` add ticket, `S` / `P` switch, `r` on the settled-run surface).
@@ -11,6 +15,7 @@ export interface NextStep {
   readonly key?: string;
   /** Registry id when this row IS a flow launch; `label` then carries the display name. */
   readonly flow?: string;
+  readonly action?: NextStepAction;
   /** Single-verb imperative — DESIGN-SYSTEM § 8.2 — or, on a flow row, the flow's display name. */
   readonly label: string;
   /** Dim parenthetical: the count, or the why. */
@@ -24,12 +29,12 @@ export interface ForensicPath {
 }
 
 export interface NextStepsInput {
-  /** Settled-run surface only; undefined on Work (and while a run is still live). */
+  /** Settled-run surface only; undefined on Home (and while a run is still live). */
   readonly runStatus?: 'completed' | 'failed' | 'aborted';
   /** Display label of the leaf that failed, from the trace. Colours the failed prepend only. */
   readonly failedLeafLabel?: string;
   readonly hasProject: boolean;
-  /** Undefined ⇒ unknown (the settled-run surface): the pre-sprint row defers to Work instead of guessing. */
+  /** Undefined ⇒ unknown (the settled-run surface): the pre-sprint row defers to Home instead of guessing. */
   readonly projectCount?: number;
   readonly sprintCount?: number;
   /** Undefined ⇒ no sprint in context, so the pre-sprint rows answer instead. */
@@ -57,7 +62,7 @@ const runStatusRows = (input: NextStepsInput): readonly NextStep[] => {
     return [
       {
         key: 'r',
-        label: 're-run from Work',
+        label: 're-run',
         detail:
           input.failedLeafLabel !== undefined
             ? `${input.failedLeafLabel} failed — triggers are re-checked first`
@@ -66,28 +71,42 @@ const runStatusRows = (input: NextStepsInput): readonly NextStep[] => {
     ];
   }
   if (input.runStatus === 'aborted') {
-    return [{ key: 'r', label: 're-run from Work', detail: 'the cancelled step left the sprint unchanged' }];
+    return [{ key: 'r', label: 're-run', detail: 'the cancelled step left the sprint unchanged' }];
   }
   return [];
 };
 
 const flowStep = (flow: string, label: string, detail: string): NextStep => ({ flow, label, detail });
 
-/** The settled-run surface binds only ↵ → Work, which then shows the real next step. */
-const OPEN_WORK: NextStep = { key: '↵', label: 'open Work', detail: 'it shows the next step for this project' };
+/** The settled-run surface binds only ↵ → Home, which then shows the real next step. */
+const OPEN_HOME: NextStep = { key: '↵', label: 'go to Home', detail: 'it shows the next step for this project' };
 
 /** Rows for a context with no sprint yet. */
 const preSprintRows = (input: NextStepsInput): readonly NextStep[] => {
   if (!input.hasProject) {
-    if (input.projectCount === undefined) return [OPEN_WORK];
+    if (input.projectCount === undefined) return [OPEN_HOME];
     return input.projectCount === 0
-      ? [{ key: 'c', label: 'create a project' }]
-      : [{ key: 'P', label: 'pick a project', detail: `${plural(input.projectCount, 'project')} in storage` }];
+      ? [{ key: 'c', action: 'create-project', label: 'create a project' }]
+      : [
+          {
+            key: 'P',
+            action: 'pick-project',
+            label: 'pick a project',
+            detail: `${plural(input.projectCount, 'project')} in storage`,
+          },
+        ];
   }
-  if (input.sprintCount === undefined) return [OPEN_WORK];
+  if (input.sprintCount === undefined) return [OPEN_HOME];
   return input.sprintCount === 0
-    ? [{ key: 'c', label: 'create the first sprint' }]
-    : [{ key: 'S', label: 'switch sprint', detail: `${plural(input.sprintCount, 'sprint')} in this project` }];
+    ? [{ key: 'c', action: 'create-sprint', label: 'create the first sprint' }]
+    : [
+        {
+          key: 'S',
+          action: 'pick-sprint',
+          label: 'pick a sprint',
+          detail: `${plural(input.sprintCount, 'sprint')} in this project`,
+        },
+      ];
 };
 
 /**
@@ -118,6 +137,7 @@ const blockedTaskRow = (input: NextStepsInput, sprintIsDone = false): readonly N
     ? []
     : [
         {
+          action: 'open-sprint',
           label: `unblock ${plural(input.blockedTaskCount, 'blocked task')}`,
           detail: blockedTaskDetail(input.blockedTaskCount, input.upstreamBlockedTaskCount, sprintIsDone),
         },
@@ -127,7 +147,7 @@ const blockedTaskRow = (input: NextStepsInput, sprintIsDone = false): readonly N
 const sprintRows = (status: SprintStatus, input: NextStepsInput): readonly NextStep[] => {
   switch (status) {
     case 'draft':
-      if (input.ticketCount === 0) return [{ key: 'a', label: 'add a ticket' }];
+      if (input.ticketCount === 0) return [{ key: 'a', action: 'add-ticket', label: 'add a ticket' }];
       if (input.pendingTicketCount > 0) {
         return [flowStep('refine', 'Refine', `clarify ${plural(input.pendingTicketCount, 'pending ticket')}`)];
       }
@@ -139,19 +159,28 @@ const sprintRows = (status: SprintStatus, input: NextStepsInput): readonly NextS
     case 'active': {
       const blocked = blockedTaskRow(input);
       if (input.resumableTaskCount > 0) {
-        return [...blocked, flowStep('implement', 'Implement', `${plural(input.resumableTaskCount, 'task')} pending`)];
+        return [
+          ...blocked,
+          flowStep('implement', 'Implement', `${plural(input.resumableTaskCount, 'task')} to build and review`),
+        ];
       }
       // Every remaining task is blocked (not merely idle) — the blocked row above already says so with a real count.
       return blocked.length > 0
         ? blocked
-        : [{ label: 'open the sprint and unblock stuck tasks', detail: 'no task is left to run' }];
+        : [
+            {
+              action: 'open-sprint',
+              label: 'open the sprint and unblock stuck tasks',
+              detail: 'no task is left to run',
+            },
+          ];
     }
     case 'review':
       // Three status rows on purpose: all three flows are visible at `review` and all are
       // legitimate. Review leads so the pipeline stage and the first flow row agree.
       return [
         ...blockedTaskRow(input),
-        flowStep('review', 'Review', "apply the evaluator's feedback"),
+        flowStep('review', 'Review', 'ask for changes, or accept the work'),
         flowStep('create-pr', 'Create PR', 'open a pull request'),
         flowStep('close-sprint', 'Close sprint', 'mark the sprint done'),
       ];

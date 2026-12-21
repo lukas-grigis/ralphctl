@@ -122,7 +122,7 @@ describe('HomeView — + hotkey', () => {
     });
 
     // Wait for HomeView's async load to settle before sending input.
-    await waitForViewReady(result, (f) => f.includes('Start by creating a project'));
+    await waitForViewReady(result, (f) => f.includes('Welcome to ralphctl'));
 
     // Before pressing + — record current route count.
     const countBefore = routedIds.length;

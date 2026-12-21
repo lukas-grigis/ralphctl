@@ -8,6 +8,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
+import type { InterruptedTask } from '@src/application/ui/shared/interrupted-tasks.ts';
+import type { NextStep } from '@src/application/ui/shared/next-steps.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import { buildMenuItems, type BuildMenuItemsInput } from '@src/application/ui/tui/views/home-internals/menu-items.ts';
 
@@ -26,13 +28,15 @@ const NO_ATTENTION = {
   now: 0,
   onResumeImplement: vi.fn(),
   onOpenRun: vi.fn(),
+  steps: [],
+  liveRuns: [],
+  onLaunchFlow: vi.fn(),
+  onAction: vi.fn(),
 } as const;
 
 const buildWith = (recentSprints: readonly Sprint[]): ReturnType<typeof buildMenuItems> =>
   buildMenuItems({
     hasProject: true,
-    projectCount: 1,
-    stateLoaded: true,
     loading: false,
     currentSprint: undefined,
     recentSprints,
@@ -65,8 +69,6 @@ describe('buildMenuItems — recent-sprint digit hotkeys', () => {
     const sprints = [makeSprint(1), makeSprint(2)];
     const items = buildMenuItems({
       hasProject: true,
-      projectCount: 1,
-      stateLoaded: true,
       loading: false,
       currentSprint: undefined,
       recentSprints: sprints,
@@ -90,8 +92,6 @@ describe('buildMenuItems — loading placeholder', () => {
   const buildLoading = (loading: boolean, recentSprints: readonly Sprint[] = []): ReturnType<typeof buildMenuItems> =>
     buildMenuItems({
       hasProject: false,
-      projectCount: 0,
-      stateLoaded: false,
       loading,
       currentSprint: undefined,
       recentSprints,
@@ -134,12 +134,10 @@ describe('buildMenuItems — loading placeholder', () => {
 // contradicting the state card beside it, which correctly read "N projects in storage".
 // ────────────────────────────────────────────────────────────────────────────────────────────
 
-describe('buildMenuItems — get-started row', () => {
-  const build = (projectCount: number, hasProject: boolean): ReturnType<typeof buildMenuItems> =>
+describe('buildMenuItems — next step', () => {
+  const build = (over: Partial<BuildMenuItemsInput>): ReturnType<typeof buildMenuItems> =>
     buildMenuItems({
-      hasProject,
-      projectCount,
-      stateLoaded: true,
+      hasProject: true,
       loading: false,
       currentSprint: undefined,
       recentSprints: [],
@@ -151,21 +149,52 @@ describe('buildMenuItems — get-started row', () => {
       onPushAddTicket: vi.fn(),
       onSwitchSprint: vi.fn(),
       onLaunchCreateSprint: vi.fn(),
+      ...over,
     });
+  const implement: NextStep = { flow: 'implement', label: 'Implement', detail: '3 tasks to build and review' };
 
-  const hasCreateRow = (items: ReturnType<typeof buildMenuItems>): boolean =>
-    items.some((i) => i.id === 'create-project');
-
-  it('offers it when storage holds no project at all', () => {
-    expect(hasCreateRow(build(0, false))).toBe(true);
+  it('leads the menu with the recommended flow and launches it', () => {
+    const onLaunchFlow = vi.fn();
+    const [first] = build({ steps: [implement], onLaunchFlow });
+    expect(first).toMatchObject({ section: 'next step', label: 'Implement — 3 tasks to build and review' });
+    first?.onSelect();
+    expect(onLaunchFlow).toHaveBeenCalledWith('implement');
   });
 
-  it('withholds it when projects exist but none is selected', () => {
-    expect(hasCreateRow(build(3, false))).toBe(false);
+  it('turns a non-flow step into a row that performs it', () => {
+    const onAction = vi.fn();
+    const [first] = build({ steps: [{ key: 'a', action: 'add-ticket', label: 'add a ticket' }], onAction });
+    expect(first?.label).toBe('Add a ticket');
+    first?.onSelect();
+    expect(onAction).toHaveBeenCalledWith('add-ticket');
   });
 
-  it('withholds it when a project is selected', () => {
-    expect(hasCreateRow(build(3, true))).toBe(false);
+  it('offers to watch a live run instead of starting the flow a second time', () => {
+    const onOpenRun = vi.fn();
+    const items = build({
+      steps: [implement],
+      liveRuns: [{ sessionId: 'r1', title: 'Implement — X', startedAt: 0 }],
+      now: 60_000,
+      onOpenRun,
+    });
+    expect(items.some((i) => i.id === 'next-implement')).toBe(false);
+    expect(items[0]?.label).toContain('Watch Implement — X');
+    items[0]?.onSelect();
+    expect(onOpenRun).toHaveBeenCalledWith('r1');
+  });
+
+  it('leaves Implement to the attention group while a task is interrupted', () => {
+    const items = build({
+      steps: [implement],
+      interruptedTasks: [{ taskId: 't', name: 'T', attemptN: 1, startedAt: 0 } as unknown as InterruptedTask],
+    });
+    expect(items[0]?.section).toBe('needs attention');
+    expect(items.some((i) => i.id === 'next-implement')).toBe(false);
+  });
+
+  it('offers the first sprint once, not as a next step and a create row', () => {
+    const items = build({ steps: [{ key: 'c', action: 'create-sprint', label: 'create the first sprint' }] });
+    expect(items.filter((i) => i.hotkey === '+').map((i) => i.id)).toEqual(['next-create-sprint']);
   });
 });
 
@@ -173,8 +202,6 @@ describe('buildMenuItems — needs attention', () => {
   const base = (over: Partial<BuildMenuItemsInput>): ReturnType<typeof buildMenuItems> =>
     buildMenuItems({
       hasProject: true,
-      projectCount: 1,
-      stateLoaded: true,
       loading: false,
       currentSprint: undefined,
       recentSprints: [],

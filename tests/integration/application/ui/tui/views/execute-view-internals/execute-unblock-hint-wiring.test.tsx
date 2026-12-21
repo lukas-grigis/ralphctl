@@ -103,12 +103,12 @@ describe('ExecuteView — settled-run `u unblock` hint wiring', () => {
 
   it('omits the hint when no task is blocked', async () => {
     // An ACTIVE sprint so the settled card's Next-steps block prints a `taskState`-DERIVED line:
-    // `run implement · 1 task pending` only exists once the poll has landed a resumable task
+    // `run implement · 1 task to build and review` only exists once the poll has landed a resumable task
     // (before that the same row reads "no task is left to run"). Waiting for the strip itself
     // would settle on the first paint, where `taskState` is still undefined — i.e. the negative
     // below would pass against a build that never wires the flag at all.
     const result = await renderSettled('r-hint-clean', [makeTodoTask({ name: 'still runnable' })], makeActiveSprint());
-    await waitForPredicate(() => (result.lastFrame() ?? '').includes('task pending'), {
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('task to build'), {
       label: 'the polled task list has reached the settled card',
     });
 

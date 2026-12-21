@@ -54,7 +54,7 @@ const PRESET_FOR_PROVIDER: Readonly<Record<AiProvider, PresetName>> = {
   'xai-grok': 'grok-only',
 };
 
-const ZERO_CLI_HINT = `${glyphs.warningGlyph} No AI CLIs detected — install one (claude / copilot / codex / opencode / grok) and run doctor.`;
+const ZERO_CLI_HINT = `${glyphs.warningGlyph} No AI coding tool found. Install one of claude, copilot, codex, opencode or grok, then press ! to check.`;
 
 const pickPresetForDetected = (installed: ReadonlySet<AiProvider>): PresetName => {
   if (installed.size === 1) {
@@ -176,10 +176,8 @@ export const WelcomeView = (): React.JSX.Element => {
   useViewKeys(
     [
       {
-        // `↵` and space are the only keys distinguishable via `input` here — Ink reduces Escape
-        // (and every arrow / fn / backspace key) to `input === ''`, so Escape is handled below
-        // via `key.escape` instead of being folded into this dispatcher's matching.
-        keys: ['\r', ' '],
+        // Escape has no token here; it is handled below via `key.escape`.
+        keys: ['↵', 'space'],
         hint: 'continue',
         run: continueToPendingRoute,
       },
@@ -195,25 +193,25 @@ export const WelcomeView = (): React.JSX.Element => {
   );
 
   return (
-    <ViewShell title="Welcome to ralphctl" subtitle="first-run setup">
+    <ViewShell title="Welcome to ralphctl" subtitle="one moment, then we pick your repository">
       <Box flexDirection="column">
         {/* One card wraps all three steps, so the tone is derived rather than a second card
             added — DESIGN-SYSTEM § 5 wants an error state on an `error`-toned surface. */}
-        <Card title="Seeding settings" tone={step === 'error' ? 'error' : 'primary'}>
+        <Card title="Your AI coding tools" tone={step === 'error' ? 'error' : 'primary'}>
           <Box flexDirection="column" paddingX={spacing.indent}>
-            {step === 'detecting' && <Spinner label="probing PATH for installed AI CLIs…" />}
+            {step === 'detecting' && <Spinner label="checking which AI coding tools you have installed…" />}
             {step === 'seeded' &&
               chosenPreset !== undefined &&
               (noCliDetected ? (
                 <Box flexDirection="column">
                   <Text color={inkColors.warning}>{ZERO_CLI_HINT}</Text>
-                  <Text dimColor>Seeded the {chosenPreset} preset as a placeholder.</Text>
+                  <Text dimColor>You can look around without one. Runs need one of these tools.</Text>
                   <Text dimColor italic>
                     Press ↵ to continue.
                   </Text>
                 </Box>
               ) : (
-                <Text>Seeded with {chosenPreset} preset based on detected CLIs.</Text>
+                <Text>Ready. Using the {chosenPreset} preset for the tools found; change it any time in Settings.</Text>
               ))}
             {step === 'error' && (
               <Box flexDirection="column">
@@ -225,8 +223,7 @@ export const WelcomeView = (): React.JSX.Element => {
         </Card>
         <Box marginTop={spacing.section} paddingX={spacing.indent}>
           <Text dimColor italic>
-            After welcome you can run `ralphctl doctor` (or press `!`) to check that the chosen provider's CLI is
-            installed and your storage is reachable.
+            Press ! at any time to check your setup.
           </Text>
         </Box>
       </Box>

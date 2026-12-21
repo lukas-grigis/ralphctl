@@ -183,9 +183,8 @@ describe('HomeView — switch feedback line', () => {
     // sprintB (Timer Sprint) created second → larger UUID.
     // After SwitchTrigger sets sprintB as current:
     //   recentSprints = [sprintB, sprintA] (desc), currentSprint = sprintB
-    //   initialMenuIndex = 0 (sprintB is at index 0)
-    //   ActionMenu cursor starts at 0 (Timer Sprint)
-    //   Press 'j' → cursor moves to 1 (Alpha Sprint)
+    //   ActionMenu cursor starts on the NEXT STEP row, the sprint rows follow
+    //   Press 'j' twice → cursor moves to Alpha Sprint
     //   Press ENTER → setSprint(sprintA.id, 'Alpha Sprint') → selection changes → re-render
     const sprintA = { ...makeDraftSprint({ name: 'Alpha Sprint' }), projectId: project.id } as unknown as Sprint;
     const sprintB = { ...makeDraftSprint({ name: 'Timer Sprint' }), projectId: project.id } as unknown as Sprint;
@@ -222,11 +221,11 @@ describe('HomeView — switch feedback line', () => {
     // Advance the mock clock past the 3-second window.
     dateNowSpy.mockReturnValue(BASE_TIME + 3_100);
 
-    // Navigate to Alpha Sprint (j from cursor=0 → cursor=1) and select it.
+    // Navigate past the next step and Timer Sprint to Alpha Sprint and select it.
     // This calls setSprint(sprintA.id) which: changes selection.sprintId → HomeView re-renders →
     // switchToastVisible checks Date.now() - lastSwitch.at = 3100 > 3000 → false (hidden).
     // Also lastSwitch.sprintId (sprintB) ≠ new selection.sprintId (sprintA) → also false.
-    result.stdin.write('j');
+    result.stdin.write('jj');
     await tick(50);
     result.stdin.write(ENTER);
     await tick(80);

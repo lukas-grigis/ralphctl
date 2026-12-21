@@ -83,8 +83,8 @@ describe('WelcomeView — first-run UX', () => {
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('claude-only');
     // A CLI was detected, so the copy claims a detection-based choice — not the zero-CLI warning.
-    expect(frame).toContain('based on detected CLIs');
-    expect(frame).not.toContain('No AI CLIs detected');
+    expect(frame).toContain('preset for the tools found');
+    expect(frame).not.toContain('No AI coding tool found');
     expect(frame).not.toContain('Pick an AI provider');
     expect(routes.at(-1)?.id).toBe('create-project');
   });
@@ -138,7 +138,7 @@ describe('WelcomeView — first-run UX', () => {
       initial: { id: 'welcome' },
       onRoute: (e) => routes.push(e),
     });
-    await waitForViewReady(result, (f) => f.includes('No AI CLIs detected'));
+    await waitForViewReady(result, (f) => f.includes('No AI coding tool found'));
 
     expect(saved).toHaveLength(1);
     // The mixed preset routes refine → codex, implement → claude — a clean fingerprint.
@@ -147,10 +147,10 @@ describe('WelcomeView — first-run UX', () => {
     const frame = result.lastFrame() ?? '';
     // Zero CLIs on PATH: the copy must NOT claim a detection-based choice (there was nothing to
     // detect). It warns + points to install + doctor, and labels the mixed seed a placeholder.
-    expect(frame).toContain('No AI CLIs detected');
+    expect(frame).toContain('No AI coding tool found');
     expect(frame).toContain('doctor');
-    expect(frame).not.toContain('based on detected CLIs');
-    expect(frame).toContain('mixed');
+    expect(frame).not.toContain('preset for the tools found');
+    expect(frame).toContain('You can look around without one');
     expect(frame).toContain('Press ↵ to continue');
 
     // Seeding resolved (the settings save above proves it) but the view holds the destination —

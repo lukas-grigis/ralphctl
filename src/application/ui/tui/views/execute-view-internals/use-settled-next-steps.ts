@@ -7,9 +7,8 @@
  * task list `useBaselineHealthData` polls — never from the global selection, which may point
  * elsewhere while several runs are open.
  *
- * `projectCount` / `sprintCount` are genuinely unknown on this surface (no snapshot loader here),
- * so they are pinned at 0. That only ever surfaces on a run with no sprint at all — where "create
- * the first sprint" is the right advice anyway — and is unreachable once a sprint is pinned.
+ * `projectCount` / `sprintCount` are unknown on this surface (no snapshot loader here), so they are
+ * left out and a run without a sprint points at Home, which does know.
  */
 
 import React from 'react';
@@ -154,8 +153,6 @@ export const useSettledNextSteps = ({
         ...(runStatus !== undefined ? { runStatus } : {}),
         ...(failedLeafLabel !== undefined ? { failedLeafLabel } : {}),
         hasProject,
-        projectCount: 0,
-        sprintCount: 0,
         ...(sprintStatus !== undefined ? { sprintStatus } : {}),
         ticketCount,
         pendingTicketCount,

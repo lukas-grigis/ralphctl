@@ -219,17 +219,17 @@ describe('buildNextSteps — pre-sprint rows', () => {
 
   it('project loaded, sprints exist but none picked → the global S chord', () => {
     const { steps } = buildNextSteps({ ...base, sprintCount: 4 });
-    expect(steps[0]).toMatchObject({ key: 'S', label: 'switch sprint' });
+    expect(steps[0]).toMatchObject({ key: 'S', label: 'pick a sprint' });
     expect(steps[0]?.detail).toContain('4');
   });
 
-  it('unknown counts (the settled-run surface) → defer to Work, never a guessed c / S chord', () => {
+  it('unknown counts (the settled-run surface) → defer to Home, never a guessed c / S chord', () => {
     const { projectCount: _p, sprintCount: _s, ...unknownCounts } = base;
     void _p;
     void _s;
     const failed = buildNextSteps({ ...unknownCounts, runStatus: 'failed' }).steps;
     expect(failed.map((s) => s.key)).toEqual(['r', '↵']);
-    expect(failed[1]?.label).toBe('open Work');
+    expect(failed[1]?.label).toBe('go to Home');
     const noProject = buildNextSteps({ ...unknownCounts, hasProject: false }).steps;
     expect(noProject.map((s) => s.key)).toEqual(['↵']);
   });
@@ -242,7 +242,7 @@ describe('buildNextSteps — settled-run prepend', () => {
       runStatus: 'failed',
       failedLeafLabel: 'generate patch',
     });
-    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run from Work' });
+    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run' });
     expect(steps[0]?.detail).toContain('generate patch');
     // The state rows still follow — a failed run does not erase where the sprint stands.
     expect(steps.map((s) => s.flow)).toContain('review');
@@ -250,7 +250,7 @@ describe('buildNextSteps — settled-run prepend', () => {
 
   it('an aborted run leads with re-run and says the sprint is unchanged', () => {
     const { steps } = buildNextSteps({ ...withSprint('draft'), runStatus: 'aborted' });
-    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run from Work' });
+    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run' });
     expect(steps[0]?.detail).toContain('unchanged');
   });
 

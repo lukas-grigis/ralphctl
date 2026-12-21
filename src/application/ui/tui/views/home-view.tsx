@@ -4,12 +4,10 @@
  * Layout:
  *   1. Banner (handled by ViewShell).
  *   2. Section stamp.
- *   3. State summary card: current project + sprint + counts.
- *   4. Pipeline map for the current sprint's lifecycle.
- *   5. Action menu — primary navigation (Flows, Projects, Sprints, Sessions, Settings, Doctor).
+ *   3. State summary card: current project + sprint + counts + lifecycle pipeline.
+ *   4. Action menu — what needs attention, the next step, then the stable navigation rows.
  *
- * The home view never starts a flow itself; it routes the user to the flows screen for that.
- * Keeping a single launch surface keeps the home action menu stable across sessions.
+ * The cursor starts on the next step and ↵ does it, through the same launcher the Flows screen uses.
  *
  * Presentation chunks (state card, menu builder) live under `home-internals/`; this file
  * orchestrates state + effects + key handling.
@@ -27,6 +25,9 @@ import { useAppStateSnapshot } from '@src/application/ui/tui/runtime/use-app-sta
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
 import { useLaunchCreateSprint } from '@src/application/ui/tui/runtime/use-launch-create-sprint.ts';
 import { StateCard } from '@src/application/ui/tui/views/home-internals/state-card.tsx';
+import type { LiveRun } from '@src/application/ui/tui/views/home-internals/next-step-items.ts';
+import { buildNextSteps, nextStepsInputFromSnapshot } from '@src/application/ui/shared/next-steps.ts';
+import { useSuppressGlobalHints, useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { buildMenuItems, type WaitingRun } from '@src/application/ui/tui/views/home-internals/menu-items.ts';
 import { useSessions } from '@src/application/ui/tui/runtime/sessions-context.tsx';
 import { useAwaitingSessions } from '@src/application/ui/tui/runtime/use-awaiting-sessions.ts';
@@ -144,9 +145,7 @@ interface HomeMenuItemsArgs {
   readonly router: ReturnType<typeof useRouter>;
   readonly selection: SelectionApi;
   readonly hasProject: boolean;
-  /** Projects in storage, regardless of which (if any) is selected — see `BuildMenuItemsInput`. */
-  readonly projectCount: number;
-  readonly stateLoaded: boolean;
+  readonly snapshot: AppStateSnapshot | undefined;
   readonly snapshotLoading: boolean;
   readonly currentSprint: Sprint | undefined;
   readonly recentSprints: readonly Sprint[];
@@ -156,7 +155,12 @@ interface HomeMenuItemsArgs {
   readonly interrupted: ReturnType<typeof useInterrupted>;
   readonly resumeImplement: () => void;
   readonly waitingRuns: readonly WaitingRun[];
+  readonly liveRuns: readonly LiveRun[];
+  readonly launchFlow: (flowId: string) => void;
 }
+
+/** Footer hints that do nothing on Home. */
+const HOME_INERT_KEYS = ['esc', 'h'] as const;
 
 /** Minute-level age labels need only a slow refresh. */
 const HOME_CLOCK_TICK_MS = 30_000;
@@ -168,8 +172,7 @@ const useHomeMenuItems = ({
   router,
   selection,
   hasProject,
-  projectCount,
-  stateLoaded,
+  snapshot,
   snapshotLoading,
   currentSprint,
   recentSprints,
@@ -179,10 +182,12 @@ const useHomeMenuItems = ({
   interrupted,
   resumeImplement,
   waitingRuns,
+  liveRuns,
+  launchFlow,
 }: HomeMenuItemsArgs): ReturnType<typeof buildMenuItems> => {
   // The `[WAITING] … 12m` / `interrupted … ago` labels read the clock: a slow tick keeps the memo from freezing them.
   const [clockTick, tick] = useReducer((n: number) => n + 1, 0);
-  const hasAgedRows = waitingRuns.length > 0 || interrupted.tasks.length > 0;
+  const hasAgedRows = waitingRuns.length > 0 || liveRuns.length > 0 || interrupted.tasks.length > 0;
   useEffect(() => {
     if (!hasAgedRows) return undefined;
     const id = setInterval(tick, HOME_CLOCK_TICK_MS);
@@ -192,8 +197,8 @@ const useHomeMenuItems = ({
     () =>
       buildMenuItems({
         hasProject,
-        projectCount,
-        stateLoaded,
+        steps: snapshot === undefined ? [] : buildNextSteps(nextStepsInputFromSnapshot(snapshot)).steps,
+        liveRuns,
         loading: snapshotLoading,
         currentSprint,
         recentSprints,
@@ -205,6 +210,16 @@ const useHomeMenuItems = ({
         interruptedFacts: interrupted.facts,
         now: Date.now(),
         onResumeImplement: resumeImplement,
+        onLaunchFlow: launchFlow,
+        onAction: (action): void => {
+          if (action === 'create-sprint') {
+            void launchCreateSprint();
+            return;
+          }
+          const id = action === 'open-sprint' ? 'sprint-detail' : action;
+          if (id !== 'sprint-detail' && id !== 'add-ticket') router.push({ id });
+          else if (currentSprint !== undefined) router.push({ id, props: { sprintId: currentSprint.id } });
+        },
         onOpenRun: (sessionId) => router.push({ id: 'execute', props: { sessionId } }),
         onPushHome: (id) => router.push({ id }),
         onPushAddTicket: (sprintId) => router.push({ id: 'add-ticket', props: { sprintId } }),
@@ -217,8 +232,7 @@ const useHomeMenuItems = ({
     [
       router,
       hasProject,
-      projectCount,
-      stateLoaded,
+      snapshot,
       snapshotLoading,
       switchSprintDisabled,
       addTicketDisabled,
@@ -229,6 +243,8 @@ const useHomeMenuItems = ({
       interrupted,
       resumeImplement,
       waitingRuns,
+      liveRuns,
+      launchFlow,
       clockTick,
     ]
   );
@@ -284,13 +300,14 @@ const useAttention = (
 ): {
   readonly waitingRuns: readonly WaitingRun[];
   readonly interrupted: ReturnType<typeof useInterrupted>;
+  readonly launch: (flowId: string) => Promise<boolean>;
   readonly resumeImplement: () => void;
   readonly launchError: string | undefined;
 } => {
   const waitingRuns = useWaitingRuns();
   const interrupted = useInterrupted(snapshot);
-  const { resume, launchError } = useResumeLaunch(snapshot, reload, interrupted.dismissStale);
-  return { waitingRuns, interrupted, resumeImplement: resume, launchError };
+  const { launch, resume, launchError } = useResumeLaunch(snapshot, reload, interrupted.dismissStale);
+  return { waitingRuns, interrupted, launch, resumeImplement: resume, launchError };
 };
 
 /** Why the quick actions are unavailable, straight from the snapshot — `undefined` means available. */
@@ -307,18 +324,38 @@ const gatingReasons = (
         : undefined,
 });
 
+/** Runs moving on their own for the current sprint; one parked on a prompt already leads the attention group. */
+const useLiveRuns = (sprintId: string | undefined): readonly LiveRun[] => {
+  const sessions = useSessions();
+  const awaiting = useAwaitingSessions();
+  return useMemo(
+    () =>
+      sessions
+        .map((s) => s.descriptor)
+        .filter(
+          (d) =>
+            sprintId !== undefined && d.status === 'running' && d.pinnedSprintId === sprintId && !awaiting.has(d.id)
+        )
+        .map((d) => ({ sessionId: d.id, title: d.title, startedAt: d.startedAt })),
+    [sessions, awaiting, sprintId]
+  );
+};
+
 /**
- * Initial cursor: an interrupted task first (↵ resumes it), otherwise the row matching the current
- * selection so the user lands on their working sprint. The menu owns the cursor; this is only the seed.
+ * The snapshot, held through a background reload of the same selection. Dropping it for those frames would
+ * blank the card and pull rows from under the cursor just as the user presses ↵.
  */
-const initialMenuIndexFor = (
-  hasAttention: boolean,
-  currentSprint: Sprint | undefined,
-  recentSprints: readonly Sprint[]
-): number => {
-  if (hasAttention || currentSprint === undefined) return 0;
-  const idx = recentSprints.findIndex((s) => s.id === currentSprint.id);
-  return idx >= 0 ? idx : 0;
+const useHeldSnapshot = (
+  state: ReturnType<typeof useAppStateSnapshot>['state'],
+  selection: SelectionApi
+): AppStateSnapshot | undefined => {
+  const key = `${selection.projectId ?? ''}|${selection.sprintId ?? ''}`;
+  const held = useRef<{ readonly key: string; readonly value: AppStateSnapshot } | undefined>(undefined);
+  useEffect(() => {
+    if (state.kind === 'ok') held.current = { key, value: state.value };
+  }, [state, key]);
+  if (state.kind === 'ok') return state.value;
+  return state.kind === 'loading' && held.current?.key === key ? held.current.value : undefined;
 };
 
 export const HomeView = (): React.JSX.Element => {
@@ -328,13 +365,13 @@ export const HomeView = (): React.JSX.Element => {
 
   const { state, reload } = useAppStateSnapshot();
 
-  const snapshot = state.kind === 'ok' ? state.value : undefined;
+  const snapshot = useHeldSnapshot(state, selection);
   const hasProject = snapshot?.project !== undefined;
   const currentSprint = snapshot?.sprint;
   // Covers the pre-fetch `idle` tick as well as `loading` — matches the guard sibling views
   // (sprints-view, pick-sprint-view, projects-view, …) use for their own `LoadingRow`. Without
   // it, the single-render `idle` frame shows a blank hero card indistinguishable from "no data".
-  const snapshotLoading = state.kind === 'loading' || state.kind === 'idle';
+  const snapshotLoading = snapshot === undefined && (state.kind === 'loading' || state.kind === 'idle');
 
   // Refresh the cached breadcrumb status chip from every fresh snapshot load — flows route
   // back to Home after a run settles, so this is where a plan/implement/close transition
@@ -348,7 +385,9 @@ export const HomeView = (): React.JSX.Element => {
   // re-run whenever this render's `??` would allocate a fresh `[]`.
   const recentSprints = useMemo(() => snapshot?.recentSprints ?? [], [snapshot?.recentSprints]);
 
-  const { waitingRuns, interrupted, resumeImplement, launchError } = useAttention(snapshot, reload);
+  const { waitingRuns, interrupted, launch, resumeImplement, launchError } = useAttention(snapshot, reload);
+  const liveRuns = useLiveRuns(currentSprint?.id);
+  const launchFlow = useCallback((flowId: string): void => void launch(flowId), [launch]);
 
   const { visible: switchToastVisible, lastSwitch } = useSwitchToast(selection);
   const { localError, flashErr } = useLocalErrorFlash();
@@ -371,17 +410,12 @@ export const HomeView = (): React.JSX.Element => {
 
   const { switchSprintDisabled, addTicketDisabled } = gatingReasons(hasProject, currentSprint);
   const hasAttention = interrupted.tasks.length > 0 || waitingRuns.length > 0;
-  const initialMenuIndex = useMemo(
-    () => initialMenuIndexFor(hasAttention, currentSprint, recentSprints),
-    [hasAttention, currentSprint, recentSprints]
-  );
 
   const items = useHomeMenuItems({
     router,
     selection,
     hasProject,
-    projectCount: snapshot?.projectCount ?? 0,
-    stateLoaded: state.kind === 'ok',
+    snapshot,
     snapshotLoading,
     currentSprint,
     recentSprints,
@@ -391,7 +425,15 @@ export const HomeView = (): React.JSX.Element => {
     interrupted,
     resumeImplement,
     waitingRuns,
+    liveRuns,
+    launchFlow,
   });
+  useViewHints([
+    { keys: '↑/↓', label: 'move' },
+    { keys: '↵', label: 'select' },
+  ]);
+  // Home is the root: esc has nowhere to go and `h` is already here.
+  useSuppressGlobalHints(HOME_INERT_KEYS);
 
   return (
     <ViewShell title="Home" subtitle="Where do we start today?">
@@ -399,19 +441,19 @@ export const HomeView = (): React.JSX.Element => {
         <HelpOverlay />
       ) : (
         <Box flexDirection="column">
-          <StateCard state={state.kind === 'ok' ? state.value : undefined} loading={snapshotLoading} />
+          <StateCard state={snapshot} loading={snapshotLoading} />
           <HomeFeedbackLines
             switchToastVisible={switchToastVisible}
             switchLabel={lastSwitch?.sprintLabel}
             localError={localError ?? launchError}
           />
           <Box marginY={spacing.section}>
-            {/* Remount when the attention group first appears (the ownership check lands after mount) so the cursor seeds onto it. */}
+            {/* Remount once the snapshot lands, when the sprint changes and when the attention group first appears, so the
+                cursor always starts on the first thing to do rather than on whatever row the loading menu had. */}
             <ActionMenu
-              key={hasAttention ? 'attention' : 'plain'}
+              key={`${hasAttention ? 'attention' : 'plain'}|${snapshotLoading ? 'loading' : (currentSprint?.id ?? 'none')}`}
               items={items}
               active={!ui.modalOpen}
-              initialIndex={initialMenuIndex}
             />
           </Box>
         </Box>

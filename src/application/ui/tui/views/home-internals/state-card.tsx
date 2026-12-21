@@ -1,11 +1,6 @@
 /**
- * Home view's main hero card. Three regimes pick the layout:
- *   - no project           → big empty state with "create your first project" CTA
- *   - project, no sprint   → ready-to-start-a-sprint card with a single prominent CTA
- *   - project + sprint     → sprint-centric overview: name + status + counts + pipeline
- *
- * The point: when the user lands on home, the most relevant action should be the visual focus.
- * A dense FieldList of project / repo / ticket metadata buries that action.
+ * Home's hero card: where am I? What to do about it is the menu's NEXT STEP group directly below, so the card
+ * names no keys. Regimes: no project, no project picked, no sprint, and the loaded sprint's overview.
  */
 
 import React from 'react';
@@ -15,25 +10,9 @@ import { sprintStatusKind, StatusChip } from '@src/application/ui/tui/components
 import { PipelineMap } from '@src/application/ui/tui/components/pipeline-map.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
+import { plural } from '@src/application/ui/shared/plural.ts';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { computeTaskHealthCounts, type AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
-import { buildNextSteps, nextStepsInputFromSnapshot } from '@src/application/ui/shared/next-steps.ts';
-import { NextStepList } from '@src/application/ui/tui/components/next-steps.tsx';
-
-/**
- * A short instruction line: "press <KEY> to <do thing>". Renders the key in highlight, the
- * label in plain text. Used by every regime of StateCard to make the next action obvious.
- */
-const KeyCue = ({ keys, label }: { readonly keys: string; readonly label: string }): React.JSX.Element => (
-  <Text>
-    <Text dimColor>{glyphs.bullet} press </Text>
-    <Text bold color={inkColors.highlight}>
-      {keys}
-    </Text>
-    <Text dimColor> to </Text>
-    <Text>{label}</Text>
-  </Text>
-);
 
 /**
  * A one-liner explaining how the app is laid out — visible only when the user hasn't yet
@@ -42,28 +21,17 @@ const KeyCue = ({ keys, label }: { readonly keys: string; readonly label: string
 const OrientationLine = (): React.JSX.Element => (
   <Box marginTop={spacing.section}>
     <Text dimColor italic>
-      Workflow: project {glyphs.arrowRight} sprint {glyphs.arrowRight} tickets {glyphs.arrowRight} refine{' '}
+      How it goes: project {glyphs.arrowRight} sprint {glyphs.arrowRight} tickets {glyphs.arrowRight} refine{' '}
       {glyphs.arrowRight} plan {glyphs.arrowRight} implement {glyphs.arrowRight} PR
     </Text>
   </Box>
 );
 
-/*
- * NOTE — the three empty-state heroes below (NoProjectCard / PickProjectCard /
- * PickOrCreateSprintCard) keep their own big CTAs rather than rendering `buildNextSteps`'
- * pre-sprint rows. Those rows exist so the settled-run and Flows surfaces have something to say
- * in the same states; here a full-width hero with one prominent action already does that job
- * better. Do not "unify" these into one-line hints — that would be a regression, not a cleanup.
- */
-
 /** Regime: no project exists yet anywhere in storage. */
 const NoProjectCard = (): React.JSX.Element => (
-  <Card title={`${glyphs.actionCursor} Start by creating a project`} tone="primary">
+  <Card title={`${glyphs.actionCursor} Welcome to ralphctl`} tone="primary">
     <Box flexDirection="column" paddingX={spacing.indent}>
-      <Text>A project binds one or more repositories together. Sprints, tickets, and runs all live inside one.</Text>
-      <Box marginTop={spacing.section}>
-        <KeyCue keys="c" label="create your first project" />
-      </Box>
+      <Text>Describe what you want built. Your AI tool writes it, a second pass reviews it, and you get a branch.</Text>
       <OrientationLine />
     </Box>
   </Card>
@@ -77,9 +45,6 @@ const PickProjectCard = ({ projectCount }: { readonly projectCount: number }): R
         <Text bold>{String(projectCount)}</Text>
         <Text dimColor> project{projectCount === 1 ? '' : 's'} in storage.</Text>
       </Text>
-      <Box marginTop={spacing.section}>
-        <KeyCue keys="p" label="open Projects and select one" />
-      </Box>
     </Box>
   </Card>
 );
@@ -97,35 +62,54 @@ const PickOrCreateSprintCard = ({
     <Card title={title} tone="primary">
       <Box flexDirection="column" paddingX={spacing.indent}>
         {sprintCount === 0 ? (
-          <Text>Sprints are the unit of work. Refine, plan, and implement all target one.</Text>
+          <Text>Everything is set up. Work happens in sprints: small batches of tickets that ship together.</Text>
         ) : (
           <Text>
             <Text bold>{String(sprintCount)}</Text>
             <Text dimColor> sprint{sprintCount === 1 ? '' : 's'} in this project — pick one to continue.</Text>
           </Text>
         )}
-        <Box marginTop={spacing.section}>
-          <KeyCue
-            keys="r"
-            label={sprintCount === 0 ? 'open Sprints and press c to create one' : 'open Sprints to pick or create one'}
-          />
-        </Box>
         {sprintCount === 0 && <OrientationLine />}
       </Box>
     </Card>
   );
 };
 
-/** Regime: a sprint is loaded — the main overview with counts + pipeline + next action. */
+/** Only the counts that say something: zeros are noise on a card that answers "where am I?". */
+const SprintCounts = ({
+  state,
+  blocked,
+}: {
+  readonly state: AppStateSnapshot;
+  readonly blocked: number;
+}): React.JSX.Element => {
+  const { pendingTicketCount, approvedTicketCount, resumableTaskCount } = state.triggerInputs;
+  const parts: ReadonlyArray<{ readonly text: string; readonly color?: string }> = [
+    { text: plural(state.sprint?.tickets.length ?? 0, 'ticket') },
+    ...(pendingTicketCount > 0 ? [{ text: `${String(pendingTicketCount)} to refine`, color: inkColors.warning }] : []),
+    ...(approvedTicketCount > 0 ? [{ text: `${String(approvedTicketCount)} approved`, color: inkColors.success }] : []),
+    ...(resumableTaskCount > 0 ? [{ text: `${plural(resumableTaskCount, 'task')} to do` }] : []),
+    ...(blocked > 0 ? [{ text: `${plural(blocked, 'task')} blocked`, color: inkColors.error }] : []),
+  ];
+  return (
+    <Text>
+      {parts.map((p, i) => (
+        <Text key={p.text}>
+          {i > 0 && <Text dimColor> {glyphs.bullet} </Text>}
+          <Text {...(p.color !== undefined ? { color: p.color } : {})}>{p.text}</Text>
+        </Text>
+      ))}
+    </Text>
+  );
+};
+
+/** Regime: a sprint is loaded — the main overview with counts + pipeline. */
 const ActiveSprintCard = ({ state }: { readonly state: AppStateSnapshot }): React.JSX.Element => {
   // Short terminals drop the blank rows between the card's lines so the menu stays above the fold.
   const gap = useShortTerminal() ? 0 : spacing.section;
   const sprint = state.sprint;
   const project = state.project;
   if (sprint === undefined || project === undefined) return <Box />;
-  // One shared table for Home, Flows, and the settled ResultCard — and it is checked against the
-  // flow menu's own visibility rules, so `review` no longer points at create-pr (hidden there).
-  const { steps } = buildNextSteps(nextStepsInputFromSnapshot(state));
   // Independent of `resumableTaskCount` below (which excludes `blocked` entirely) — a sprint
   // whose entire remainder is blocked used to read "0 tasks pending" with nothing else on the
   // card to say otherwise.
@@ -144,35 +128,10 @@ const ActiveSprintCard = ({ state }: { readonly state: AppStateSnapshot }): Reac
           </Text>
         </Box>
         <Box marginTop={gap}>
-          <Text>
-            <Text bold>{String(sprint.tickets.length)}</Text>
-            <Text dimColor> ticket{sprint.tickets.length === 1 ? '' : 's'} </Text>
-            <Text bold color={inkColors.warning}>
-              {String(state.triggerInputs.pendingTicketCount)}
-            </Text>
-            <Text dimColor> pending </Text>
-            <Text bold color={inkColors.success}>
-              {String(state.triggerInputs.approvedTicketCount)}
-            </Text>
-            <Text dimColor> approved {glyphs.bullet} </Text>
-            <Text bold>{String(state.triggerInputs.resumableTaskCount)}</Text>
-            <Text dimColor> tasks pending</Text>
-            {blockedTaskCount > 0 && (
-              <Text>
-                <Text dimColor> {glyphs.bullet} </Text>
-                <Text bold color={inkColors.error}>
-                  {String(blockedTaskCount)}
-                </Text>
-                <Text dimColor> blocked</Text>
-              </Text>
-            )}
-          </Text>
+          <SprintCounts state={state} blocked={blockedTaskCount} />
         </Box>
         <Box marginTop={gap}>
           <PipelineMap status={sprint.status} />
-        </Box>
-        <Box marginTop={gap}>
-          <NextStepList steps={steps} prefix={`${glyphs.bullet} next: `} />
         </Box>
       </Box>
     </Card>
