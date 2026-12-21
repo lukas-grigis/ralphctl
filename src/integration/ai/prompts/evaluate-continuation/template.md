@@ -55,6 +55,8 @@ is empty there is no recent journal context to apply.
 For the complete history — older than the excerpt above — read `{{PROGRESS_FILE}}` on disk.
 </prior_progress>
 
+{{EARLIER_COMMITS_SECTION}}
+
 {{REPRODUCTION_SECTION}}
 
 {{GENERATOR_HINTS_SECTION}}
@@ -80,9 +82,14 @@ Re-grade this round the same way you graded the first:
 
    {{EVIDENCE_BOUND}}
 
-2. Re-inspect the working tree and the uncommitted diff — this is your primary view of what changed
-   this round. The tree is expected to be dirty; a dirty tree is not a Completeness failure.
-3. Audit this round's diff for verification tampering — apply the tampering rule in `<grading_rules>`.
+2. Re-inspect the working tree and the uncommitted diff, new files included. It holds everything this
+   attempt has changed so far, this round's work included. A dirty tree is expected; it is not a
+   Completeness failure. If an `<earlier_commits>` block is present, earlier attempts at this same task
+   already committed the work it lists, and being committed does not mean it was approved: those commits
+   (`git show <commit>`) and the uncommitted diff together are the change you grade. A clean tree then only
+   means this attempt changed nothing further. Grade the code as it stands now.
+3. Audit the uncommitted diff and every commit in `<earlier_commits>` for verification tampering — apply
+   the tampering rule in `<grading_rules>`.
 4. Re-assess each criterion and each floor dimension against the current evidence. When the changed
    behaviour is runnable (a command, a script, a service endpoint, or a test), execute the changed
    path again this round and cite the observed output — a diff read or a green verify script alone

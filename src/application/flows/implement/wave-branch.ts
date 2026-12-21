@@ -31,7 +31,6 @@ import type { AttemptReadConfig } from '@src/application/flows/implement/leaves/
 import { foldStep } from '@src/application/flows/implement/worktree-fold.ts';
 import {
   foldQuarantinePointer,
-  snapshotQuarantinedDiff,
   teardownWorktree,
   type WorktreeTeardownArgs,
 } from '@src/application/flows/implement/worktree-teardown.ts';
@@ -123,18 +122,14 @@ export interface BuildWaveBranchesDeps {
 }
 
 /**
- * One git worktree per task: start snapshot → setup → per-worktree setup script → forked per-task
- * subchain → fold → quarantine-if-blocked → re-stash-if-interrupted → cleanup. The element is a
+ * One git worktree per task: setup → per-worktree setup script → forked per-task subchain → fold →
+ * quarantine-if-blocked → stash-if-interrupted → cleanup. The element is a
  * hand-written {@link Element} (NOT a chain primitive) rather than a plain `sequential`,
  * because worktree-cleanup MUST run on EVERY exit path including abort: a plain `sequential` skips
  * downstream children once a child aborts, which would strand the worktree. This adapter runs the
  * teardown on every exit path — settled result, abort, AND a throw out of the body — and forwards
  * the inner result (AbortError verbatim).
  *
- *  - start snapshot: how many entries this task's quarantine key holds in the stash, read before
- *    anything in the branch can pop one — and before the worktree exists, so a raw throw out of it
- *    has nothing to strand. The teardown needs it to tell a restored diff an interrupted attempt left
- *    in the worktree from work that never sat in any stash — see `snapshotQuarantinedDiff`.
  *  - setup: prune stale bookkeeping + clear any ref an earlier run left (current or legacy shape:
  *    deleted when the sprint branch has its commits, else moved under `ralphctl-rescue/`), then
  *    `git worktree add -b <ref> <path>` forked from the sprint branch tip.
@@ -158,11 +153,10 @@ export interface BuildWaveBranchesDeps {
  *    and the PERSISTED task when the subchain itself errored (an abort landing in a leaf after
  *    `settle-attempt` already persisted `blocked`) — when that read fails and the worktree may hold
  *    work, the worktree is left on disk instead. See `worktree-teardown.ts`.
- *  - re-stash (before cleanup): a branch interrupted mid-attempt (abort, error, throw) whose task key
- *    now holds fewer stash entries than at branch start, and whose last attempt committed nothing,
- *    pushes the worktree's changes back under the same message — `restore-blocked-diff` popped that
- *    diff, and the pop dropped the only other copy. When that can't be confirmed, the worktree is
- *    left on disk instead. See `requarantineRestoredDiff` in `worktree-teardown.ts`.
+ *  - stash (before cleanup): a branch interrupted mid-attempt (abort, usage limit, failed commit,
+ *    throw) whose last attempt committed nothing pushes the worktree's changes under the same message,
+ *    where the next launch's `restore-blocked-diff` finds them. When the push fails, the worktree is
+ *    left on disk instead. See `stashInterruptedWork` in `worktree-teardown.ts`.
  *  - cleanup: `git worktree remove --force`; `git branch -D <ref>` UNLESS the task ended
  *    `blocked` or the branch never completed its fold (see `keepBranchRefReason` in
  *    `worktree-teardown.ts`) — a fold conflict blocks a task whose commits are already verified and
@@ -191,7 +185,6 @@ const withWorktree = (
     name: `worktree(${String(taskId)})`,
     children: [bodyShape],
     async execute(ctx, signal, onTrace, onStart): Promise<ElementResult<ImplementCtx>> {
-      const quarantinedAtStart = await snapshotQuarantinedDiff(deps, repoRoot, ctx.sprintId, taskId);
       const setupError = await setupWorktree(deps, ctx, target, signal, onTrace, onStart);
       if (setupError !== undefined) {
         // A worktree that never got created has nothing to clean up — return the setup failure as-is
@@ -213,7 +206,6 @@ const withWorktree = (
         taskId,
         sprintId: ctx.sprintId,
         attemptsAtStart: ctx.tasks?.find((t) => t.id === taskId)?.attempts.length ?? 0,
-        quarantinedAtStart,
         progressFile,
         onTrace,
       };

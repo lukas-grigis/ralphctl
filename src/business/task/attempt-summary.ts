@@ -51,6 +51,9 @@ export const composeAttemptSummary = (attempt: Attempt): string => {
   if (attempt.commitSha !== undefined) {
     lines.push(`commit: ${String(attempt.commitSha).slice(0, SHA_DISPLAY_LENGTH)}`);
   }
+  if (attempt.commitRejection !== undefined) {
+    lines.push(`commit hook refused the commit: ${clampOneLine(attempt.commitRejection.output, CRITIQUE_MAX_CHARS)}`);
+  }
   if (attempt.warning !== undefined) lines.push(warningLine(attempt.warning));
   if (attempt.abortCause !== undefined) lines.push(`abort cause: ${attempt.abortCause}`);
   return lines.join('\n');

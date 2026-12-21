@@ -95,6 +95,8 @@ export const fakeGitRecordingCwd = (
     dirty?: boolean;
     foldConflict?: boolean;
     stashList?: readonly StashListAnswer[];
+    /** stderr of a `git stash push` that fails. */
+    stashPushFails?: string;
     uniqueCommits?: Readonly<Record<string, number>>;
     renameFails?: boolean;
   } = {}
@@ -104,10 +106,11 @@ export const fakeGitRecordingCwd = (
   const ok = (stdout = '', exitCode = 0, stderr = ''): Result<GitRunResult, StorageError> =>
     Result.ok({ stdout, stderr, exitCode });
   const conflict = (): Result<GitRunResult, StorageError> => ok('CONFLICT (content)', 1, 'cherry-pick failed');
-  const listStash = (): Result<GitRunResult, StorageError> => {
+  const listStash = (withRefs: boolean): Result<GitRunResult, StorageError> => {
     const answer = stashList.shift() ?? { messages: [] };
     if ('failsWith' in answer) return ok('', 128, answer.failsWith);
-    return ok(answer.messages.map((m) => `On ralphctl/s1/wt-x: ${m}\n`).join(''));
+    const ref = (i: number): string => (withRefs ? `stash@{${String(i)}}\x1f` : '');
+    return ok(answer.messages.map((m, i) => `${ref(i)}On ralphctl/s1/wt-x: ${m}\n`).join(''));
   };
   const runner: GitRunner = {
     async run(cwd, args) {
@@ -117,7 +120,8 @@ export const fakeGitRecordingCwd = (
         // `-z` records are NUL-terminated, plain ones newline-terminated — as real git prints them.
         return ok(opts.dirty === true ? ` M leftover.ts${args.includes('-z') ? '\0' : '\n'}` : '');
       }
-      if (a === 'stash' && b === 'list') return listStash();
+      if (a === 'stash' && b === 'list') return listStash(args.some((arg) => arg.includes('%gd')));
+      if (a === 'stash' && b === 'push' && opts.stashPushFails !== undefined) return ok('', 1, opts.stashPushFails);
       if (a === 'merge' && b === '--ff-only') return opts.foldConflict === true ? ok('not ff', 1) : ok();
       if (a === 'merge-base') return ok('a'.repeat(40));
       if (a === 'cherry-pick') return opts.foldConflict === true ? conflict() : ok();

@@ -45,6 +45,7 @@ const ALL_CAUSES: readonly BlockCause[] = [
   'generator-self-block',
   'pre-verify-red',
   'post-verify-regression',
+  'commit-rejected',
   'fold-conflict',
   'worktree-setup-failure',
   'operator-cancelled',
@@ -64,7 +65,8 @@ const restored: PriorWorkOutcome = { kind: 'restored', stashMessage: MSG, stat: 
 
 describe('recommendedPriorWork', () => {
   it.each(ALL_CAUSES)('blocked on %s', (cause) => {
-    const expected = cause === 'generator-self-block' || cause === 'operator-cancelled' ? 'continue' : 'fresh';
+    const continues: readonly BlockCause[] = ['generator-self-block', 'operator-cancelled', 'commit-rejected'];
+    const expected = continues.includes(cause) ? 'continue' : 'fresh';
     expect(recommendedPriorWork(blockedWith(cause))).toBe(expected);
   });
 

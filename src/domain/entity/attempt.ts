@@ -73,6 +73,13 @@ export type VerifyRunOutcome = 'success' | 'failed' | 'spawn-error' | 'skipped';
 /** Before (`pre`, the baseline) or after (`post`, authoritative) the generator turn. */
 export type VerifyRunPhase = 'pre' | 'post';
 
+/** One verify gate's own result inside a {@link VerifyRun}; `pathPrefix` + `command` identify the gate. */
+export interface VerifyGateRun {
+  readonly pathPrefix: string;
+  readonly command: string;
+  readonly outcome: Exclude<VerifyRunOutcome, 'skipped'>;
+}
+
 /**
  * One harness-side verify-script run — the harness's own verdict, independent of the AI's
  * `task-verified` self-report. Full logs live at `<sprintDir>/logs/verify/<task-id>/<phase>-attempt-<N>.log`.
@@ -90,9 +97,19 @@ export interface VerifyRun {
   readonly outcome: VerifyRunOutcome;
   /** First gate that failed, then passed the confirm re-run on the same tree; keeps a `'clean'` flake visible. */
   readonly flakyFailure?: { readonly command: string; readonly exitCode: number };
+  /** Per-gate results in run order; absent on old rows and when the repository has a single gate. */
+  readonly gates?: readonly VerifyGateRun[];
 }
 
-/** Pre → post verify outcome: green→green `clean`, green→red `regressed`, red→red `baseline-broken`, red→green `fixed-baseline`. */
+/** What a commit hook printed when it refused the attempt's commit, bounded for storage. */
+export interface CommitRejection {
+  readonly output: string;
+}
+
+/**
+ * Pre → post verify outcome, judged gate by gate: green→red `regressed`, red→red `baseline-broken`,
+ * red→green `fixed-baseline`, otherwise `clean`. The worst gate that ran after the turn decides.
+ */
 export type Attribution = 'clean' | 'regressed' | 'baseline-broken' | 'fixed-baseline';
 
 /** Why `restore-blocked-diff` left a quarantined diff in its stash although the operator wanted it back. */
@@ -118,6 +135,8 @@ interface AttemptBase {
   /** Free-form critique fed into the next iteration's prompt. */
   readonly critique?: string;
   readonly commitSha?: CommitSha;
+  /** A commit hook refused this attempt's work; the next attempt's prompt quotes it. */
+  readonly commitRejection?: CommitRejection;
   /** Generator session for resume: the resumed thread on a crash resume, then the last turn's session at settle. */
   readonly sessionId?: string;
   /** At most one per attempt — a later warning overwrites. */

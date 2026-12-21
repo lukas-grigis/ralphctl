@@ -7,6 +7,7 @@ import type { HarnessSignal } from '@src/domain/signal.ts';
 import { createFakeAiProvider } from '@tests/fixtures/fake-ai-provider.ts';
 import { createFsTemplateLoader, defaultTemplatesDir } from '@src/integration/ai/prompts/_engine/fs-template-loader.ts';
 import { absolutePath, FIXED_NOW, makeInProgressTaskWithRunningAttempt } from '@tests/fixtures/domain.ts';
+import type { CommitSha } from '@src/domain/value/commit-sha.ts';
 import { recordTaskEscalation, recordTaskEvaluatorEffortEscalation } from '@src/domain/entity/task-settle.ts';
 import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import { createInMemoryEventBus } from '@src/integration/observability/in-memory-event-bus.ts';
@@ -280,6 +281,40 @@ describe('evaluatorLeaf', () => {
       const round2 = await readPrompt(2);
       expect(round2).toContain('# Re-evaluate — Round 2');
       expect(round2).not.toContain('## Review protocol'); // a heading unique to the full template
+    });
+
+    it('names commits of earlier attempts in the full, resumed and stale-resume prompts and in a corrective nudge', async () => {
+      const provider = createFakeAiProvider({
+        responses: { evaluate: '', 'evaluate-continuation': '' },
+        signals: { evaluate: PASSING_EVAL, 'evaluate-continuation': PASSING_EVAL },
+        sessionIds: { evaluate: 'eval-1' },
+      });
+      const sha = 'c'.repeat(40);
+      const base = makeInProgressTaskWithRunningAttempt();
+      const task: typeof base = {
+        ...base,
+        attempts: [
+          { n: 1, startedAt: FIXED_NOW, status: 'failed', finishedAt: FIXED_NOW, commitSha: sha as CommitSha },
+          { n: 2, startedAt: FIXED_NOW, status: 'running', finishedAt: null },
+        ],
+      };
+      const leaf = evaluatorLeaf({ ...buildDeps(), provider }, task.id);
+
+      const first = await leaf.execute(baseCtx(task, 1));
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+      await fs.mkdir(join(String(root.root), 'rounds', '2', 'evaluator'), { recursive: true });
+      await leaf.execute({ ...first.value.ctx, currentRoundNum: 2 });
+
+      const block = `<earlier_commits>\n- \`${sha}\`\n</earlier_commits>`;
+      const sent = (marker: string) => provider.recordedSessions.find((s) => s.prompt.includes(marker));
+      const round1 = sent('independent code reviewer');
+      const round2 = sent('# Re-evaluate — Round 2');
+      const nudge = sent('did not satisfy the output contract');
+      expect(round1!.prompt).toContain(block);
+      expect(round2!.prompt).toContain(block);
+      expect(round2!.coldPrompt).toContain(block);
+      expect(nudge!.prompt).toContain(`\`git show ${sha}\``);
     });
 
     it('hands the provider the FULL prompt as coldPrompt on a resumed turn (stale-resume fallback)', async () => {

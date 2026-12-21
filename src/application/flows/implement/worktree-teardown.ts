@@ -1,5 +1,5 @@
 import { Result } from '@src/domain/result.ts';
-import type { BlockedTask, Task } from '@src/domain/entity/task.ts';
+import type { BlockedTask, InProgressTask, Task } from '@src/domain/entity/task.ts';
 import type { TaskId } from '@src/domain/value/id/task-id.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
@@ -11,11 +11,13 @@ import { StorageError } from '@src/domain/value/error/storage-error.ts';
 import type { ElementResult } from '@src/application/chain/element.ts';
 import type { OnTrace } from '@src/application/chain/trace.ts';
 import { gitDeleteBranch, gitHasUncommittedChanges, gitWorktreeRemove } from '@src/integration/io/git-operations.ts';
-import { gitStashList, gitStashPush, stashEntryMatchesMessage } from '@src/integration/io/git-stash.ts';
+import { gitStashPush } from '@src/integration/io/git-stash.ts';
+import { recordInterruptedWorkUseCase } from '@src/business/task/record-interrupted-work.ts';
 
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import {
   isSettledBlocked,
+  measureQuarantine,
   runQuarantineBlockedDiff,
 } from '@src/application/flows/implement/leaves/quarantine-blocked-diff.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
@@ -25,44 +27,10 @@ import { messageOf } from '@src/domain/value/error/error-message.ts';
 /**
  * The worktree teardown, split out of `wave-branch.ts` as its own module (the same way
  * `worktree-fold.ts` is): deciding how a branch's task ended, quarantining a rejected diff,
- * re-stashing a restored diff an interrupted attempt left behind, choosing whether the throwaway ref
+ * stashing the work an interrupted attempt left behind, choosing whether the throwaway ref
  * survives, and removing the worktree is one self-contained concern that `wave-branch.ts`'s
  * `withWorktree` runs exactly once on every exit path.
  */
-
-/**
- * How many stash entries sit under `message` — `taskId`'s quarantine key — in `listed`. The key can
- * hold more than one: when a restore's pop fails, git keeps the entry, and the block that attempt
- * then reaches quarantines a second diff under the same message.
- */
-const countQuarantined = (listed: readonly string[], message: string): number =>
-  listed.filter((entry) => stashEntryMatchesMessage(entry, message)).length;
-
-/**
- * How many entries `taskId`'s quarantine key holds in the stash right now — taken once when a branch
- * starts, before anything in it can pop one (see {@link WorktreeTeardownArgs}). The stash is shared
- * by every worktree of the repo, so the main repo's listing is the worktree's too.
- *
- * A failed listing counts as zero: the teardown then behaves as it did before it knew about
- * restored diffs, which is also what it does for every branch whose task had nothing quarantined.
- */
-export const snapshotQuarantinedDiff = async (
-  deps: BuildWaveBranchesDeps,
-  repoRoot: AbsolutePath,
-  sprintId: SprintId,
-  taskId: TaskId
-): Promise<number> => {
-  const listed = await gitStashList(deps.implement.gitRunner, repoRoot);
-  if (listed.ok) return countQuarantined(listed.value, quarantineStashMessage(sprintId, taskId));
-  deps.implement.logger.warn(
-    "stash list failed at branch start — a restored diff can't be re-stashed if this branch is interrupted",
-    {
-      taskId: String(taskId),
-      error: listed.error.message,
-    }
-  );
-  return 0;
-};
 
 /** Everything the worktree teardown needs, closed over once per branch execution. */
 export interface WorktreeTeardownArgs {
@@ -74,12 +42,6 @@ export interface WorktreeTeardownArgs {
   readonly sprintId: SprintId;
   /** Attempts the task carried when the branch started — see {@link readPersistedOutcome}. */
   readonly attemptsAtStart: number;
-  /**
-   * How many entries the task's quarantine key held in the stash when the branch started
-   * ({@link snapshotQuarantinedDiff}). Only an entry listed then can an attempt of this branch have
-   * popped into the worktree — see {@link requarantineRestoredDiff}.
-   */
-  readonly quarantinedAtStart: number;
   readonly progressFile: AbsolutePath;
   readonly onTrace: OnTrace | undefined;
 }
@@ -88,9 +50,9 @@ export interface WorktreeTeardownArgs {
  * How the branch's task ended, as far as the teardown can tell.
  *
  *  - `known`: `blocked` is the task's copy when it ended `blocked`; `quarantine` says whether that
- *    block may have left a rejected AI diff in the worktree; `restoredDiffAtRisk` says whether the
- *    last attempt this branch opened was interrupted before it committed anything, so a diff
- *    `restore-blocked-diff` popped may still sit in the worktree with no other copy.
+ *    block may have left a rejected AI diff in the worktree; `interrupted` is the task's
+ *    copy when the last attempt this branch opened was cut short before it committed anything, so the
+ *    worktree may hold the only copy of its work.
  *  - `unknown`: no settled ctx reached the teardown AND the persisted task could not be read.
  */
 type TaskOutcome =
@@ -98,7 +60,7 @@ type TaskOutcome =
       readonly kind: 'known';
       readonly blocked: BlockedTask | undefined;
       readonly quarantine: boolean;
-      readonly restoredDiffAtRisk: boolean;
+      readonly interrupted: InProgressTask | undefined;
     }
   | { readonly kind: 'unknown'; readonly error: DomainError };
 
@@ -110,9 +72,8 @@ const findBlockedTask = (ctx: ImplementCtx, taskId: TaskId): BlockedTask | undef
 
 /**
  * A settled ctx is authoritative — the same `isSettledBlocked` gate the serial path's guard uses. A
- * subchain that settled consumed any diff it restored: the restore only runs when a generator turn
- * follows, so that diff was committed, stashed for a granted retry, or blocked with a turn on
- * record, which this `quarantine` covers.
+ * subchain that settled already disposed of its work: committed, stashed for a granted retry, or
+ * blocked with a turn on record, which this `quarantine` covers.
  */
 const outcomeFromCtx = (ctx: ImplementCtx, taskId: TaskId): TaskOutcome => {
   const blocked = findBlockedTask(ctx, taskId);
@@ -120,7 +81,7 @@ const outcomeFromCtx = (ctx: ImplementCtx, taskId: TaskId): TaskOutcome => {
     kind: 'known',
     blocked,
     quarantine: blocked !== undefined && isSettledBlocked(ctx, taskId),
-    restoredDiffAtRisk: false,
+    interrupted: undefined,
   };
 };
 
@@ -153,11 +114,10 @@ const findPersistedTask = async (args: WorktreeTeardownArgs): Promise<Result<Tas
  * tree, a fresh worktree carries none, and whatever the worktree holds past setup is the attempt's
  * own — the worst case is a spurious stash, never lost work.
  *
- * A task still `in_progress` was interrupted mid-attempt. `restoredDiffAtRisk` is set when the
- * last attempt this branch opened recorded no commit: the restore runs after that attempt's
- * `start-attempt`, so a diff it popped is still uncommitted in the worktree. An EARLIER attempt's
- * commit says nothing about it — attempt 1 can commit the entry it popped, and attempt 2 can pop
- * another entry under the same key and be interrupted.
+ * A task still `in_progress` was cut short: a cancel, a usage limit, a commit git could
+ * not make. `interrupted` is set when the last attempt this branch opened recorded no commit, so whatever
+ * that attempt wrote, or `restore-blocked-diff` popped for it, is still uncommitted in the worktree.
+ * An EARLIER attempt's commit says nothing about it.
  */
 const readPersistedOutcome = async (args: WorktreeTeardownArgs): Promise<TaskOutcome> => {
   const found = await findPersistedTask(args);
@@ -166,11 +126,13 @@ const readPersistedOutcome = async (args: WorktreeTeardownArgs): Promise<TaskOut
   const opened = task.attempts.slice(args.attemptsAtStart);
   if (task.status !== 'blocked') {
     const lastOpened = opened.at(-1);
-    const interruptedUncommitted =
-      task.status === 'in_progress' && lastOpened !== undefined && lastOpened.commitSha === undefined;
-    return { kind: 'known', blocked: undefined, quarantine: false, restoredDiffAtRisk: interruptedUncommitted };
+    const interrupted =
+      task.status === 'in_progress' && lastOpened !== undefined && lastOpened.commitSha === undefined
+        ? task
+        : undefined;
+    return { kind: 'known', blocked: undefined, quarantine: false, interrupted };
   }
-  return { kind: 'known', blocked: task, quarantine: opened.length > 0, restoredDiffAtRisk: false };
+  return { kind: 'known', blocked: task, quarantine: opened.length > 0, interrupted: undefined };
 };
 
 /**
@@ -195,26 +157,31 @@ const worktreeMayHoldWork = async (args: WorktreeTeardownArgs): Promise<boolean>
 
 /**
  * The fail-safe exit whenever the teardown can't tell that removing the worktree destroys nothing:
- * leave the worktree AND its ref on disk rather than guess. `reason` names what it couldn't tell.
+ * leave the worktree AND its ref on disk rather than guess. `reason` names what it couldn't tell and
+ * `next` what the operator can do about it.
  *
  *  - An `unknown` outcome over a worktree that may hold work. Removing it could destroy a rejected
  *    diff. Stashing it blind has no blocked task to record the pointer on, and `restore-blocked-diff`
  *    could then pop that stash into the next attempt of a task that may never have blocked.
- *  - A restored diff {@link requarantineRestoredDiff} could not confirm is back in the stash.
+ *  - Work that could not be stashed, whether a blocked task's or an interrupted attempt's.
  *
- * Leaving it destroys nothing: the task's next launch fails loudly at `git worktree add` until the
- * operator has looked at the worktree and removed it, which the warning below spells out.
+ * Leaving it destroys nothing: `resolveStrandedWorktree` adopts it on the next launch when the attempt
+ * was interrupted, and blocks the task with the way out otherwise.
  */
-const keepWorktreeForInspection = (args: WorktreeTeardownArgs, error: DomainError, reason: string): void => {
-  const worktreePath = String(args.worktreePath);
+const keepWorktree = (args: WorktreeTeardownArgs, error: DomainError, reason: string, next: string): void => {
   args.deps.implement.logger.warn(`worktree kept — ${reason}`, {
     taskId: String(args.taskId),
-    worktreePath,
+    worktreePath: String(args.worktreePath),
     branchRef: args.branchRef,
     error: error.message,
-    hint: `inspect the uncommitted changes in '${worktreePath}', then run \`git worktree remove --force ${worktreePath}\` before relaunching this task`,
+    hint: next,
   });
   args.onTrace?.({ elementName: `worktree-cleanup-${String(args.taskId)}`, status: 'failed', durationMs: 0, error });
+};
+
+const inspectThenRemove = (args: WorktreeTeardownArgs): string => {
+  const path = String(args.worktreePath);
+  return `inspect the uncommitted changes in '${path}', then run \`git worktree remove --force ${path}\` before relaunching this task`;
 };
 
 /**
@@ -227,7 +194,8 @@ const keepWorktreeForInspection = (args: WorktreeTeardownArgs, error: DomainErro
  * failure is logged at `warn` and never fails the branch — see `runQuarantineBlockedDiff`. Pure
  * local git work with no signal-aware waiting of its own, so it runs on an abort too.
  *
- * Returns the task copy carrying the recovery pointer when a capture actually happened.
+ * Returns the task copy carrying the recovery pointer when a capture actually happened. `undefined`
+ * covers both "nothing to stash" and "could not stash" — the caller probes the worktree to tell.
  */
 const quarantineDiff = async (args: WorktreeTeardownArgs, task: BlockedTask): Promise<BlockedTask | undefined> => {
   const { deps, taskId } = args;
@@ -253,66 +221,46 @@ const quarantineDiff = async (args: WorktreeTeardownArgs, task: BlockedTask): Pr
 };
 
 /**
- * Put a diff `restore-blocked-diff` popped back in the stash before an interrupted branch's worktree
- * is removed. A successful pop drops the stash entry, so the worktree holds the only copy, and an
- * abort / error / throw that lands before the attempt commits it or quarantines it again leaves the
- * persisted task `in_progress` — no block for the regular quarantine to act on.
+ * Save what an interrupted attempt left uncommitted before its worktree is removed: finished work
+ * git could not commit or a usage limit cut off before the review, a half-written change, a diff
+ * `restore-blocked-diff` popped (the pop dropped the stash's copy). They can't be told apart in the
+ * tree, so they are stashed together and the next attempt continues from all of it.
  *
- * Runs against the WORKTREE (where the diff sits; the stash itself is shared with the main repo),
- * and compares how many entries the task's key holds now with {@link WorktreeTeardownArgs}'s
- * `quarantinedAtStart`:
- *  - as many as at branch start → nothing was popped (the restore found a dirty tree, conflicted,
- *    or never ran), so there is nothing to put back;
- *  - fewer → an attempt popped one, so `git stash push -u` under the same message — a no-op on a
- *    clean tree. It also takes whatever the interrupted attempt wrote on top, since the two can't be
- *    told apart; the next attempt resumes from both.
+ * Runs against the WORKTREE (where the work sits; the stash itself is shared with the main repo) and
+ * pushes under the task's quarantine key, which is the one `restore-blocked-diff` looks up — after
+ * pre-task-verify, so the unfinished work never counts as the baseline. An older entry under the same
+ * key is no reason to skip: the pop takes the newest. A no-op on a clean tree.
  *
- * A count, not "is any entry listed": the key can hold several entries, the pop takes the newest,
- * and an older one still listed says nothing about the one that left. The count is exact because
- * nothing else moves this key while the branch runs. Keys are per task, a launch runs one branch per
- * task, siblings only push and pop their own keys, and the only push under this key on the parallel
- * path is the teardown's own — the blocked-task quarantine, which never runs together with this.
- *
- * No `blockedReason` pointer is written — the task isn't blocked — and the journal breadcrumb from
- * the original quarantine already names the same key. A failed listing or push returns the error:
- * the caller then keeps the worktree instead of removing a diff it could not save.
+ * Returns the push's error; the caller then keeps the worktree instead of removing unsaved work.
  */
-const requarantineRestoredDiff = async (args: WorktreeTeardownArgs): Promise<Result<void, StorageError>> => {
-  const { gitRunner, logger } = args.deps.implement;
-  const message = quarantineStashMessage(args.sprintId, args.taskId);
-  const listed = await gitStashList(gitRunner, args.worktreePath);
-  if (!listed.ok) return Result.error(listed.error);
-  if (countQuarantined(listed.value, message) >= args.quarantinedAtStart) return Result.ok(undefined);
-  const pushed = await gitStashPush(gitRunner, args.worktreePath, message);
+const stashInterruptedWork = async (
+  args: WorktreeTeardownArgs,
+  task: InProgressTask
+): Promise<Result<void, StorageError>> => {
+  const { gitRunner, logger, taskRepo } = args.deps.implement;
+  const stashMessage = quarantineStashMessage(args.sprintId, args.taskId);
+  const pushed = await gitStashPush(gitRunner, args.worktreePath, stashMessage);
   if (!pushed.ok) return Result.error(pushed.error);
-  if (pushed.value.stashed) {
-    logger.warn("interrupted attempt's restored diff re-quarantined", {
-      taskId: String(args.taskId),
-      stashMessage: message,
-    });
-  }
+  if (!pushed.value.stashed) return Result.ok(undefined);
+  logger.warn('unfinished work saved to git stash — the next launch continues from it', {
+    taskId: String(args.taskId),
+    stashMessage,
+  });
+  const measured = await measureQuarantine(gitRunner, args.worktreePath, stashMessage, logger);
+  await recordInterruptedWorkUseCase({
+    task,
+    sprintId: args.sprintId,
+    stashMessage,
+    ...measured,
+    taskRepo,
+    logger,
+  });
   return Result.ok(undefined);
 };
 
 /**
- * `true` when the worktree is safe to remove as far as a restored diff goes: nothing was at risk,
- * or {@link requarantineRestoredDiff} put it back. `false` after keeping the worktree instead.
- */
-const protectRestoredDiff = async (args: WorktreeTeardownArgs, atRisk: boolean): Promise<boolean> => {
-  if (!atRisk || args.quarantinedAtStart === 0) return true;
-  const saved = await requarantineRestoredDiff(args);
-  if (saved.ok) return true;
-  keepWorktreeForInspection(
-    args,
-    saved.error,
-    "could not confirm an interrupted attempt's restored diff is back in the stash"
-  );
-  return false;
-};
-
-/**
- * The worktree teardown — quarantine-if-blocked, re-stash an interrupted attempt's restored diff,
- * then cleanup. Runs EXACTLY ONCE on EVERY exit path of a branch: a settled result, a non-fatal
+ * The worktree teardown — quarantine-if-blocked, stash what an interrupted attempt left, then
+ * cleanup. Runs EXACTLY ONCE on EVERY exit path of a branch: a settled result, a non-fatal
  * failure, an abort, and a throw out of the body. The once-ness is structural, not incidental — see
  * the call sites in `wave-branch.ts`'s `withWorktree`.
  *
@@ -335,19 +283,38 @@ export const teardownWorktree = async (
 ): Promise<BlockedTask | undefined> => {
   const outcome = await resolveOutcome(args, result, settledCtx);
   if (outcome.kind === 'unknown' && (await worktreeMayHoldWork(args))) {
-    keepWorktreeForInspection(args, outcome.error, 'could not read the task to tell whether it ended blocked');
+    keepWorktree(
+      args,
+      outcome.error,
+      'could not read the task to tell whether it ended blocked',
+      inspectThenRemove(args)
+    );
     return undefined;
   }
-  const blocked = outcome.kind === 'known' ? outcome.blocked : undefined;
-  const quarantined =
-    blocked !== undefined && outcome.kind === 'known' && outcome.quarantine
-      ? await quarantineDiff(args, blocked)
-      : undefined;
-  if (!(await protectRestoredDiff(args, outcome.kind === 'known' && outcome.restoredDiffAtRisk))) return undefined;
+  const known = outcome.kind === 'known' ? outcome : undefined;
+  const blocked = known?.blocked;
+  let quarantined: BlockedTask | undefined;
+  if (blocked !== undefined && known?.quarantine === true) {
+    quarantined = await quarantineDiff(args, blocked);
+    if (quarantined === undefined && (await worktreeMayHoldWork(args))) {
+      const error = new StorageError({ subCode: 'io', message: 'git stash did not take the uncommitted changes' });
+      keepWorktree(args, error, "could not save the blocked task's changes to git stash", inspectThenRemove(args));
+      return undefined;
+    }
+  }
+  if (known?.interrupted !== undefined) {
+    const saved = await stashInterruptedWork(args, known.interrupted);
+    if (!saved.ok) {
+      const next = `relaunch the sprint to continue from the changes in '${String(args.worktreePath)}'`;
+      keepWorktree(args, saved.error, "could not save the interrupted attempt's work to git stash", next);
+      return undefined;
+    }
+  }
   // Cleanup runs on every other path — success, non-fatal failure, abort, or throw. The worktree's
   // commits are already folded by the body's fold step (or this ref is the only place they live, if
-  // the fold itself is what blocked the task, or never ran to completion at all), so a forced remove
-  // only ever drops scratch state — and the ref outlives it whenever `keepBranchRefReason` says so.
+  // the fold itself is what blocked the task, or never ran to completion at all) and anything
+  // uncommitted is in the stash, so a forced remove only drops scratch state — and the ref outlives
+  // it whenever `keepBranchRefReason` says so.
   await cleanupWorktree(args, keepBranchRefReason(blocked !== undefined, result));
   return quarantined;
 };

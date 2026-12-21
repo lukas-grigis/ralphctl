@@ -24,17 +24,17 @@ describe('ralphctl-owned branch names never nest under one another', () => {
   });
 
   it.each(ID_PAIRS)('sprint %s / task %s: the sprint branch and the worktree ref can coexist', (sprintId, taskId) => {
-    expect(collide(generateBranchName(sprintId), gitWorktreeRef(sprintId, taskId))).toBe(false);
+    expect(collide(generateBranchName('add-login', sprintId), gitWorktreeRef(sprintId, taskId))).toBe(false);
   });
 
   it.each(ID_PAIRS)('sprint %s / task %s: a rescue ref collides with neither', (sprintId, taskId) => {
     const rescue = gitRescueRef(sprintId, taskId, '2026-10-05T12:34:56.789Z');
-    expect(collide(rescue, generateBranchName(sprintId))).toBe(false);
+    expect(collide(rescue, generateBranchName('add-login', sprintId))).toBe(false);
     expect(collide(rescue, gitWorktreeRef(sprintId, taskId))).toBe(false);
   });
 
   it('the legacy shape is the one that collided — the fence would have caught it', () => {
-    expect(collide(generateBranchName('s1'), legacyGitWorktreeRef('s1', 't1'))).toBe(true);
+    expect(collide('ralphctl/s1', legacyGitWorktreeRef('s1', 't1'))).toBe(true);
   });
 
   it('stamps the rescue ref with a compact UTC timestamp', () => {

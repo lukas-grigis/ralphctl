@@ -20,6 +20,7 @@ import type { TraceEntry } from '@src/application/chain/trace.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import type { ImplementDeps } from '@src/application/flows/implement/deps.ts';
 import type { RepoExecConfig } from '@src/application/flows/implement/leaves/resolve-repo.ts';
+import { decidePriorWork } from '@src/domain/entity/task-prior-work.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import { dependencyGateLeaf } from '@src/application/flows/implement/leaves/dependency-gate.ts';
 import { settleAttemptLeaf } from '@src/application/flows/implement/leaves/settle-attempt.ts';
@@ -669,7 +670,7 @@ describe('wave-branch worktree teardown — abort inside the subchain, after the
     expect(events.filter((e) => e.type === 'task-blocked')).toHaveLength(1);
   });
 
-  it('an abort before the task blocked quarantines nothing — the persisted task is still in progress', async () => {
+  it('an abort before the task blocked stashes the unfinished work — the persisted task is still in progress', async () => {
     const task = makeTodoTask();
     const ref = 'ralphctl/s1/wt-abort-mid-attempt';
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
@@ -690,7 +691,12 @@ describe('wave-branch worktree teardown — abort inside the subchain, after the
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.error).toBeInstanceOf(AbortError);
     expect(taskRepo.saved.at(-1)?.status).toBe('in_progress');
-    expect(stashPushed(git.calls)).toBe(false);
+    // Unfinished work is saved under the task's key, where the next launch looks for it.
+    const message = quarantineStashMessage(sprint.id, task.id);
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff?.stashMessage).toBe(message);
+    const pushIdx = git.calls.findIndex((c) => c.args[0] === 'stash' && c.args[1] === 'push');
+    expect(git.calls[pushIdx]).toStrictEqual({ cwd: String(wt), args: ['stash', 'push', '-u', '-m', message] });
+    expect(git.calls.findIndex((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBeGreaterThan(pushIdx);
     expect(worktreeRemoved(git.calls)).toBe(true);
     // The fold never ran, so the ref is kept for whatever the attempt may have committed.
     expect(branchDeleteCount(git.calls, ref)).toBe(1);
@@ -800,16 +806,15 @@ describe('wave-branch worktree teardown — abort inside the subchain, after the
 });
 
 /**
- * The interrupted window AFTER `restore-blocked-diff` popped the task's quarantined diff: a
- * successful pop drops the stash entry, so the worktree holds the only copy. An abort (or error, or
- * throw) before that diff is committed or quarantined again leaves the persisted task
- * `in_progress`, and without a re-stash the teardown's `worktree remove --force` destroys it.
+ * A branch cut short (abort, error, throw) before its attempt committed leaves the persisted task
+ * `in_progress` and the worktree holding the only copy of the work: what the generator wrote, or a
+ * diff `restore-blocked-diff` popped, whose stash entry the pop dropped. Without a stash the
+ * teardown's `worktree remove --force` destroys it.
  *
- * Which branch had something to lose is decided from the stash list at branch start (the entry was
- * there) and at teardown (it's gone), plus the persisted task (an attempt opened by this branch,
- * no commit recorded since).
+ * Which branch had something to lose is decided from the persisted task: an attempt opened by this
+ * branch, with no commit recorded on it.
  */
-describe('wave-branch worktree teardown — interrupted branch after a restore', () => {
+describe('wave-branch worktree teardown — interrupted before the attempt committed', () => {
   const startAttempt = (taskRepo: TaskRepository, id: TaskId): Element<ImplementCtx> =>
     startAttemptLeaf({ taskRepo, clock: () => FIXED_LATER, logger: noopLogger, eventBus: stubBus() }, id);
 
@@ -835,8 +840,7 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     const ref = 'ralphctl/s1/wt-restored-abort';
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
     const message = quarantineStashMessage(sprint.id, task.id);
-    // Listed at branch start; gone at teardown — the attempt popped it into the worktree.
-    const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ messages: [message] }, { messages: [] }] });
+    const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ messages: [message] }] });
     const taskRepo = recordingTaskRepo([task]);
     const append = capturingAppend();
     const deps = makeDeps(git.runner, taskRepo, append.fn);
@@ -861,18 +865,18 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     expect(push?.args).toStrictEqual(['stash', 'push', '-u', '-m', message]);
     expect(indexOf(git.calls, 'worktree', 'remove')).toBeGreaterThan(indexOf(git.calls, 'stash', 'push'));
 
-    // The task isn't blocked, so no pointer is written: the persisted task stays in progress and
-    // the journal is untouched (the original quarantine breadcrumb already names this key).
+    // The task isn't blocked: it stays in progress, points at the stash, and the journal is untouched.
     expect(taskRepo.saved.at(-1)?.status).toBe('in_progress');
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff).toMatchObject({ stashMessage: message, entries: 1 });
     expect(taskRepo.saved.some((t) => t.status === 'blocked')).toBe(false);
     expect(append.appended).toHaveLength(0);
     expect(branchDeleteCount(git.calls, ref)).toBe(1);
   });
 
-  it('takes the start snapshot against the main repo, before the worktree exists', async () => {
+  it('never touches the stash when the branch completes', async () => {
     const task = makeTodoTask();
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
-    const git = fakeGitRecordingCwd();
+    const git = fakeGitRecordingCwd({ dirty: true });
     const taskRepo = recordingTaskRepo([task]);
     const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
 
@@ -881,24 +885,23 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
       repo,
       task,
       wt,
-      'ralphctl/s1/wt-snapshot',
+      'ralphctl/s1/wt-completes',
       PROGRESS,
       doneSubchain(task.id)
     );
     await runBranch(branch, baseCtx([task]));
 
-    const list = git.calls.find((c) => c.args[0] === 'stash' && c.args[1] === 'list');
-    expect(list?.cwd).toBe(String(repo.path));
-    expect(git.calls.indexOf(list!)).toBeLessThan(indexOf(git.calls, 'worktree', 'add'));
+    expect(git.calls.some((c) => c.args[0] === 'stash')).toBe(false);
+    expect(indexOf(git.calls, 'worktree', 'remove')).toBeGreaterThan(indexOf(git.calls, 'worktree', 'add'));
   });
 
-  it('pushes nothing when the entry is still in the stash at teardown — the attempt never popped it', async () => {
+  it('stashes the new work on top of an older entry the attempt never popped', async () => {
     const task = makeTodoTask();
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
     const message = quarantineStashMessage(sprint.id, task.id);
     const git = fakeGitRecordingCwd({
       dirty: true,
-      stashList: [{ messages: [message] }, { messages: ['ralphctl/s1/other/blocked-diff', message] }],
+      stashList: [{ messages: [message, 'ralphctl/s1/other/blocked-diff', message] }],
     });
     const taskRepo = recordingTaskRepo([task]);
     const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
@@ -916,7 +919,8 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     const result = await branch.execute(baseCtx([task]), controller.signal);
 
     expect(result.ok).toBe(false);
-    expect(stashPushed(git.calls)).toBe(false);
+    expect(stashPushed(git.calls)).toBe(true);
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff).toMatchObject({ stashMessage: message, entries: 2 });
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 
@@ -948,15 +952,12 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 
-  it('re-stashes when an older entry is still under the key but one fewer than at branch start', async () => {
+  it('re-stashes when the attempt popped one entry and an older one is still under the key', async () => {
     const task = makeTodoTask();
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
     const message = quarantineStashMessage(sprint.id, task.id);
-    // Two entries under the key at branch start; the attempt popped the newer one.
-    const git = fakeGitRecordingCwd({
-      dirty: true,
-      stashList: [{ messages: [message, message] }, { messages: ['ralphctl/s1/other/blocked-diff', message] }],
-    });
+    // The attempt popped the newer of two entries; the push puts one back on top.
+    const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ messages: [message, message] }] });
     const taskRepo = recordingTaskRepo([task]);
     const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
     const controller = new AbortController();
@@ -979,14 +980,12 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     expect(indexOf(git.calls, 'worktree', 'remove')).toBeGreaterThan(indexOf(git.calls, 'stash', 'push'));
   });
 
-  it('pushes nothing when the key lists as many entries at teardown as at branch start', async () => {
-    const task = makeTodoTask();
+  it('replaces an earlier start-fresh decision with a pointer to the work just saved', async () => {
+    const undecided = makeTodoTask();
+    const message = quarantineStashMessage(sprint.id, undecided.id);
+    const task = decidePriorWork(undecided, { choice: 'fresh', stashMessage: message }, FIXED_LATER);
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
-    const message = quarantineStashMessage(sprint.id, task.id);
-    const git = fakeGitRecordingCwd({
-      dirty: true,
-      stashList: [{ messages: [message, message] }, { messages: [message, message] }],
-    });
+    const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ messages: [message, message] }] });
     const taskRepo = recordingTaskRepo([task]);
     const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
     const controller = new AbortController();
@@ -1003,7 +1002,10 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     const result = await branch.execute(baseCtx([task]), controller.signal);
 
     expect(result.ok).toBe(false);
-    expect(stashPushed(git.calls)).toBe(false);
+    expect(stashPushed(git.calls)).toBe(true);
+    // The decision was about the older diff; kept, it would leave the new work unused next launch.
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff).toMatchObject({ stashMessage: message, entries: 2 });
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff?.nextAttempt).toBeUndefined();
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 
@@ -1065,15 +1067,11 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 
-  it('keeps the worktree when the teardown cannot list the stash, and the AbortError still propagates', async () => {
+  it('keeps the worktree when the stash push fails, and the AbortError still propagates', async () => {
     const task = makeTodoTask();
-    const ref = 'ralphctl/s1/wt-list-fails';
+    const ref = 'ralphctl/s1/wt-push-fails';
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
-    const message = quarantineStashMessage(sprint.id, task.id);
-    const git = fakeGitRecordingCwd({
-      dirty: true,
-      stashList: [{ messages: [message] }, { failsWith: 'fatal: bad object refs/stash' }],
-    });
+    const git = fakeGitRecordingCwd({ dirty: true, stashPushFails: 'fatal: bad object refs/stash' });
     const taskRepo = recordingTaskRepo([task]);
     const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
     const controller = new AbortController();
@@ -1092,8 +1090,8 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.error).toBeInstanceOf(AbortError);
-    // Nothing destroyed: no push was attempted blind, no remove, no ref delete past setup's own.
-    expect(stashPushed(git.calls)).toBe(false);
+    // Nothing destroyed: no remove, no ref delete past setup's own, no pointer to a stash that isn't there.
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff).toBeUndefined();
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(false);
     expect(branchDeleteCount(git.calls, ref)).toBe(1);
     const cleanup = entries.find((e) => e.elementName === `worktree-cleanup-${String(task.id)}`);
@@ -1101,7 +1099,7 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
     expect(cleanup?.error?.message).toContain('bad object refs/stash');
   });
 
-  it('a start snapshot that cannot list the stash leaves the teardown as it was — no re-stash', async () => {
+  it('still records the pointer, without a size, when the stash cannot be listed after the push', async () => {
     const task = makeTodoTask();
     const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
     const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ failsWith: 'fatal: not a git repository' }] });
@@ -1114,14 +1112,17 @@ describe('wave-branch worktree teardown — interrupted branch after a restore',
       repo,
       task,
       wt,
-      'ralphctl/s1/wt-snapshot-fails',
+      'ralphctl/s1/wt-list-fails',
       PROGRESS,
       interruptedMidGenerator(taskRepo, task, controller)
     );
     const result = await branch.execute(baseCtx([task]), controller.signal);
 
     expect(result.ok).toBe(false);
-    expect(stashPushed(git.calls)).toBe(false);
+    expect(stashPushed(git.calls)).toBe(true);
+    expect(taskRepo.saved.at(-1)?.quarantinedDiff).toStrictEqual({
+      stashMessage: quarantineStashMessage(sprint.id, task.id),
+    });
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 });

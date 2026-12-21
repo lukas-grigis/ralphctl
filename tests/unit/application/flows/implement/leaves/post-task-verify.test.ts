@@ -489,7 +489,7 @@ describe('postTaskVerifyLeaf', () => {
   // work never lands. On budget exhaustion the flag is withheld → block only (today's behaviour).
   // Other attributions are untouched: only `'regressed'` ever arms the retry.
   describe('red-post-verify bounded retry', () => {
-    const runRegressed = async (attemptN: number, maxAttempts: number) => {
+    const runRegressed = async (attemptN: number, maxAttempts: number, before: Partial<ImplementCtx> = {}) => {
       const task = makeTaskOnAttempt(attemptN, maxAttempts);
       const ctx: ImplementCtx = {
         sprintId: SPRINT_ID,
@@ -497,6 +497,7 @@ describe('postTaskVerifyLeaf', () => {
         currentTaskId: task.id,
         tasks: [task],
         lastPreVerifyOutcome: 'success', // green pre → a red post is `regressed`
+        ...before,
       };
       const { repo } = fakeTaskRepo();
       const leaf = postTaskVerifyLeaf(
@@ -521,6 +522,14 @@ describe('postTaskVerifyLeaf', () => {
       expect(ctx.currentTask?.attempts.at(-1)?.attribution).toBe('regressed');
       expect(ctx.lastShouldFailAttempt).toBe(true);
       expect(ctx.lastBlockReason).toContain('regressed baseline');
+    });
+
+    it('a turn that already blocked itself keeps its reason and earns no retry, whatever verify says', async () => {
+      const ctx = await runRegressed(1, 3, { genEvalTurn: 1, lastBlockReason: 'which tenant owns invoices?' });
+      expect(ctx.lastBlockReason).toBe('which tenant owns invoices?');
+      expect(ctx.lastShouldFailAttempt).toBeUndefined();
+      // The run itself is still recorded.
+      expect(ctx.currentTask?.attempts.at(-1)?.attribution).toBe('regressed');
     });
 
     it('(a2) regressed + budget remaining (attempt 2 of 3) → retry flag still set', async () => {

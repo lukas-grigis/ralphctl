@@ -69,6 +69,10 @@ const FLOW_ID = 'implement';
  *      every task whose commit was folded before the failure, so those commits are recorded in
  *      `tasks.json` and never re-execute as duplicates on relaunch.
  *
+ * A branch that failed on its own (a storage error, an unfinished dependency) doesn't stop the waves,
+ * but the run doesn't end `completed` over it either: once the epilogue has saved everything, the
+ * element fails with the first such task and its error.
+ *
  * After the epilogue, the `runWaves` error (AbortError verbatim, or a rate-limit) propagates so the
  * sprint stays runnable — an attempt left `running` is settled by the operator-stop settle or, on
  * the next launch, by `start-attempt`'s resume path.
@@ -153,6 +157,8 @@ const runUnderLock = async (
   // partially-merged ctx (it never folds the aborted wave's outcomes). This map is the launcher's
   // own record of "what actually folded", used to build the epilogue ctx on the abort/fatal path.
   const durablyFolded = new Map<TaskId, Task>();
+  // In failure order: a dependent fails its own gate only after the task it waited for, so the first is the cause.
+  const failedBranches = new Map<string, DomainError>();
   const waves = buildWaves();
 
   // Every per-branch subscription is detached in the `finally` below, even for a branch that never
@@ -174,6 +180,11 @@ const runUnderLock = async (
             bridgeRunnerToEventBus(runner as Runner<unknown>, config.eventBus, { flowId: FLOW_ID, parentChainId })
           );
           branchUnsubs.add(captureDurableFold(runner, branch.id, durablyFolded));
+          branchUnsubs.add(
+            runner.subscribe((event) => {
+              if (event.type === 'failed') failedBranches.set(branch.id, event.error);
+            })
+          );
           branchUnsubs.add(forwardBranchSteps(runner, onTrace, onStart));
         },
       },
@@ -199,7 +210,29 @@ const runUnderLock = async (
   }
   // Epilogue failure on the success path is a real persistence error — surface it.
   if (!epilogue.ok) return epilogue;
+  const unfinished = unfinishedTasksError(failedBranches, epilogue.value.ctx);
+  if (unfinished !== undefined) return Result.error({ error: unfinished, trace: [] });
   return Result.ok({ ctx: epilogue.value.ctx, trace: [] });
+};
+
+const firstLine = (text: string): string => text.trim().split('\n')[0]?.trim() ?? '';
+
+/** Names the first failed task with its error's first line, then any other task the run left unfinished. */
+const unfinishedTasksError = (
+  failed: ReadonlyMap<string, DomainError>,
+  ctx: ImplementCtx
+): InvalidStateError | undefined => {
+  const [first, ...others] = failed;
+  if (first === undefined) return undefined;
+  const nameOf = (id: string): string => `"${ownedTask(id, ctx)?.name ?? id}"`;
+  const [branchId, error] = first;
+  const also = others.length > 0 ? `. Also not finished: ${others.map(([id]) => nameOf(id)).join(', ')}.` : '';
+  return new InvalidStateError({
+    entity: 'task',
+    currentState: 'failed',
+    attemptedAction: PARALLEL_ELEMENT_NAME,
+    message: `Task ${nameOf(branchId)} failed: ${firstLine(error.message).replace(/\.$/, '')}${also}`,
+  });
 };
 
 /**

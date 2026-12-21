@@ -99,6 +99,15 @@ describe('composeAttemptSummary', () => {
     expect(out).toContain('abort cause: watchdog-killed');
   });
 
+  it('tells a retry that a commit hook refused the work, on one bounded line', () => {
+    const out = composeAttemptSummary(
+      failedAttempt({ commitRejection: { output: `lint failed\n${'x'.repeat(500)}` } })
+    );
+    const line = out.split('\n').at(-1) ?? '';
+    expect(line).toContain('commit hook refused the commit: lint failed xxx');
+    expect(line.length).toBeLessThan(300);
+  });
+
   it('orders fields: header, attribution, critique, commit, warning, abort cause', () => {
     const out = composeAttemptSummary(
       failedAttempt({

@@ -4,6 +4,7 @@ import {
   isFreeAttempt,
   type AttemptWarning,
   type Attribution,
+  type CommitRejection,
   type Evaluation,
   type RecoveryContext,
   type RunningAttempt,
@@ -144,6 +145,12 @@ export const recordRunningAttemptCommit = (
   task: InProgressTask,
   sha: CommitSha
 ): Result<InProgressTask, InvalidStateError> => updateRunningAttempt(task, (a) => ({ ...a, commitSha: sha }));
+
+export const recordRunningAttemptCommitRejection = (
+  task: InProgressTask,
+  rejection: CommitRejection
+): Result<InProgressTask, InvalidStateError> =>
+  updateRunningAttempt(task, (a) => ({ ...a, commitRejection: rejection }));
 
 /** Overwrites any earlier warning: a red verify after a budget warning is the failure the operator should see. */
 export const recordRunningAttemptWarning = (

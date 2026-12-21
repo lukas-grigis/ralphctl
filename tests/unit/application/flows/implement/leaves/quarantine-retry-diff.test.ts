@@ -18,6 +18,7 @@ import {
   isRedVerifyRetry,
   quarantineRetryDiffLeaf,
   retryStashMessage,
+  setsAsideRetryDiff,
 } from '@src/application/flows/implement/leaves/quarantine-retry-diff.ts';
 import { REJECTED_DIFF_PATCH_MAX_BYTES } from '@src/application/flows/implement/leaves/verify-log.ts';
 
@@ -99,6 +100,26 @@ describe('isRedVerifyRetry — composed-case guard', () => {
 
   it('stays silent on the plain block path (self-block / pre-verify — settle blocks, blocked-diff quarantine owns cleanup)', () => {
     expect(isRedVerifyRetry({ ...base, lastBlockReason: 'self-blocked' })).toBe(false);
+  });
+});
+
+describe('setsAsideRetryDiff — which granted retries start from a clean tree', () => {
+  const task = makeInProgressTaskWithRunningAttempt();
+  const retry: ImplementCtx = { sprintId: SPRINT_ID, currentTask: task, lastShouldFailAttempt: true };
+  const crash = { kind: 'crashed', reason: 'killed' } as const;
+
+  it('fires for a red verify and for a generator that died, while an attempt is left', () => {
+    expect(setsAsideRetryDiff(2)({ ...retry, lastBlockReason: 'regressed' })).toBe(true);
+    expect(setsAsideRetryDiff(2)({ ...retry, lastExit: { ...crash, role: 'generator' } })).toBe(true);
+  });
+
+  it('leaves the diff for the blocked-diff quarantine on the last attempt', () => {
+    expect(setsAsideRetryDiff(1)({ ...retry, lastBlockReason: 'regressed' })).toBe(false);
+    expect(setsAsideRetryDiff(1)({ ...retry, lastExit: { ...crash, role: 'generator' } })).toBe(false);
+  });
+
+  it('stays silent when only the reviewer died — that work is committed', () => {
+    expect(setsAsideRetryDiff(2)({ ...retry, lastExit: crash })).toBe(false);
   });
 });
 

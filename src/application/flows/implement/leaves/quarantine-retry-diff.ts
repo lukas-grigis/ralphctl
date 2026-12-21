@@ -5,6 +5,7 @@ import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import type { Task } from '@src/domain/entity/task.ts';
+import { budgetedAttemptCount } from '@src/domain/entity/task-attempts.ts';
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
@@ -17,8 +18,10 @@ import {
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 
 /**
- * Quarantine the rejected working-tree diff of an attempt that earned a RETRY despite a red
- * post-task-verify — the composed case where finalize-gen-eval granted `shouldFailAttempt`
+ * Quarantine the uncommitted diff of an attempt that earned a RETRY without a commit. Either a commit
+ * hook refused the finished work, its
+ * generator process died mid-turn ({@link isGeneratorCrash}: unreviewed half-work, whatever verify
+ * said), or post-task-verify went red — the composed case where finalize-gen-eval granted `shouldFailAttempt`
  * (escalate / nudge / malformed same-model retry) AND a later red post-verify stamped
  * `lastBlockReason` on the same attempt.
  *
@@ -32,8 +35,8 @@ import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
  * optional, unverified lead — never auto-applied. The stash entry itself stays recoverable via
  * `git stash list`.
  *
- * Guarded at the call site on BOTH flags being set (`lastShouldFailAttempt && lastBlockReason`),
- * and placed BEFORE settle-attempt because settle's output projection clears both flags. On the
+ * Guarded at the call site by {@link setsAsideRetryDiff}, and placed BEFORE settle-attempt because
+ * settle's output projection clears the flags it reads. On the
  * ordinary retry path (green verify → work committed) the tree is already clean and
  * `gitStashPush` no-ops, so a broad guard costs nothing. Best-effort like the blocked-diff
  * quarantine: the retry is already granted, so a failed stash logs and proceeds — the retried
@@ -149,9 +152,23 @@ export const quarantineRetryDiffLeaf = (
   });
 
 /**
- * Synchronous guard predicate for the retry-diff quarantine: the composed case only — a granted
- * retry (`lastShouldFailAttempt`) whose attempt ALSO carries a block reason (in practice a red
- * post-task-verify; finalize never sets both itself). Pure; `AbortError` cannot arise here.
+ * The composed case — a granted retry (`lastShouldFailAttempt`) whose attempt ALSO carries a block
+ * reason (a red post-task-verify or a commit hook's refusal; finalize never sets both itself). Pure; `AbortError` cannot arise here.
  */
 export const isRedVerifyRetry = (ctx: ImplementCtx): boolean =>
   ctx.lastShouldFailAttempt === true && ctx.lastBlockReason !== undefined;
+
+/** The generator's process died, so the tree holds edits that were cut off and never reviewed. */
+export const isGeneratorCrash = (ctx: ImplementCtx): boolean =>
+  ctx.lastExit?.kind === 'crashed' && ctx.lastExit.role === 'generator';
+
+/**
+ * Guard for the retry-diff quarantine. Without budget left no retry follows — settle blocks the task —
+ * so the diff stays in the tree for the blocked-diff quarantine, which leaves a pointer to it.
+ */
+export const setsAsideRetryDiff =
+  (maxAttempts: number) =>
+  (ctx: ImplementCtx): boolean =>
+    ctx.currentTask !== undefined &&
+    budgetedAttemptCount(ctx.currentTask) < maxAttempts &&
+    (isRedVerifyRetry(ctx) || (ctx.lastShouldFailAttempt === true && isGeneratorCrash(ctx)));

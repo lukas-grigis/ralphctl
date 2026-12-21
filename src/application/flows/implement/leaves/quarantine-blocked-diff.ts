@@ -99,7 +99,7 @@ export interface QuarantineInput {
  * Size and entry count of what was just stashed under `message`, for the card and the unblock
  * question. Best-effort: a failed inspect records the pointer without them.
  */
-const measureQuarantine = async (
+export const measureQuarantine = async (
   runner: GitRunner,
   cwd: AbsolutePath,
   message: string,

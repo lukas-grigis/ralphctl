@@ -42,11 +42,15 @@ export interface RestoredWorkContext {
 }
 
 // Causes that stopped for something other than quality: the diff is worth continuing from.
-const CONTINUE_CAUSES: ReadonlySet<BlockCause> = new Set<BlockCause>(['generator-self-block', 'operator-cancelled']);
+const CONTINUE_CAUSES: ReadonlySet<BlockCause> = new Set<BlockCause>([
+  'generator-self-block',
+  'operator-cancelled',
+  'commit-rejected',
+]);
 
 /**
  * Recommended next-attempt behaviour at unblock. Continue only when the work stopped for a missing
- * answer, an operator cancel, or a stuck `in_progress` run; every other block failed on quality (or
+ * answer, an operator cancel, a commit hook, or a stuck `in_progress` run; every other block failed on quality (or
  * is unclassified), and fresh is the non-destructive choice — the stash stays either way.
  */
 export const recommendedPriorWork = (task: Task): PriorWorkChoice => {
@@ -175,6 +179,14 @@ export const latestRetiredCritique = (task: Task): string | undefined => {
   return retired === undefined ? undefined : latestCritique(retired);
 };
 
+/** Why the archived run's diff was turned away: a commit hook's own words, else its newest critique. */
+const retiredVerdict = (task: Task): string | undefined => {
+  const refused = task.retiredAttempts?.at(-1)?.attempts.at(-1)?.commitRejection;
+  return refused === undefined
+    ? latestRetiredCritique(task)
+    : `The repository's commit hook refused the commit and printed:\n${refused.output}`;
+};
+
 /**
  * Context for a restored draft that is still uncommitted: walks the live attempts newest → oldest and
  * answers on a `restored` stamp — the attempt that just popped, or an interrupted earlier one on a cold
@@ -190,7 +202,7 @@ export const restoredWorkContext = (task: Task): RestoredWorkContext | undefined
     if (att.status !== 'running' && att.status !== 'aborted') return undefined;
     if (att.priorWork?.kind === 'restored') {
       const { stat } = att.priorWork;
-      const critique = latestRetiredCritique(task);
+      const critique = retiredVerdict(task);
       return {
         ...(stat !== undefined ? { stat } : {}),
         ...(critique !== undefined ? { critique } : {}),

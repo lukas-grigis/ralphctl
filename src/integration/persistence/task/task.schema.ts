@@ -139,6 +139,7 @@ const BlockCauseSchema = z.union([
   z.literal('generator-self-block'),
   z.literal('pre-verify-red'),
   z.literal('post-verify-regression'),
+  z.literal('commit-rejected'),
   z.literal('fold-conflict'),
   z.literal('worktree-setup-failure'),
   z.literal('operator-cancelled'),

@@ -122,21 +122,36 @@ export const gitAddAll = async (runner: GitRunner, cwd: AbsolutePath): Promise<R
   return (await runGitChecked(runner, cwd, ['add', '-A'], 'add -A')).map(() => undefined);
 };
 
+/** {@link CommitOutcome} plus the hook output when a commit hook refused the commit. */
+export type CommitAttemptOutcome = CommitOutcome | { readonly committed: false; readonly rejection: string };
+
+/**
+ * Tell a hook's refusal from a git failure. Git exits 1 when a commit hook says no, whatever the hook's
+ * own exit code, and 128 for its own errors; it also exits 1 with nothing to commit, so staged changes
+ * must still be there. Anything unproven stays a failure.
+ */
+const hookRejected = async (runner: GitRunner, cwd: AbsolutePath, exitCode: number): Promise<boolean> => {
+  if (exitCode !== 1) return false;
+  const staged = await runner.run(cwd, ['diff', '--cached', '--quiet']);
+  return staged.ok && staged.value.exitCode === 1;
+};
+
 /**
  * Stage all changes and commit with the supplied message. Returns:
  *   - `{ committed: true, headSha }` on a successful commit
  *   - `{ committed: false }` if the tree was clean before staging or empty after staging
- *   - `Result.error(StorageError)` for anything else
+ *   - `{ committed: false, rejection }` if a commit hook refused it; the changes stay staged
+ *   - `Result.error(StorageError)` for anything else, a hook that timed out included
  *
  * The message is passed via argv (no shell) so quotes / `$` / backticks / newlines are
  * preserved verbatim.
  */
-export const gitCommitWithMessage = async (
+export const gitTryCommit = async (
   runner: GitRunner,
   cwd: AbsolutePath,
   message: string,
   signal?: AbortSignal
-): Promise<Result<CommitOutcome, StorageError>> => {
+): Promise<Result<CommitAttemptOutcome, StorageError>> => {
   if (message.length === 0) {
     return Result.error(new StorageError({ subCode: 'io', message: 'commit message must not be empty' }));
   }
@@ -155,14 +170,34 @@ export const gitCommitWithMessage = async (
   if (!afterStage.ok) return Result.error(afterStage.error);
   if (!afterStage.value) return Result.ok({ committed: false });
 
-  const commit = await runGitChecked(runner, cwd, ['commit', '-m', message], 'commit', {
+  const commit = await runner.run(cwd, ['commit', '-m', message], {
     timeoutMs: GIT_HOOK_TIMEOUT_MS,
     ...(signal !== undefined ? { signal } : {}),
   });
   if (!commit.ok) return Result.error(commit.error);
+  const { exitCode, stdout, stderr } = commit.value;
+  if (await hookRejected(runner, cwd, exitCode)) {
+    return Result.ok({ committed: false, rejection: `${stdout}\n${stderr}`.trim() });
+  }
+  if (exitCode !== 0) return Result.error(commitFailed(stderr || stdout));
   const head = await gitRevParseHead(runner, cwd);
   if (!head.ok) return Result.error(head.error);
   return Result.ok({ committed: true, headSha: head.value });
+};
+
+const commitFailed = (output: string): StorageError =>
+  new StorageError({ subCode: 'io', message: `git commit failed: ${output.trim()}` });
+
+/** {@link gitTryCommit} for callers that treat a hook's refusal like any other failed commit. */
+export const gitCommitWithMessage = async (
+  runner: GitRunner,
+  cwd: AbsolutePath,
+  message: string,
+  signal?: AbortSignal
+): Promise<Result<CommitOutcome, StorageError>> => {
+  const tried = await gitTryCommit(runner, cwd, message, signal);
+  if (!tried.ok) return Result.error(tried.error);
+  return 'rejection' in tried.value ? Result.error(commitFailed(tried.value.rejection)) : Result.ok(tried.value);
 };
 
 /** `git reset --hard HEAD` followed by `git clean -fd`. Wipes uncommitted + untracked. */

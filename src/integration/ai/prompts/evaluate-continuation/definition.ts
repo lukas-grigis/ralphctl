@@ -79,6 +79,12 @@ export interface EvaluateContinuationPromptParams {
    * empty → `{{REPRODUCTION_SECTION}}` collapses cleanly (no orphan block).
    */
   readonly reproductionSection?: string;
+  /**
+   * Bullet list of the commits earlier attempts at this task already made, inside an
+   * `<earlier_commits>` block. The uncommitted diff leaves them out, so the reviewer reads them too.
+   * Empty when there are none.
+   */
+  readonly earlierCommitsSection?: string;
 }
 
 export const evaluateContinuationPromptDef: PromptDefinition<EvaluateContinuationPromptParams> = {
@@ -133,6 +139,11 @@ export const evaluateContinuationPromptDef: PromptDefinition<EvaluateContinuatio
         'Same-round generator observations (environment notes, learnings) framed as unverified context inside a <generator_hints> block — empty when no hints were collected.',
       untrusted: { source: 'the generator agent' },
     },
+    earlierCommitsSection: {
+      placeholder: 'EARLIER_COMMITS_SECTION',
+      optional: true,
+      description: 'Commits earlier attempts at this task already made, reviewed along with the uncommitted diff.',
+    },
     reproductionSection: {
       placeholder: 'REPRODUCTION_SECTION',
       optional: true,
@@ -178,6 +189,8 @@ export interface BuildEvaluateContinuationPromptInput {
    * empty → `{{REPRODUCTION_SECTION}}` collapses (no `<reproduction>` block emitted).
    */
   readonly reproduction?: string;
+  /** Commits earlier attempts at this task already made, oldest first; none collapses the block. */
+  readonly earlierCommits?: readonly string[];
 }
 
 // Reviewer-facing wording (re-run it; an edit is tampering), unlike the generator variant in renderers/task.ts.
@@ -186,6 +199,9 @@ const renderReproductionSection = (reproduction: string | undefined): string =>
     'Re-run this reproduction command yourself as part of this check — see the verification-tampering',
     'step below for how an edit to this test is treated.',
   ]);
+
+const renderEarlierCommitsSection = (commits: readonly string[] = []): string =>
+  renderTaggedBlock('earlier_commits', commits.map((sha) => `- \`${sha}\``).join('\n'));
 
 /**
  * Top-level builder — renders the param strings, calls `buildPrompt`. The chain leaf consumes
@@ -204,5 +220,6 @@ export const buildEvaluateContinuationPrompt = async (
     extraDimensionsSection: renderExtraDimensionsSection(input.extraDimensions),
     outputContractSection: input.outputContractSection,
     generatorHintsSection: renderGeneratorHintsSection(input.generatorHints),
+    earlierCommitsSection: renderEarlierCommitsSection(input.earlierCommits),
     reproductionSection: renderReproductionSection(input.reproduction),
   });

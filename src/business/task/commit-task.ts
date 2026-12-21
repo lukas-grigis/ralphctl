@@ -3,7 +3,8 @@ import type { Logger } from '@src/business/observability/logger.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { UpdateTask } from '@src/domain/repository/task/update-task.ts';
 import type { InProgressTask } from '@src/domain/entity/task.ts';
-import { recordRunningAttemptCommit } from '@src/domain/entity/task-attempts.ts';
+import { recordRunningAttemptCommit, recordRunningAttemptCommitRejection } from '@src/domain/entity/task-attempts.ts';
+import { boundVerifyExcerpt, VERIFY_WARNING_EXCERPT_LIMIT } from '@src/business/task/bound-verify-excerpt.ts';
 import { type AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { CommitSha } from '@src/domain/value/commit-sha.ts';
 import type { InvalidStateError } from '@src/domain/value/error/invalid-state-error.ts';
@@ -17,12 +18,12 @@ import type { ValidationError } from '@src/domain/value/error/validation-error.t
  *   - Clean tree → `{ task, sha: undefined }` (no error — the AI may have only written
  *     .gitignored files or produced no diffs at all).
  *   - Dirty tree, commit succeeds → parse SHA, record on attempt, persist task, log info.
- *   - Dirty tree, commit fails (e.g. pre-commit hook rejects, message too long, hook crash)
- *     → FAIL the chain (`Result.error(StorageError)`). The previous "non-fatal warn" behaviour
- *     produced silent corruption: the task would settle as `done` while its changes remained
- *     uncommitted in the worktree, and the next sprint would see a dirty tree it didn't
- *     produce. Surfacing the error halts the chain, leaves the task `in_progress`, and lets
- *     the operator inspect the diff and either fix the hook or rerun the sprint.
+ *   - Dirty tree, a commit hook refuses the commit → record its output on the attempt, persist, and
+ *     return it as `rejection`. The caller must fail the attempt: the work is NOT committed, so the
+ *     task may never settle `done` on it. The hook is never bypassed.
+ *   - Dirty tree, commit fails any other way (git or storage error, a hook that times out)
+ *     → FAIL the chain (`Result.error(StorageError)`). No retry can repair it, so the task stays
+ *     `in_progress` and the operator decides.
  *
  * The `gitCommit` dep is a function-shape adapter: integration wires git operations behind it.
  */
@@ -31,7 +32,10 @@ import type { ValidationError } from '@src/domain/value/error/validation-error.t
  * on the success arm — the compiler forces adapters to supply `headSha` whenever they report a
  * commit, and the use case reads it without a non-null assertion.
  */
-export type CommitResult = { readonly committed: true; readonly headSha: string } | { readonly committed: false };
+export type CommitResult =
+  | { readonly committed: true; readonly headSha: string }
+  /** `rejection` holds a commit hook's output; absent when there was nothing to commit. */
+  | { readonly committed: false; readonly rejection?: string };
 
 export interface CommitTaskProps {
   readonly task: InProgressTask;
@@ -46,11 +50,30 @@ export interface CommitTaskProps {
 export interface CommitTaskOutput {
   readonly task: InProgressTask;
   readonly sha?: string;
+  /** What the commit hook printed when it refused the commit, bounded. */
+  readonly rejection?: string;
 }
 
-export const commitTaskUseCase = async (
-  props: CommitTaskProps
-): Promise<Result<CommitTaskOutput, InvalidStateError | NotFoundError | StorageError | ValidationError>> => {
+type CommitTaskError = InvalidStateError | NotFoundError | StorageError | ValidationError;
+
+const recordRejection = async (
+  props: CommitTaskProps,
+  output: string,
+  log: Logger
+): Promise<Result<CommitTaskOutput, CommitTaskError>> => {
+  const rejection = boundVerifyExcerpt(output, VERIFY_WARNING_EXCERPT_LIMIT, '');
+  log.warn('commit hook rejected the commit', { taskId: props.task.id, output: rejection });
+  const recorded = recordRunningAttemptCommitRejection(props.task, { output: rejection });
+  if (!recorded.ok) return Result.error(recorded.error);
+  const persisted = await props.taskRepo.update(props.sprintId, recorded.value);
+  if (!persisted.ok) {
+    log.error('persist failed', { taskId: props.task.id, error: persisted.error.message });
+    return Result.error(persisted.error);
+  }
+  return Result.ok({ task: recorded.value, rejection });
+};
+
+export const commitTaskUseCase = async (props: CommitTaskProps): Promise<Result<CommitTaskOutput, CommitTaskError>> => {
   const log = props.logger.named('task.commit');
   log.debug('attempting commit', { taskId: props.task.id, cwd: props.cwd });
 
@@ -60,6 +83,7 @@ export const commitTaskUseCase = async (
     return Result.error(result.error);
   }
   if (!result.value.committed) {
+    if (result.value.rejection !== undefined) return recordRejection(props, result.value.rejection, log);
     log.debug('clean tree, nothing to commit', { taskId: props.task.id });
     return Result.ok({ task: props.task });
   }

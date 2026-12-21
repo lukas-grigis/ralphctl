@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { createGitRunner } from '@src/integration/io/git-runner.ts';
-import { gitCommitWithMessage } from '@src/integration/io/git-operations.ts';
+import { gitCommitWithMessage, gitTryCommit } from '@src/integration/io/git-operations.ts';
 import { createFakeProject, type FakeProject } from '@tests/helpers/fake-project.ts';
 
 const abs = (p: string): AbsolutePath => {
@@ -128,6 +128,49 @@ describe.skipIf(process.platform === 'win32')('git runner with real hooks', () =
 
     if (!result.ok) throw result.error;
     expect(result.value.committed).toBe(true);
+  });
+
+  it.each([
+    ['pre-commit', 'echo "lint: line 3"; exit 7'],
+    ['commit-msg', 'echo "subject too long" >&2; exit 1'],
+  ])('a refusing %s hook is a rejection that carries its output and leaves the work staged', async (name, body) => {
+    writeHook(name, body);
+    await project.writeFile('a.txt', 'two\n');
+
+    const result = await gitTryCommit(createGitRunner(), cwd, 'msg');
+
+    if (!result.ok) throw result.error;
+    expect(result.value).toStrictEqual({
+      committed: false,
+      rejection: name === 'pre-commit' ? 'lint: line 3' : 'subject too long',
+    });
+    expect(await project.git('diff', '--cached', '--name-only')).toContain('a.txt');
+  });
+
+  it('a git failure during the commit is an error, not a rejection', async () => {
+    // The hook passes, then git finds its index locked: exit 128.
+    writeHook('pre-commit', 'touch "$(git rev-parse --git-dir)/HEAD.lock"');
+    await project.writeFile('a.txt', 'two\n');
+
+    const result = await gitTryCommit(createGitRunner(), cwd, 'msg');
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/^git commit failed: .*HEAD/s);
+  });
+
+  it('a hook that times out is an error, not a rejection', async () => {
+    writeHook('pre-commit', 'sleep 30');
+    await project.writeFile('a.txt', 'two\n');
+    const git = createGitRunner();
+
+    const result = await gitTryCommit(
+      { run: (dir, args, opts) => git.run(dir, args, args[0] === 'commit' ? { ...opts, timeoutMs: 1_000 } : opts) },
+      cwd,
+      'msg'
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain('timed out');
   });
 
   it('runs git with terminal prompts disabled', async () => {

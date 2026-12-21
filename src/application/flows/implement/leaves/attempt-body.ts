@@ -26,8 +26,9 @@ import type { AgentDefinition } from '@src/integration/ai/agents/_engine/agent-d
 import { postTaskVerifyLeaf } from '@src/application/flows/implement/leaves/post-task-verify.ts';
 import { preTaskVerifyLeaf } from '@src/application/flows/implement/leaves/pre-task-verify.ts';
 import {
-  isRedVerifyRetry,
+  isGeneratorCrash,
   quarantineRetryDiffLeaf,
+  setsAsideRetryDiff,
 } from '@src/application/flows/implement/leaves/quarantine-retry-diff.ts';
 import { progressJournalLeaf } from '@src/application/flows/implement/leaves/progress-journal.ts';
 import {
@@ -337,19 +338,20 @@ const attemptSettleLeaves = (
   ),
   guard<ImplementCtx>(
     `commit-task-guard-${String(taskId)}`,
-    (ctx) => ctx.lastBlockReason === undefined,
+    // Half-work of a generator that died was never reviewed, so a green verify doesn't clear it.
+    (ctx) => ctx.lastBlockReason === undefined && !isGeneratorCrash(ctx),
     commitTaskLeaf(
       {
         gitRunner: deps.gitRunner,
         taskRepo: deps.taskRepo,
         logger: deps.logger,
       },
-      { cwd: repo.path },
+      { cwd: repo.path, maxAttempts: effectiveMaxAttempts },
       taskId
     )
   ),
-  // Composed-case cleanup: a granted retry (escalate / nudge / malformed) whose work ALSO
-  // failed post-verify red. The commit guard above skipped the red work; this stashes it
+  // Cleanup for a granted retry whose work was not committed: it ALSO failed post-verify red, a commit
+  // hook refused it, or its generator died mid-turn. This stashes the uncommitted work
   // so the RETRIED attempt's pre-verify starts from the last good commit instead of
   // hard-blocking on its own predecessor's rejected diff, and saves a copy as a patch the
   // retry's `<retry_feedback>` offers as optional. Must run BEFORE settle-attempt —
@@ -357,7 +359,7 @@ const attemptSettleLeaves = (
   // commit normally and the stash no-ops on their clean tree.
   guard<ImplementCtx>(
     `quarantine-retry-diff-guard-${String(taskId)}`,
-    isRedVerifyRetry,
+    setsAsideRetryDiff(effectiveMaxAttempts),
     quarantineRetryDiffLeaf(
       { gitRunner: deps.gitRunner, logger: deps.logger, writeFile: deps.writeFile },
       { cwd: repo.path, sprintDir: opts.sprintDir },

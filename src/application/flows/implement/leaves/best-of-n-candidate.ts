@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { Result } from '@src/domain/result.ts';
-import type { VerifyRunOutcome } from '@src/domain/entity/attempt.ts';
 import type { InProgressTask } from '@src/domain/entity/task.ts';
 import { latestCritique } from '@src/domain/entity/task-attempts.ts';
 import type { TaskId } from '@src/domain/value/id/task-id.ts';
@@ -33,7 +32,12 @@ import {
   resolveProjectToolingCarry,
 } from '@src/application/flows/implement/leaves/_shared/run-role-turn.ts';
 import { runPathsFor } from '@src/application/flows/_shared/allocate-run-dir.ts';
-import { attributeVerify, runVerifyGatesUseCase } from '@src/business/task/run-verify-script.ts';
+import {
+  attributeVerifyRun,
+  runVerifyGatesUseCase,
+  type VerifyBaseline,
+} from '@src/business/task/run-verify-script.ts';
+import { preVerifyBaseline } from '@src/application/flows/implement/leaves/_shared/verify-run-summary.ts';
 import { normalizeVerifyGates } from '@src/domain/entity/repository.ts';
 import { runVerifyShell } from '@src/application/flows/implement/leaves/pre-task-verify.ts';
 import { gitDiffFootprint } from '@src/integration/io/git-operations.ts';
@@ -68,7 +72,7 @@ interface CandidateLeafInput {
   readonly sprintId: SprintId;
   readonly workspaceRoot: AbsolutePath;
   readonly index: number;
-  readonly preOutcome?: VerifyRunOutcome;
+  readonly baseline?: VerifyBaseline;
   readonly priorAttempts: string;
   readonly reproduction?: string;
   /**
@@ -277,8 +281,9 @@ const runCandidateVerify = async (
   deps: ImplementDeps,
   opts: BestOfNGenEvalOpts,
   changedFiles: readonly string[],
+  baseline: VerifyBaseline | undefined,
   signal: AbortSignal | undefined
-): Promise<VerifyRunOutcome> => {
+): Promise<VerifyBaseline> => {
   const gates = normalizeVerifyGates(opts.verifyScript, opts.verifyGates);
   const scope = changedFiles.length > 0 ? changedFiles : undefined;
   const result = await runVerifyGatesUseCase({
@@ -288,6 +293,7 @@ const runCandidateVerify = async (
     mode: 'fail-fast',
     ...(scope !== undefined ? { scope } : {}),
     ...(opts.verifyTimeoutMs !== undefined ? { defaultTimeoutMs: opts.verifyTimeoutMs } : {}),
+    ...(baseline !== undefined ? { baseline } : {}),
     // Same confirm-on-red as the serial post-verify, so a flake doesn't reject a candidate.
     confirmFailedGateOnce: { treeFingerprint: () => computeWorkProductFingerprint(deps.gitRunner, opts.cwd) },
     clock: deps.clock,
@@ -298,7 +304,7 @@ const runCandidateVerify = async (
       }),
     logger: deps.logger,
   });
-  return result.run.outcome;
+  return result.run;
 };
 
 /**
@@ -318,9 +324,10 @@ const buildCandidateRecord = async (
 ): Promise<Result<BestOfNCandidateRecord, DomainError>> => {
   await persistDiffPatch(deps, opts.cwd, candidateDir);
   const captured = await captureDiffMeta(deps, opts.cwd);
-  const verifyOutcome = captured.hadDiff
-    ? await runCandidateVerify(deps, opts, captured.changedFiles, signal)
-    : 'skipped';
+  const verified: VerifyBaseline = captured.hadDiff
+    ? await runCandidateVerify(deps, opts, captured.changedFiles, input.baseline, signal)
+    : { outcome: 'skipped' };
+  const verifyOutcome = verified.outcome;
   // Restore the tree to baseline REGARDLESS of the verify outcome (or a mid-verify abort) — the
   // candidate's diff is now safely captured on disk. A FAILED restore is fatal (see
   // `restoreBaseline`'s docstring): the tree would still carry this candidate's diff, poisoning
@@ -337,7 +344,7 @@ const buildCandidateRecord = async (
       })
     );
   }
-  const attribution = input.preOutcome !== undefined ? attributeVerify(input.preOutcome, verifyOutcome) : undefined;
+  const attribution = input.baseline !== undefined ? attributeVerifyRun(input.baseline, verified) : undefined;
   const texts = candidateSignalTexts(spawn.signals);
   const summary = composeCandidateSummary({
     hadDiff: captured.hadDiff,
@@ -432,6 +439,7 @@ const bestOfNOneCandidateLeaf = (
         plateauThreshold: deps.config.harness.plateauThreshold,
       });
       const priorCritique = latestCritique(ctx.currentTask);
+      const baseline = preVerifyBaseline(ctx.currentTask, ctx.lastPreVerifyOutcome);
       return {
         task: ctx.currentTask,
         sprintId: ctx.sprintId,
@@ -440,7 +448,7 @@ const bestOfNOneCandidateLeaf = (
         // (successful records only) — so a failed candidate's slot is never re-tried.
         index: (ctx.bestOfNSampledCount ?? 0) + 1,
         priorAttempts: renderPriorAttemptsSection(ctx.currentTask.attempts),
-        ...(ctx.lastPreVerifyOutcome !== undefined ? { preOutcome: ctx.lastPreVerifyOutcome } : {}),
+        ...(baseline !== undefined ? { baseline } : {}),
         ...(reproduction !== undefined ? { reproduction } : {}),
         ...(priorCritique !== undefined ? { priorCritique } : {}),
         ...(isPlateauBreakAttempt(ctx.currentTask) ? { plateauBreak: true } : {}),

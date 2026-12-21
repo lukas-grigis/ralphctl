@@ -131,6 +131,26 @@ describe('buildEvaluateContinuationPrompt — end-to-end against the real templa
     expect(without.value).not.toMatch(/\{\{[A-Z_]+\}\}/);
   });
 
+  it("lists the task's earlier commits when there are any, nothing otherwise", async () => {
+    const base = {
+      roundNumber: 2,
+      contractPath: CONTRACT_PATH,
+      progressFile: PROGRESS_FILE,
+      priorProgress: '',
+      outputContractSection: SAMPLE_CONTRACT_SECTION,
+    };
+    const listed = await buildEvaluateContinuationPrompt(deps, { ...base, earlierCommits: ['a'.repeat(40)] });
+    const none = await buildEvaluateContinuationPrompt(deps, base);
+    expect(listed.ok && none.ok).toBe(true);
+    if (!listed.ok || !none.ok) return;
+    expect(listed.value).toContain(`<earlier_commits>\n- \`${'a'.repeat(40)}\`\n</earlier_commits>`);
+    expect(listed.value.replace(/\s+/g, ' ')).toContain(
+      'Audit the uncommitted diff and every commit in `<earlier_commits>` for verification tampering'
+    );
+    expect(none.value).not.toContain('</earlier_commits>\n');
+    expect(none.value).not.toMatch(/\{\{[A-Z_]+\}\}/);
+  });
+
   it('renders generator hints when provided', async () => {
     const result = await buildEvaluateContinuationPrompt(deps, {
       roundNumber: 3,

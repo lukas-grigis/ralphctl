@@ -136,6 +136,7 @@ export interface BlockedTask extends TaskBase {
  * - `generator-self-block`   — `<task-blocked>` (or a signals-contract failure treated as one)
  * - `pre-verify-red`         — the verify gate was red before any generator turn
  * - `post-verify-regression` — a green baseline went red after the generator's diff
+ * - `commit-rejected`        — the repository's commit hook refused the work on the last attempt
  * - `fold-conflict` / `worktree-setup-failure` — parallel-path cherry-pick / setup failures
  * - `budget-exhausted`       — attempt cap reached (plateaus or repeated crashes)
  * - `unknown`                — legacy-read fallback only; new code never picks it
@@ -145,6 +146,7 @@ export type BlockCause =
   | 'generator-self-block'
   | 'pre-verify-red'
   | 'post-verify-regression'
+  | 'commit-rejected'
   | 'fold-conflict'
   | 'worktree-setup-failure'
   | 'operator-cancelled'

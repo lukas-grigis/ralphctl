@@ -4,9 +4,11 @@ import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import { absolutePath, FIXED_NOW } from '@tests/fixtures/domain.ts';
 import {
   attributeVerify,
+  attributeVerifyRun,
   type ConfirmFailedGate,
   runVerifyGatesUseCase,
   type RunShellScript,
+  type VerifyBaseline,
 } from '@src/business/task/run-verify-script.ts';
 import { normalizeVerifyGates, type VerifyGate } from '@src/domain/entity/repository.ts';
 import { StorageError } from '@src/domain/value/error/storage-error.ts';
@@ -720,5 +722,110 @@ describe('runVerifyGatesUseCase — confirm-on-red re-run (confirmFailedGateOnce
     expect(out.run.outcome).toBe('failed');
     expect(out.run.command).toBe('gate-2');
     expect(out.run.exitCode).toBe(9);
+  });
+});
+
+describe('runVerifyGatesUseCase — each gate against its own baseline', () => {
+  const A: VerifyGate = { pathPrefix: 'packages/a', command: 'gate-a' };
+  const B: VerifyGate = { pathPrefix: 'packages/b', command: 'gate-b' };
+  const C: VerifyGate = { pathPrefix: 'packages/c', command: 'gate-c' };
+  const outcomes = (a: 'success' | 'failed', b: 'success' | 'failed'): VerifyBaseline => ({
+    outcome: a === 'failed' || b === 'failed' ? 'failed' : 'success',
+    gates: [
+      { ...A, outcome: a },
+      { ...B, outcome: b },
+    ],
+  });
+
+  /** `red` names the failing commands; every call is recorded in order. */
+  const verify = async (gates: readonly VerifyGate[], red: readonly string[], baseline?: VerifyBaseline) => {
+    const calls: string[] = [];
+    const out = await runVerifyGatesUseCase({
+      cwd: CWD,
+      phase: 'post',
+      gates,
+      mode: 'fail-fast',
+      ...(baseline !== undefined ? { baseline } : {}),
+      confirmFailedGateOnce: { treeFingerprint: async () => 'same' },
+      clock: () => FIXED_NOW,
+      runShellScript: async (_cwd, command) => {
+        calls.push(command);
+        const passed = !red.includes(command);
+        return Result.ok({ passed, exitCode: passed ? 0 : 3, output: `${command} log`, durationMs: 1 });
+      },
+      logger: noopLogger,
+    });
+    return { ...out, calls };
+  };
+
+  it('a known red gate neither stops the run nor decides it, and is not confirmed again', async () => {
+    const { run, calls } = await verify([A, B, C], ['gate-a', 'gate-b'], outcomes('failed', 'success'));
+
+    expect(calls).toStrictEqual(['gate-a', 'gate-b', 'gate-b']);
+    expect(run).toMatchObject({ outcome: 'failed', command: 'gate-b', exitCode: 3 });
+    expect(run.gates?.map((g) => `${g.command}:${g.outcome}`)).toStrictEqual(['gate-a:failed', 'gate-b:failed']);
+  });
+
+  it('the run stays red on a known red gate when nothing new broke', async () => {
+    const { run } = await verify([A, B], ['gate-a'], outcomes('failed', 'success'));
+
+    expect(run).toMatchObject({ outcome: 'failed', command: 'gate-a' });
+    expect(attributeVerifyRun(outcomes('failed', 'success'), run)).toBe('baseline-broken');
+  });
+
+  it('a baseline without gate results counts for every gate, as rows from older versions do', async () => {
+    const { run, calls } = await verify([A, B], ['gate-a', 'gate-b'], { outcome: 'failed' });
+
+    expect(calls).toStrictEqual(['gate-a', 'gate-b']);
+    expect(attributeVerifyRun({ outcome: 'failed' }, run)).toBe('baseline-broken');
+  });
+
+  it('a single gate keeps the short row', async () => {
+    const { run } = await verify([A], [], { outcome: 'success' });
+    expect(run).not.toHaveProperty('gates');
+  });
+
+  const post = (...gates: ReadonlyArray<readonly [VerifyGate, 'success' | 'failed' | 'spawn-error']>) => ({
+    outcome: gates.find(([, o]) => o !== 'success')?.[1] ?? ('success' as const),
+    gates: gates.map(([g, outcome]) => ({ ...g, outcome })),
+  });
+
+  it.each([
+    [
+      'green gate broken next to a red one',
+      outcomes('failed', 'success'),
+      post([A, 'failed'], [B, 'failed']),
+      'regressed',
+    ],
+    [
+      'green gate broken, red one repaired',
+      outcomes('failed', 'success'),
+      post([A, 'success'], [B, 'failed']),
+      'regressed',
+    ],
+    ['only the green gate ran', outcomes('failed', 'success'), post([B, 'success']), 'clean'],
+    ['red gate repaired', outcomes('failed', 'success'), post([A, 'success'], [B, 'success']), 'fixed-baseline'],
+    ['red gate still red', outcomes('failed', 'failed'), post([A, 'failed'], [B, 'success']), 'baseline-broken'],
+    [
+      'red gate next to one that could not start',
+      outcomes('failed', 'success'),
+      post([A, 'failed'], [B, 'spawn-error']),
+      undefined,
+    ],
+    ['red gate the baseline never ran', outcomes('failed', 'success'), post([A, 'failed'], [C, 'failed']), undefined],
+    ['green gate the baseline never ran', outcomes('success', 'success'), post([C, 'success']), undefined],
+    [
+      'broken gate next to one the baseline never ran',
+      outcomes('success', 'success'),
+      post([C, 'success'], [B, 'failed']),
+      'regressed',
+    ],
+  ] as const)('attributeVerifyRun: %s', (_label, pre, after, expected) => {
+    expect(attributeVerifyRun(pre, after)).toBe(expected);
+  });
+
+  it('attributeVerifyRun falls back to the overall outcome when no gate results were recorded', () => {
+    expect(attributeVerifyRun(outcomes('success', 'success'), { outcome: 'failed' })).toBe('regressed');
+    expect(attributeVerifyRun(outcomes('failed', 'success'), { outcome: 'skipped' })).toBeUndefined();
   });
 });

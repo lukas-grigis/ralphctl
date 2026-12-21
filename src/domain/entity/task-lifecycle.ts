@@ -27,6 +27,9 @@ export const isUpstreamBlocked = (task: Task): task is BlockedTask =>
 /** `satisfies`, not `: BlockCause`, so the literal type keeps `defaultFaultSideFor`'s switch exhaustive. */
 const BUDGET_EXHAUSTED_BLOCK_CAUSE = 'budget-exhausted' satisfies BlockCause;
 
+/** Opens every commit-hook block reason, so {@link inferBlockCause} can match it. */
+export const COMMIT_REJECTED_REASON_PREFIX = 'commit hook rejected the commit';
+
 /**
  * Infer a {@link BlockCause}: `upstream` blocks are always `upstream-dependency`; `own` blocks are
  * matched against the literal prefixes the harness's own producers write, else `ownDefault`.
@@ -48,6 +51,7 @@ export const inferBlockCause = (
     return 'pre-verify-red';
   }
   if (reason.startsWith('verify script')) return 'post-verify-regression';
+  if (reason.startsWith(COMMIT_REJECTED_REASON_PREFIX)) return 'commit-rejected';
   if (reason.startsWith('user cancel')) return 'operator-cancelled';
   return ownDefault;
 };
@@ -69,6 +73,8 @@ export const defaultFaultSideFor = (cause: BlockCause, reason: string): FaultSid
     case 'pre-verify-red':
       return 'environment';
     case 'post-verify-regression':
+      return 'model';
+    case 'commit-rejected':
       return 'model';
     case 'generator-self-block':
       return 'model';

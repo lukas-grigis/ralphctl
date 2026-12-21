@@ -8,7 +8,9 @@ import { type AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { InvalidStateError } from '@src/domain/value/error/invalid-state-error.ts';
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
-import { gitCommitWithMessage } from '@src/integration/io/git-operations.ts';
+import { budgetedAttemptCount } from '@src/domain/entity/task-attempts.ts';
+import { COMMIT_REJECTED_REASON_PREFIX } from '@src/domain/entity/task-lifecycle.ts';
+import { gitTryCommit } from '@src/integration/io/git-operations.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import { renderTicketRefsSubjectSuffix } from '@src/integration/ai/prompts/_engine/renderers/task.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
@@ -54,7 +56,35 @@ const appendSubjectSuffix = (message: string, refs: readonly string[] | undefine
 
 export interface CommitTaskLeafOpts {
   readonly cwd: AbsolutePath;
+  /** The task's effective attempt cap: a rejected commit earns a retry only below it. */
+  readonly maxAttempts: number;
 }
+
+const REASON_OUTPUT_MAX_CHARS = 300;
+
+/** One line, as lists show it; a long output keeps its end, where checks print their verdict. */
+const rejectedReason = (output: string): string => {
+  const line = output.replace(/\s+/g, ' ').trim();
+  if (line.length === 0) return COMMIT_REJECTED_REASON_PREFIX;
+  const shown = line.length > REASON_OUTPUT_MAX_CHARS ? `…${line.slice(1 - REASON_OUTPUT_MAX_CHARS)}` : line;
+  return `${COMMIT_REJECTED_REASON_PREFIX}: ${shown}`;
+};
+
+/**
+ * A rejected commit ends the attempt like a red post-verify: both flags set, so settle retries while
+ * budget remains and the retry quarantine sets the diff aside. The flag is cleared, not left alone, on
+ * the last attempt, so the task blocks on the hook's words rather than on the spent budget.
+ */
+const rejectionFlags = (
+  out: CommitOutput,
+  maxAttempts: number
+): Pick<ImplementCtx, 'lastBlockReason' | 'lastShouldFailAttempt'> =>
+  out.rejection === undefined
+    ? {}
+    : {
+        lastBlockReason: rejectedReason(out.rejection),
+        lastShouldFailAttempt: budgetedAttemptCount(out.task) < maxAttempts,
+      };
 
 interface CommitInput {
   readonly task: InProgressTask;
@@ -65,11 +95,12 @@ interface CommitInput {
 interface CommitOutput {
   readonly task: InProgressTask;
   readonly sha?: string;
+  readonly rejection?: string;
 }
 
 /**
  * Chain leaf — wires the GitRunner to a function-shape `gitCommit` dep and delegates to
- * commitTaskUseCase. Business policy (clean tree skip, hook-failure warn, SHA → attempt) lives
+ * commitTaskUseCase. Business policy (clean tree skip, hook output or SHA → attempt) lives
  * in `@src/business/task/commit-task.ts`.
  */
 export const commitTaskLeaf = (
@@ -83,7 +114,7 @@ export const commitTaskLeaf = (
         commitTaskUseCase({
           ...input,
           cwd: opts.cwd,
-          gitCommit: (cwd, message) => gitCommitWithMessage(deps.gitRunner, cwd, message, signal),
+          gitCommit: (cwd, message) => gitTryCommit(deps.gitRunner, cwd, message, signal),
           taskRepo: deps.taskRepo,
           logger: deps.logger,
         }),
@@ -127,6 +158,7 @@ export const commitTaskLeaf = (
       currentTask: out.task,
       tasks: replaceTask(ctx.tasks, out.task),
       ...(out.sha !== undefined ? { lastCommitSha: out.sha } : {}),
+      ...rejectionFlags(out, opts.maxAttempts),
     }),
     label: 'Commit',
   });

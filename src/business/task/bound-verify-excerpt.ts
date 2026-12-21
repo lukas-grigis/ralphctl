@@ -27,10 +27,15 @@
  * the runner's 50 MB ceiling. */
 export const VERIFY_WARNING_EXCERPT_LIMIT = 8 * 1024;
 
-export const boundVerifyExcerpt = (output: string, limit: number = VERIFY_WARNING_EXCERPT_LIMIT): string => {
+export const boundVerifyExcerpt = (
+  output: string,
+  limit: number = VERIFY_WARNING_EXCERPT_LIMIT,
+  /** Where the dropped middle can be read; pass `''` when it is kept nowhere. */
+  pointer = ' — full verify log on disk'
+): string => {
   if (limit <= 0 || output.length <= limit) return output;
   const head = Math.floor(limit / 4);
   const tail = limit - head;
   const dropped = output.length - head - tail;
-  return `${output.slice(0, head)}\n…[${String(dropped)} chars truncated — full verify log on disk]…\n${output.slice(output.length - tail)}`;
+  return `${output.slice(0, head)}\n…[${String(dropped)} chars truncated${pointer}]…\n${output.slice(output.length - tail)}`;
 };

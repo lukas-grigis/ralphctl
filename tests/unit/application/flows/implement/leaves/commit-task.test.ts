@@ -15,7 +15,7 @@ import {
 import type { UpdateTask } from '@src/domain/repository/task/update-task.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import type { StorageError } from '@src/domain/value/error/storage-error.ts';
-import type { Task } from '@src/domain/entity/task.ts';
+import type { InProgressTask, Task } from '@src/domain/entity/task.ts';
 
 const captureLogEvents = (
   bus: ReturnType<typeof createInMemoryEventBus>
@@ -75,7 +75,11 @@ describe('commitTaskLeaf', () => {
     const repo = fakeRepo();
     const task = makeInProgressTaskWithRunningAttempt();
     const runner = scriptedRunner([{ args: ['status', '--porcelain', '--untracked-files=normal'], result: ok('') }]);
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const out = await leaf.execute(baseCtx(task));
     expect(out.ok).toBe(true);
     expect(repo.calls).toBe(0);
@@ -93,7 +97,11 @@ describe('commitTaskLeaf', () => {
       { args: ['commit', '-m', message], result: ok() },
       { args: ['rev-parse', 'HEAD'], result: ok(`${sha}\n`) },
     ]);
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const out = await leaf.execute(baseCtx(task));
     expect(out.ok).toBe(true);
     if (out.ok) {
@@ -104,11 +112,8 @@ describe('commitTaskLeaf', () => {
   });
 
   it('FAILS the chain when commit returns non-zero — uncommitted changes must not be silently swallowed', async () => {
-    // Regression: previously this leaf treated commit failures as "non-fatal" and let the
-    // task settle as `done` even though its changes never landed in git. That hid pre-commit
-    // hook failures and oversize-message rejections, surfaced later as a dirty worktree the
-    // next sprint couldn't explain. Commit failure now propagates the StorageError so the
-    // chain halts and the operator can inspect the diff.
+    // Swallowing a git failure would settle the task `done` with nothing committed, and no retry can
+    // repair it — so the chain halts and the operator inspects the diff.
     const eventBus = createInMemoryEventBus();
     const eventLog = captureLogEvents(eventBus);
     const logger = createEventBusLogger({ eventBus, clock: () => NOW });
@@ -119,9 +124,9 @@ describe('commitTaskLeaf', () => {
       { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok(' M file\n') },
       { args: ['add', '-A'], result: ok() },
       { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok('M  file\n') },
-      { args: ['commit', '-m', message], result: ok('hook rejected', 1) },
+      { args: ['commit', '-m', message], result: ok('fatal: unable to write new index file', 128) },
     ]);
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger }, { cwd: CWD, maxAttempts: 3 }, task.id);
     const out = await leaf.execute(baseCtx(task));
     expect(out.ok).toBe(false);
     if (!out.ok) {
@@ -130,6 +135,56 @@ describe('commitTaskLeaf', () => {
     expect(eventLog.some((e) => e.level === 'error' && e.message.includes('halting chain'))).toBe(true);
     // The task was not persisted — settle won't run, the task stays in_progress.
     expect(repo.calls).toBe(0);
+  });
+
+  describe('a commit hook refuses the work', () => {
+    const refused = (task: InProgressTask, output: string) =>
+      scriptedRunner([
+        { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok(' M file\n') },
+        { args: ['add', '-A'], result: ok() },
+        { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok('M  file\n') },
+        { args: ['commit', '-m', task.name], result: ok(output, 1) },
+        { args: ['diff', '--cached', '--quiet'], result: ok('', 1) },
+      ]);
+    const run = async (output: string, maxAttempts: number) => {
+      const repo = fakeRepo();
+      const task = makeInProgressTaskWithRunningAttempt();
+      const deps = { gitRunner: refused(task, output), taskRepo: repo, logger: noopLogger };
+      const out = await commitTaskLeaf(deps, { cwd: CWD, maxAttempts }, task.id).execute({
+        ...baseCtx(task),
+        lastShouldFailAttempt: true,
+      });
+      if (!out.ok) throw out.error.error;
+      return { ctx: out.value.ctx, repo };
+    };
+
+    it('fails the attempt for a retry while budget remains, and records what the hook said', async () => {
+      const { ctx, repo } = await run('lint:\n  no-unused-vars', 3);
+
+      expect(ctx.lastShouldFailAttempt).toBe(true);
+      expect(ctx.lastBlockReason).toBe('commit hook rejected the commit: lint: no-unused-vars');
+      expect(ctx.currentTask?.attempts.at(-1)?.commitRejection).toStrictEqual({ output: 'lint:\n  no-unused-vars' });
+      expect(ctx.lastCommitSha).toBeUndefined();
+      expect(repo.calls).toBe(1);
+    });
+
+    it('takes back an earlier retry grant on the last attempt, so the task blocks on the hook output', async () => {
+      const { ctx } = await run('lint failed', 1);
+
+      expect(ctx.lastShouldFailAttempt).toBe(false);
+      expect(ctx.lastBlockReason).toBe('commit hook rejected the commit: lint failed');
+    });
+
+    it('bounds a noisy hook: the reason keeps the end, the attempt both ends', async () => {
+      const { ctx } = await run(`HEAD ${'x'.repeat(50_000)} TAIL`, 3);
+
+      expect(ctx.lastBlockReason?.length).toBeLessThan(350);
+      expect(ctx.lastBlockReason).toMatch(/TAIL$/);
+      const stored = ctx.currentTask?.attempts.at(-1)?.commitRejection?.output ?? '';
+      expect(stored.length).toBeLessThan(9_000);
+      expect(stored).toMatch(/^HEAD[\s\S]*TAIL$/);
+      expect(stored).not.toContain('verify log');
+    });
   });
 
   it('runs the commit with a hook-length budget and the chain abort signal', async () => {
@@ -144,7 +199,11 @@ describe('commitTaskLeaf', () => {
       },
     };
     const controller = new AbortController();
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: fakeRepo(), logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: fakeRepo(), logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
 
     await leaf.execute(baseCtx(task), controller.signal);
 
@@ -168,7 +227,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       proposedCommitMessage: { subject: 'add user-id index', body: 'Speeds up the session lookup hot path.' },
@@ -194,7 +257,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       proposedCommitMessage: { subject: 'one-line message' },
@@ -228,7 +295,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const out = await leaf.execute(baseCtx(task));
     expect(out.ok).toBe(true);
     expect(observedMessage).toBeDefined();
@@ -254,7 +325,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const longBody = 'x'.repeat(2000);
     const ctx: ImplementCtx = {
       ...baseCtx(task),
@@ -287,7 +362,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       proposedCommitMessage: { subject: 'feat(auth): rotate refresh tokens', body: 'WHY this matters' },
@@ -318,7 +397,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     // No proposed message → default factory + suffix append.
     await leaf.execute(baseCtx(task));
     expect(observedMessage).toBeDefined();
@@ -344,7 +427,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       proposedCommitMessage: { subject: 'chore: nothing fancy', body: 'no suffix please' },
@@ -376,7 +463,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const subject = 'feat(auth): switch session lookup to user-id index';
     const body = 'x'.repeat(2000);
     const ctx: ImplementCtx = {
@@ -415,7 +506,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       proposedCommitMessage: { subject: 'feat(tui): show full commit message', body: 'Why this matters.' },
@@ -445,7 +540,11 @@ describe('commitTaskLeaf', () => {
         throw new Error('unhandled');
       },
     };
-    const leaf = commitTaskLeaf({ gitRunner: runner, taskRepo: repo, logger: noopLogger }, { cwd: CWD }, task.id);
+    const leaf = commitTaskLeaf(
+      { gitRunner: runner, taskRepo: repo, logger: noopLogger },
+      { cwd: CWD, maxAttempts: 3 },
+      task.id
+    );
     const ctx: ImplementCtx = {
       ...baseCtx(task),
       // Generator hand-authored the ref already — leaf must not double up.
