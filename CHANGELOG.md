@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-21
+
 ### Added
 
 - Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`. Both need Claude Code 2.1.354 or later and cost
