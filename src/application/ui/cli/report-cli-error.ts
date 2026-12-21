@@ -4,17 +4,18 @@ import { AbortError } from '@src/domain/value/error/abort-error.ts';
 import { messageOf } from '@src/domain/value/error/error-message.ts';
 
 /** Shared CLI failure reporter — a failed command branch calls `fail(message); return;` instead of writing stderr itself. */
-export const fail = (message: string): void => {
+export const fail = (message: string, hint?: string): void => {
   process.stderr.write(`error: ${message}\n`);
+  if (hint !== undefined) process.stderr.write(`       hint: ${hint}\n`);
   process.exitCode = 1;
 };
 
 /** Narrowing guard for the fail-and-return idiom: `if (!okOrFail(r)) return;` reports `prefix + error.message` on failure. */
-export const okOrFail = <R extends Result<unknown, { readonly message: string }>>(
+export const okOrFail = <R extends Result<unknown, { readonly message: string; readonly hint?: string }>>(
   r: R,
   prefix = ''
 ): r is Extract<R, { readonly ok: true }> => {
-  if (!r.ok) fail(prefix + r.error.message);
+  if (!r.ok) fail(prefix + r.error.message, r.error.hint);
   return r.ok;
 };
 

@@ -50,7 +50,9 @@ describe('ralphctl sprint progress — blocked-cascade rollup', () => {
     expect(bulletCount).toBe(1);
     expect(result.stdout).toContain('✗ root-task');
     expect(result.stdout).toContain('verify script failed');
-    expect(result.stdout).toContain(`recover with: ralphctl task unblock ${String(root.value.id)}`);
+    expect(result.stdout).toContain(
+      `recover with: ralphctl task unblock --sprint ${String(sprint.id)} ${String(root.value.id)}`
+    );
 
     // Both dependents are named in a rollup line naming the root, not their own bullets.
     expect(result.stdout).toContain('waiting on this');

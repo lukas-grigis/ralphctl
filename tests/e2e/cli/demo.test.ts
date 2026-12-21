@@ -73,6 +73,19 @@ describe('ralphctl demo', () => {
     expect(result.stdout).toContain(`RALPHCTL_HOME=${demoHome} ralphctl`);
   });
 
+  it('--script --no-launch never prints a command that would start a real AI CLI', async () => {
+    const result = await runCliCaptured(cli, ['demo', '--home', demoHome, '--no-launch', '--script']);
+    expect(result.stdout).toContain('Launch it with:');
+    expect(result.stdout).toContain(`ralphctl demo --script --home ${demoHome}`);
+    expect(result.stdout).not.toContain('RALPHCTL_HOME=');
+  });
+
+  it('seeds into an existing empty directory', async () => {
+    await fs.mkdir(demoHome, { recursive: true });
+    const result = await runCliCaptured(cli, ['demo', '--home', demoHome, '--no-launch']);
+    expect(result.exitCode).toBe(0);
+  });
+
   it('writes a settings.json so the welcome flow is skipped', async () => {
     await runCliCaptured(cli, ['demo', '--home', demoHome, '--no-launch']);
     const homeAbs = AbsolutePath.parse(demoHome);

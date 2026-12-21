@@ -40,7 +40,9 @@ describe('ralphctl task list — blocked reason + recover hint', () => {
     // line is available via `task show`, not duplicated into the list view.
     expect(result.stdout).toContain('generator self-blocked');
     expect(result.stdout).not.toContain('blocked-diff');
-    expect(result.stdout).toContain(`recover with: ralphctl task unblock ${String(blocked.value.id)}`);
+    expect(result.stdout).toContain(
+      `recover with: ralphctl task unblock --sprint ${String(sprint.id)} ${String(blocked.value.id)}`
+    );
   });
 
   it('does not print a reason line or recover hint for a non-blocked task', async () => {

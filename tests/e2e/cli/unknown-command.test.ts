@@ -25,4 +25,28 @@ describe('ralphctl unknown command handling', () => {
     expect(result.stderr).toContain('interactive flow');
     expect(result.stderr).toContain("bare 'ralphctl'");
   });
+
+  it('suggests the closest command for a typo', async () => {
+    const result = await runCliCaptured(cli, ['projct']);
+    expect(result.stderr).toContain("unknown command 'projct'");
+    expect(result.stderr).toContain('(Did you mean project?)');
+  });
+
+  it('suggests nothing for a word unlike any command', async () => {
+    const result = await runCliCaptured(cli, ['nonexistent-command']);
+    expect(result.stderr).not.toContain('Did you mean');
+  });
+
+  it.each([{ argv: ['help'] }, { argv: ['help', 'sprint'] }])('prints help for $argv', async ({ argv }) => {
+    const result = await runCliCaptured(cli, argv);
+    expect(result.stdout).toContain('Usage: ralphctl');
+    expect(result.stderr).not.toContain('unknown command');
+  });
+
+  it('tells a new user where to start before listing options', async () => {
+    const { stdout } = await runCliCaptured(cli, ['--help']);
+    expect(stdout.indexOf('Start here')).toBeGreaterThanOrEqual(0);
+    expect(stdout.indexOf('Start here')).toBeLessThan(stdout.indexOf('Options:'));
+    expect(stdout.indexOf('  demo')).toBeLessThan(stdout.indexOf('export-requirements'));
+  });
 });

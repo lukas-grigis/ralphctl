@@ -19,6 +19,7 @@ import {
   SPRINT_OPTION_DESC,
   SPRINT_OPTION_FLAGS,
   type SprintOpt,
+  unblockCommand,
 } from '@src/application/ui/cli/resolve-sprint-selection.ts';
 import { unblockTaskLocked } from '@src/application/ui/shared/unblock-task-locked.ts';
 import { evaluationArtifactSprintPath, latestRecordedEvaluation } from '@src/business/task/evaluation-artifact.ts';
@@ -28,7 +29,7 @@ import { messageOf } from '@src/domain/value/error/error-message.ts';
 
 const listTasksAction = async (opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot);
+  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot, deps.sprintRepo);
   if (sprintId === undefined) return;
   const result = await deps.taskRepo.findBySprintId(sprintId);
   if (!okOrFail(result)) return;
@@ -37,13 +38,20 @@ const listTasksAction = async (opts: SprintOpt): Promise<void> => {
     return;
   }
   for (const t of result.value) {
-    process.stdout.write(`${formatTaskLine(t)}\n`);
+    process.stdout.write(`${formatTaskLine(t, String(sprintId))}\n`);
   }
 };
 
 const showTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const result = await deps.taskRepo.findById(sprintId, taskId);
@@ -57,7 +65,14 @@ const showTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void>
  */
 const evaluationTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const loaded = await deps.taskRepo.findById(sprintId, taskId);
@@ -157,7 +172,14 @@ const describeChoice = (fact: QuarantinedDiff | undefined): string =>
 
 const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const loaded = await deps.taskRepo.findById(sprintId, taskId);
@@ -178,7 +200,7 @@ const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<
   );
   const sprintRef = String(sprintId);
   writePriorWorkReport(plan, loaded.value, opts.priorWork, sprintRef, taskRef);
-  const retry = `ralphctl task unblock --sprint ${sprintRef} ${taskRef}`;
+  const retry = unblockCommand(sprintRef, taskRef);
   // A settled sprint coming back open changes what the operator can do with it (a closed one holds the project
   // again), so it is reported, never left to a log line the CLI doesn't render.
   const reopened = result.value.sprintReopened;
@@ -248,9 +270,7 @@ const writePriorWorkReport = (
   process.stdout.write(`next attempt: ${effect}\n`);
   if (plan.defaulted) {
     const verb = other === 'continue' ? 'to continue from it instead' : 'to start fresh instead';
-    process.stdout.write(
-      `      ${verb}: ralphctl task unblock --sprint ${sprintRef} ${taskRef} --prior-work ${other}\n`
-    );
+    process.stdout.write(`      ${verb}: ${unblockCommand(sprintRef, taskRef)} --prior-work ${other}\n`);
   }
 };
 
@@ -290,7 +310,7 @@ export const registerTaskCommand = (program: Command): void => {
 };
 
 /** `task list`'s one line per task. */
-const formatTaskLine = (t: Task): string => {
+const formatTaskLine = (t: Task, sprintRef: string): string => {
   const orderStr = String(t.order).padStart(3, ' ');
   const show = (text: string): string => sanitizeDisplayText(text, DISPLAY_TEXT_MAX_CHARS);
   const head = `${orderStr}.  ${String(t.id)}  [${t.status.padEnd(8)}]  ${show(t.name)}`;
@@ -315,6 +335,6 @@ const formatTaskLine = (t: Task): string => {
     lines.push(`       stash: ${fact.stashMessage}${stat}`);
   }
   const flagHint = fact !== undefined ? ' [--prior-work continue|fresh]' : '';
-  lines.push(`       recover with: ralphctl task unblock ${String(t.id)}${flagHint}`);
+  lines.push(`       recover with: ${unblockCommand(sprintRef, String(t.id))}${flagHint}`);
   return lines.join('\n');
 };

@@ -36,6 +36,8 @@ const pathExists = async (p: string): Promise<boolean> =>
 /** Refuses to touch a directory that exists but wasn't created by this command (no marker file). */
 const prepareSandbox = async (homeDirStr: string): Promise<string | undefined> => {
   if (!(await pathExists(homeDirStr))) return undefined;
+  const entries = await fs.readdir(homeDirStr).catch(() => undefined);
+  if (entries?.length === 0) return undefined;
   const hasMarker = await pathExists(join(homeDirStr, DEMO_MARKER_FILENAME));
   if (!hasMarker) {
     return (
@@ -126,12 +128,10 @@ const demoAction = async (opts: DemoOptions): Promise<void> => {
   }
 
   if (!opts.launch) {
-    process.stdout.write(
-      `Launch it with:\n\n  RALPHCTL_HOME=${homeDirStr} ralphctl\n\n` +
-        (opts.script === true
-          ? `Or reproduce the whole scripted run:\n\n  ralphctl demo --script --home ${homeDirStr}\n\n`
-          : '')
-    );
+    // The replay lives only in the `demo --script` process: a plain `ralphctl` here would start the real CLI.
+    const command =
+      opts.script === true ? `ralphctl demo --script --home ${homeDirStr}` : `RALPHCTL_HOME=${homeDirStr} ralphctl`;
+    process.stdout.write(`Launch it with:\n\n  ${command}\n\n`);
     return;
   }
 

@@ -3,7 +3,6 @@ import type { Command } from 'commander';
 import { assertSprintStatus, type Sprint } from '@src/domain/entity/sprint.ts';
 import type { BlockedTask, Task } from '@src/domain/entity/task.ts';
 import type { FindTasksBySprintId } from '@src/domain/repository/task/find-tasks-by-sprint-id.ts';
-import { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { DISPLAY_TEXT_MAX_CHARS, sanitizeDisplayText } from '@src/domain/value/display-text.ts';
 import { nameBlockedTasks } from '@src/business/sprint/name-blocked-tasks.ts';
@@ -12,7 +11,7 @@ import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { plural } from '@src/application/ui/shared/plural.ts';
 import { confirmDestructive } from '@src/application/ui/cli/confirm-destructive.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
-import { resolveSprintId } from '@src/application/ui/cli/resolve-sprint-selection.ts';
+import { lookupSprintId, resolveSprintId, unblockCommand } from '@src/application/ui/cli/resolve-sprint-selection.ts';
 import { activateSprintUseCase } from '@src/business/sprint/activate-sprint.ts';
 import { reopenDoneSprintUseCase } from '@src/business/sprint/reopen-sprint.ts';
 import { createCloseSprintFlow } from '@src/application/flows/close-sprint/flow.ts';
@@ -21,8 +20,6 @@ import { ASSERT_SPRINT_STATUS } from '@src/application/flows/_shared/sprint/asse
 import { createRunner } from '@src/application/chain/run/runner.ts';
 import { ensureCanonicalSprintDir } from '@src/integration/persistence/sprint/repository.ts';
 import { createLastSelectionStore } from '@src/integration/persistence/selection/last-selection-store.ts';
-
-const INVALID_SPRINT_ID = 'invalid sprint id: ';
 
 interface RemoveOpts {
   readonly yes?: boolean;
@@ -37,6 +34,9 @@ interface CloseOpts {
  * why every one of them is neutered first.
  */
 const showName = (name: string): string => sanitizeDisplayText(name, DISPLAY_TEXT_MAX_CHARS);
+
+/** The real id when exactly one task is blocked, so the printed command runs as pasted. */
+const onlyTaskId = (blocked: readonly Task[]): string => (blocked.length === 1 ? String(blocked[0]?.id) : '<taskId>');
 
 const listSprintsAction = async (): Promise<void> => {
   const { deps } = await bootstrapApp();
@@ -53,7 +53,7 @@ const listSprintsAction = async (): Promise<void> => {
 
 const showSprintAction = async (raw?: string): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const id = await resolveSprintId(raw, storage.stateRoot, {
+  const id = await resolveSprintId(raw, storage.stateRoot, deps.sprintRepo, {
     missingMessage: 'no current sprint pinned — run `ralphctl sprint set-current <id>` or pass an id',
   });
   if (!okOrFail(id)) return;
@@ -63,8 +63,9 @@ const showSprintAction = async (raw?: string): Promise<void> => {
 };
 
 const removeSprintAction = async (raw: string, opts: RemoveOpts): Promise<void> => {
-  const id = SprintId.parse(raw);
-  if (!okOrFail(id, INVALID_SPRINT_ID)) return;
+  const { deps, storage } = await bootstrapApp();
+  const id = await lookupSprintId(raw, deps.sprintRepo);
+  if (!okOrFail(id)) return;
   // Mirrors the TUI's ConfirmCard gate on the same sprintRemoval.remove call
   // (sprints-view.tsx) — the CLI has no interactive overlay, so a TTY-gated y/N prompt
   // (or --yes for scripts) stands in for it.
@@ -75,7 +76,6 @@ const removeSprintAction = async (raw: string, opts: RemoveOpts): Promise<void> 
   });
   if (!confirmed) return;
 
-  const { deps, storage } = await bootstrapApp();
   const result = await deps.sprintRemoval.remove(id.value);
   if (!okOrFail(result)) return;
   // Clear a dangling pin: leaving the removed sprint in last-selection.json would make every defaulting command (and
@@ -91,9 +91,9 @@ const removeSprintAction = async (raw: string, opts: RemoveOpts): Promise<void> 
 };
 
 const activateSprintAction = async (raw: string): Promise<void> => {
-  const id = SprintId.parse(raw);
-  if (!okOrFail(id, INVALID_SPRINT_ID)) return;
   const { deps } = await bootstrapApp();
+  const id = await lookupSprintId(raw, deps.sprintRepo);
+  if (!okOrFail(id)) return;
   const loaded = await deps.sprintRepo.findById(id.value);
   if (!okOrFail(loaded)) return;
   const result = await activateSprintUseCase({
@@ -111,9 +111,9 @@ const activateSprintAction = async (raw: string): Promise<void> => {
  * still blocked and now wants that work runnable again.
  */
 const reopenSprintAction = async (raw: string): Promise<void> => {
-  const id = SprintId.parse(raw);
-  if (!okOrFail(id, INVALID_SPRINT_ID)) return;
   const { deps } = await bootstrapApp();
+  const id = await lookupSprintId(raw, deps.sprintRepo);
+  if (!okOrFail(id)) return;
   const loaded = await deps.sprintRepo.findById(id.value);
   if (!okOrFail(loaded)) return;
   const wasAlreadyReview = loaded.value.status === 'review';
@@ -124,11 +124,13 @@ const reopenSprintAction = async (raw: string): Promise<void> => {
     logger: deps.logger,
   });
   if (!okOrFail(result)) return;
+  const tasks = await deps.taskRepo.findBySprintId(id.value);
+  const blocked = tasks.ok ? tasks.value.filter((t) => t.status === 'blocked') : [];
   const transitionLine = wasAlreadyReview
     ? `sprint '${result.value.slug}' (${String(result.value.id)}) is already in review — nothing to reopen\n`
     : `reopened sprint '${result.value.slug}' (${String(result.value.id)}) done → review\n`;
   process.stdout.write(
-    `${transitionLine}  unblock its blocked tasks (ralphctl task unblock <id>) to make them runnable again\n`
+    `${transitionLine}  unblock its blocked tasks (${unblockCommand(String(id.value), onlyTaskId(blocked))}) to make them runnable again\n`
   );
 };
 
@@ -179,9 +181,9 @@ const confirmBlockedTasksOrStop = async (
  * silent.
  */
 const closeSprintAction = async (raw: string, opts: CloseOpts): Promise<void> => {
-  const id = SprintId.parse(raw);
-  if (!okOrFail(id, INVALID_SPRINT_ID)) return;
   const { deps, storage } = await bootstrapApp();
+  const id = await lookupSprintId(raw, deps.sprintRepo);
+  if (!okOrFail(id)) return;
   const loaded = await deps.sprintRepo.findById(id.value);
   if (!okOrFail(loaded)) return;
   const sprint = loaded.value;
@@ -249,15 +251,15 @@ const closeSprintAction = async (raw: string, opts: CloseOpts): Promise<void> =>
   if (blockedTasks.length > 0) {
     process.stdout.write(
       `  note: ${String(blockedTasks.length)} task(s) stayed blocked: ${nameBlockedTasks(blockedTasks)}\n` +
-        `  recover with: ralphctl task unblock <id> (reopens this sprint automatically)\n`
+        `  recover with: ${unblockCommand(String(closed.id), onlyTaskId(blockedTasks))} (reopens this sprint automatically)\n`
     );
   }
 };
 
 const setCurrentSprintAction = async (raw: string): Promise<void> => {
-  const id = SprintId.parse(raw);
-  if (!okOrFail(id, INVALID_SPRINT_ID)) return;
   const { deps, storage } = await bootstrapApp();
+  const id = await lookupSprintId(raw, deps.sprintRepo);
+  if (!okOrFail(id)) return;
   const sprint = await deps.sprintRepo.findById(id.value);
   if (!okOrFail(sprint)) return;
   // Re-load the project so the persisted selection is internally consistent — set-current
@@ -276,7 +278,7 @@ const setCurrentSprintAction = async (raw: string): Promise<void> => {
 
 const progressSprintAction = async (raw?: string): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const resolved = await resolveSprintId(raw, storage.stateRoot, {
+  const resolved = await resolveSprintId(raw, storage.stateRoot, deps.sprintRepo, {
     missingMessage: 'no current sprint pinned — run `ralphctl sprint set-current <id>` or pass an id',
   });
   if (!okOrFail(resolved)) return;
@@ -425,7 +427,7 @@ const formatProgress = (sprint: Sprint, tasks: readonly Task[], branchLine: stri
       // The names go through the same sanitiser as the reason: they come off the same generator.
       lines.push(`  ✗ ${showName(group.root.name)}`);
       lines.push(`      ${sanitizeDisplayText(reasonFirstLine, DISPLAY_TEXT_MAX_CHARS)}`);
-      lines.push(`      recover with: ralphctl task unblock ${String(group.root.id)}`);
+      lines.push(`      recover with: ${unblockCommand(String(sprint.id), String(group.root.id))}`);
       if (group.waiting.length > 0) {
         const names = group.waiting.map((t) => showName(t.name)).join(', ');
         lines.push(`      ↳ ${String(group.waiting.length)} upstream-blocked task(s) waiting on this: ${names}`);

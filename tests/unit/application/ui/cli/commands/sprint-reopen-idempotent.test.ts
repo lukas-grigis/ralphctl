@@ -27,7 +27,7 @@ describe('ralphctl sprint reopen — idempotent output', () => {
     const result = await runCliCaptured(cli, ['sprint', 'reopen', String(sprint.id)]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('done → review');
-    expect(result.stdout).toContain('ralphctl task unblock');
+    expect(result.stdout).toContain(`ralphctl task unblock --sprint ${String(sprint.id)} <taskId>`);
 
     const reloaded = await sprintRepo.findById(sprint.id);
     expect(reloaded.ok).toBe(true);

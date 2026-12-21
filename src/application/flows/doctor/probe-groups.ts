@@ -1,4 +1,3 @@
-import type { Project } from '@src/domain/entity/project.ts';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { SprintExecutionRepository } from '@src/domain/repository/sprint/sprint-execution-repository.ts';
 import { type AiProvider, uniqueProvidersFromAi } from '@src/domain/entity/settings.ts';
@@ -16,6 +15,7 @@ import {
 import type { DoctorDeps } from '@src/application/flows/doctor/deps.ts';
 import { mkProbe, PROVIDER_LABEL } from '@src/application/flows/doctor/probe-helpers.ts';
 import { probeProviderAuth } from '@src/application/flows/doctor/provider-auth.ts';
+import { probeProjectDefaultBranches, probeProjectRepoPaths } from '@src/application/flows/doctor/project-probes.ts';
 
 const probePath = async (id: string, label: string, path: AbsolutePath, group: ProbeGroup): Promise<ProbeResult> => {
   const result = await pathIsDirectory(String(path));
@@ -149,7 +149,7 @@ export const probeSettingsGroup = async (deps: DoctorDeps): Promise<readonly Pro
     return [mkProbe(SETTINGS_PERSISTED_ID, SETTINGS_PRESENT_LABEL, 'pass', settingsPath, 'settings')];
   }
   const detail = `${settingsPath} — using built-in defaults (first run)`;
-  const hint = 'open the welcome flow to pick a provider and persist your settings';
+  const hint = 'run `ralphctl`; first launch asks you to pick a provider';
   return [mkProbe(SETTINGS_PERSISTED_ID, SETTINGS_PRESENT_LABEL, 'warn', detail, 'settings', hint)];
 };
 
@@ -253,10 +253,24 @@ export const probeVcsToolingGroup = async (deps: DoctorDeps): Promise<readonly P
  * A provider binary missing from PATH: a warning when a settings row relies on it, otherwise a pass — an uninstalled
  * CLI nobody asked for is not a problem worth a permanent doctor nag.
  */
-const downgradeMissingBinary = (probe: ProbeResult, isConfigured: boolean): ProbeResult => {
+const downgradeMissingBinary = (probe: ProbeResult, isConfigured: boolean, firstRun: boolean): ProbeResult => {
   if (probe.status !== 'fail') return probe;
   if (isConfigured) return { ...probe, status: 'warn' };
-  return mkProbe(probe.id, probe.label, 'pass', 'not installed — not used by settings', 'ai');
+  const detail = firstRun ? 'not installed' : 'not installed — not used by settings';
+  return mkProbe(probe.id, probe.label, 'pass', detail, 'ai');
+};
+
+/** The one hard failure of this group: without any AI CLI no flow can run. */
+const noAiCliProbe = (): ProbeResult => {
+  const binaries = Object.values(PROVIDER_BINARY).join(', ');
+  return mkProbe(
+    'ai-cli-available',
+    'AI CLI installed',
+    'fail',
+    'none found on PATH',
+    'ai',
+    `install one of these and sign in: ${binaries}`
+  );
 };
 
 /** Probe AI provider CLIs and their authentication. */
@@ -264,9 +278,12 @@ export const probeAiProvidersGroup = async (deps: DoctorDeps): Promise<readonly 
   const probes: ProbeResult[] = [];
 
   const settings = await deps.settingsRepo.load();
+  // Without a settings file the built-in rows are nobody's choice, so whatever is on PATH gets checked instead.
+  const exists = await deps.settingsRepo.exists();
+  const firstRun = exists.ok && !exists.value;
   // Per-flow rows can each pick a provider; surface every provider that appears on any row
   // as "configured" so the doctor flags binaries the user actually relies on.
-  const ai = settings.ok ? settings.value.ai : undefined;
+  const ai = settings.ok && !firstRun ? settings.value.ai : undefined;
   const configuredProviders: ReadonlySet<AiProvider> = new Set(ai === undefined ? [] : uniqueProvidersFromAi(ai));
 
   // Binary rows first (so a provider's PATH check always precedes its auth check), then one auth row per provider
@@ -288,18 +305,21 @@ export const probeAiProvidersGroup = async (deps: DoctorDeps): Promise<readonly 
         `install the '${binary}' CLI and ensure it is on your PATH`
       );
       installedByProvider.set(provider, probe.status === 'pass');
-      return downgradeMissingBinary(probe, isConfigured);
+      return downgradeMissingBinary(probe, isConfigured, firstRun);
     })
   );
   probes.push(...binaryProbes);
+  if (![...installedByProvider.values()].includes(true)) probes.push(noAiCliProbe());
 
   const authProbes = await Promise.all(
     providers
-      .filter((provider) => configuredProviders.has(provider) && installedByProvider.get(provider) === true)
+      .filter((provider) => (firstRun || configuredProviders.has(provider)) && installedByProvider.get(provider))
       .map(async (provider) => {
         const version = await probeSupportedVersion(provider, deps.runCommand);
         // An unsupported major's auth verb may not even exist, and every launch is refused anyway.
-        return version ?? (await probeProviderAuth(provider, deps.runCommand));
+        if (version === undefined) return probeProviderAuth(provider, deps.runCommand);
+        // Nobody picked this CLI yet, so an old one must not fail the whole check.
+        return firstRun ? { ...version, status: 'warn' as const } : version;
       })
   );
   probes.push(...authProbes);
@@ -321,60 +341,6 @@ const probeSupportedVersion = async (provider: AiProvider, run: RunCommand): Pro
     'ai',
     `install ${line} with: ${issue.installHint}`
   );
-};
-
-const probeProjectRepoPaths = async (projects: readonly Project[]): Promise<readonly ProbeResult[]> => {
-  const out: ProbeResult[] = [];
-  for (const project of projects) {
-    const missing: string[] = [];
-    for (const repo of project.repositories) {
-      const r = await pathIsDirectory(String(repo.path));
-      if (!r.ok || !r.value) missing.push(`${repo.slug} → ${String(repo.path)}`);
-    }
-    const id = `project-paths-${project.slug}`;
-    const label = `Project '${project.slug}': repo paths resolve`;
-    out.push(
-      missing.length === 0
-        ? mkProbe(id, label, 'pass', `${String(project.repositories.length)} repo(s) present`, 'integrity')
-        : mkProbe(
-            id,
-            label,
-            'fail',
-            `missing: ${missing.join('; ')}`,
-            'integrity',
-            'remove the project, re-clone the repo, or update its path via the TUI'
-          )
-    );
-  }
-  return out;
-};
-
-const probeProjectDefaultBranches = async (
-  projects: readonly Project[],
-  runCommand: RunCommand
-): Promise<readonly ProbeResult[]> => {
-  const out: ProbeResult[] = [];
-  for (const project of projects) {
-    for (const repo of project.repositories) {
-      const result = await runCommand('git', ['-C', String(repo.path), 'rev-parse', '--abbrev-ref', 'origin/HEAD']);
-      const branch = result.stdout.trim();
-      const id = `default-branch-${project.slug}-${repo.slug}`;
-      const label = `${project.slug}/${repo.slug}: default branch`;
-      out.push(
-        result.ok && branch.length > 0
-          ? mkProbe(id, label, 'pass', branch, 'integrity')
-          : mkProbe(
-              id,
-              label,
-              'warn',
-              'no resolvable origin/HEAD',
-              'integrity',
-              `run \`git -C ${String(repo.path)} remote set-head origin --auto\` to discover it`
-            )
-      );
-    }
-  }
-  return out;
 };
 
 /** Surface sprints whose execution record is missing AND whose work-in-flight is fully recoverable. */

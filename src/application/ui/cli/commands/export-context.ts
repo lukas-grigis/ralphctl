@@ -26,7 +26,7 @@ const exportContextAction = async (opts: Opts): Promise<void> => {
   }
 
   const { deps, storage } = await bootstrapApp();
-  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot);
+  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot, deps.sprintRepo);
   if (sprintId === undefined) return;
   const flow = createExportContextFlow({
     sprintRepo: deps.sprintRepo,

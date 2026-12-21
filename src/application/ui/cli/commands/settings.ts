@@ -61,8 +61,7 @@ const setProviderKeyAction = async (
   });
   if (!saved.ok) {
     const err = saved.error.error;
-    const hint = 'hint' in err && typeof err.hint === 'string' ? ` (${err.hint})` : '';
-    fail(`${err.message}${hint}`);
+    fail(err.message, 'hint' in err && typeof err.hint === 'string' ? err.hint : undefined);
     return;
   }
   process.stdout.write(`${key} = ${value}\n`);

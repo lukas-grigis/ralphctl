@@ -91,7 +91,7 @@ const createPrAction = async (opts: Opts): Promise<void> => {
 
   const { deps, storage } = await bootstrapApp();
   // Opening a PR is a write to the upstream — the resolver always disambiguates a pin-derived target.
-  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot);
+  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot, deps.sprintRepo);
   if (sprintId === undefined) return;
   // PATH-gate the AI step FIRST: when `--ai` is on (the default), the create-pr AI session spawns the `createPr`
   // row's provider CLI.

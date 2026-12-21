@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { Result } from '@src/domain/result.ts';
 import { DEFAULT_SETTINGS } from '@src/business/settings/defaults.ts';
-import { probeAiProvidersGroup } from '@src/application/flows/doctor/probe-groups.ts';
+import {
+  probeAiProvidersGroup,
+  probeRepositoriesAndIntegrityGroup,
+} from '@src/application/flows/doctor/probe-groups.ts';
 import type { DoctorDeps } from '@src/application/flows/doctor/deps.ts';
+import { makeProject } from '@tests/fixtures/domain.ts';
 
 const depsWithNothingInstalled = (): DoctorDeps =>
   ({
     settingsRepo: {
+      async exists() {
+        return Result.ok(true);
+      },
       async load() {
         return Result.ok(DEFAULT_SETTINGS);
       },
@@ -19,6 +26,9 @@ const depsWithNothingInstalled = (): DoctorDeps =>
 const depsWithOpenCodeAt = (version: string, calls: string[] = []): DoctorDeps =>
   ({
     settingsRepo: {
+      async exists() {
+        return Result.ok(true);
+      },
       async load() {
         return Result.ok({
           ...DEFAULT_SETTINGS,
@@ -70,5 +80,71 @@ describe('probeAiProvidersGroup — missing provider binaries', () => {
     expect(unused?.status).toBe('pass');
     expect(unused?.detail).toBe('not installed — not used by settings');
     expect(unused?.hint).toBeUndefined();
+  });
+});
+
+/** No settings file yet, with exactly `installed` binaries on PATH. */
+const firstRunDeps = (installed: readonly string[]): DoctorDeps =>
+  ({
+    settingsRepo: {
+      async exists() {
+        return Result.ok(false);
+      },
+      async load() {
+        return Result.ok(DEFAULT_SETTINGS);
+      },
+    },
+    commandExists: async (name: string) => installed.includes(name),
+    runCommand: async (_name: string, args: readonly string[]) => ({
+      ok: true,
+      code: 0,
+      stdout: args[0] === 'auth' ? '{"loggedIn":true}' : '1.0.0',
+      stderr: '',
+    }),
+  }) as unknown as DoctorDeps;
+
+describe('probeAiProvidersGroup — no AI CLI', () => {
+  it('fails once when no AI CLI is on PATH, settings file or not', async () => {
+    for (const deps of [depsWithNothingInstalled(), firstRunDeps([])]) {
+      const failed = (await probeAiProvidersGroup(deps)).filter((p) => p.status === 'fail');
+      expect(failed.map((p) => p.id)).toEqual(['ai-cli-available']);
+      expect(failed[0]?.hint).toContain('claude');
+    }
+  });
+
+  it('on first run asks for none of the built-in default providers', async () => {
+    const probes = await probeAiProvidersGroup(firstRunDeps(['claude']));
+
+    expect(probes.filter((p) => p.status !== 'pass')).toEqual([]);
+    expect(probes.find((p) => p.id === 'ai-openai-codex')?.detail).toBe('not installed');
+    expect(probes.find((p) => p.id === 'ai-auth-claude-code')).toBeDefined();
+  });
+});
+
+describe('default branch probe', () => {
+  const depsWithOriginExit = (code: number): DoctorDeps =>
+    ({
+      projectRepo: { list: async () => Result.ok([makeProject({ displayName: 'Demo' })]) },
+      sprintRepo: { list: async () => Result.ok([]) },
+      runCommand: async (_name: string, args: readonly string[]) =>
+        args.includes('get-url')
+          ? { ok: code === 0, code, stdout: '', stderr: '' }
+          : { ok: false, code: 128, stdout: '', stderr: '' },
+    }) as unknown as DoctorDeps;
+  const branchProbe = async (code: number) =>
+    (await probeRepositoriesAndIntegrityGroup(depsWithOriginExit(code))).find((p) =>
+      p.id.startsWith('default-branch-')
+    );
+
+  it('passes a repository that has no origin remote', async () => {
+    const probe = await branchProbe(2);
+    expect(probe).toMatchObject({ status: 'pass', detail: 'local repository, no remote' });
+    expect(probe?.hint).toBeUndefined();
+  });
+
+  it('still warns when origin exists but its HEAD is unknown', async () => {
+    const probe = await branchProbe(0);
+    expect(probe?.status).toBe('warn');
+    expect(probe?.hint).toContain('set-head origin --auto');
   });
 });

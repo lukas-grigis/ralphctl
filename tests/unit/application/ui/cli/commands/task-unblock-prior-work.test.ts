@@ -208,7 +208,7 @@ describe('ralphctl task unblock --prior-work', () => {
     const blockedList = await runCliCaptured(cli, ['task', 'list', '--sprint', String(sprint.id)]);
     expect(blockedList.stdout).toContain(`       stash: ${message} (1 file +1 -0)`);
     expect(blockedList.stdout).toContain(
-      `       recover with: ralphctl task unblock ${String(task.id)} [--prior-work continue|fresh]`
+      `       recover with: ralphctl task unblock --sprint ${String(sprint.id)} ${String(task.id)} [--prior-work continue|fresh]`
     );
 
     await runCliCaptured(cli, ['task', 'unblock', '--sprint', String(sprint.id), String(task.id)]);

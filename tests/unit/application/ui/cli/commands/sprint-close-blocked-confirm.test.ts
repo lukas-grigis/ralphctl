@@ -61,7 +61,7 @@ describe('ralphctl sprint close — blocked-task confirm', () => {
     // The outcome names what stayed blocked and how to recover — the whole point of the gate.
     expect(result.stdout).toContain('stuck-task');
     expect(result.stdout).toContain('stayed blocked');
-    expect(result.stdout).toContain('ralphctl task unblock');
+    expect(result.stdout).toContain(`ralphctl task unblock --sprint ${String(sprint.id)} ${String(blocked.value.id)}`);
 
     const reloaded = await sprintRepo.findById(sprint.id);
     expect(reloaded.ok).toBe(true);

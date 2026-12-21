@@ -30,7 +30,8 @@ describe('ralphctl doctor', () => {
     expect(result.stdout).toContain('Sprint repository responds');
     // First-run warning surfaced as actionable hint.
     expect(result.stdout).toContain('WARN  Settings file present');
-    expect(result.stdout).toContain('hint: open the welcome flow');
+    expect(result.stdout).toContain('hint: run `ralphctl`; first launch asks you to pick a provider');
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toMatch(/^(Ready|Not ready):/);
   });
 
   it('reflects seeded entities in the project + sprint probe details', async () => {

@@ -76,12 +76,19 @@ const unwrap = <T>(r: Result<T, DomainError>): T => {
   return r.value as T;
 };
 
+// Far above the probe default: a first `git init` behind a virus scanner can take many seconds.
+const SEED_GIT_TIMEOUT_MS = 60_000;
+
 const runGit = async (runCommand: RunCommand, repoDir: string, args: readonly string[]): Promise<void> => {
-  const r = await runCommand('git', ['-C', repoDir, ...args]);
+  const r = await runCommand('git', ['-C', repoDir, ...args], { timeoutMs: SEED_GIT_TIMEOUT_MS });
   if (!r.ok) {
+    const reason =
+      r.timedOut === true
+        ? `timed out after ${String(SEED_GIT_TIMEOUT_MS / 1000)}s in ${repoDir}`
+        : `failed in ${repoDir}: ${r.stderr || `exit ${String(r.code)}`}`;
     throw new StorageError({
       subCode: 'io',
-      message: `git ${args.join(' ')} failed in ${repoDir}: ${r.stderr || `exit ${String(r.code)}`}`,
+      message: `git ${args.join(' ')} ${reason}`,
       path: repoDir,
     });
   }
@@ -202,6 +209,12 @@ const seedImplementSprint = async (
   return { name: s3Planned.name, state: 'planned (1 task queued) — run Implement' };
 };
 
+const isMissingOrEmpty = async (dir: string): Promise<boolean> =>
+  fs
+    .readdir(dir)
+    .then((entries) => entries.length === 0)
+    .catch((cause: NodeJS.ErrnoException) => cause.code === 'ENOENT');
+
 /**
  * Seed a fresh demo workspace under `input.homeDir`: storage roots, one git-initialised
  * "hello-python" repo, one project, and the three pre-flow sprints. Additive by design — callers
@@ -218,6 +231,19 @@ export const seedDemoWorkspace = async (
     const repoDirStr = join(String(homeDir), 'demo-repos', `hello-python-${token}`);
     const repoDir = unwrap(AbsolutePath.parse(repoDirStr));
 
+    const now = IsoTimestamp.now();
+    const markerPath = unwrap(AbsolutePath.parse(join(String(homeDir), DEMO_MARKER_FILENAME)));
+    const markSandbox = async (): Promise<void> => {
+      unwrap(await writeFile(markerPath, `${String(now)}\n`));
+    };
+    // Marked first in a new or empty home, so a failed or interrupted seed can be reseeded. A home that already
+    // holds files is only marked on success, so a failure never makes it look wipe-safe.
+    const fresh = await isMissingOrEmpty(String(homeDir));
+    if (fresh) {
+      await fs.mkdir(String(homeDir), { recursive: true });
+      await markSandbox();
+    }
+
     const paths = unwrap(storagePathsFromRoot(homeDir));
     unwrap(await ensureStorageRoots(paths));
 
@@ -229,8 +255,6 @@ export const seedDemoWorkspace = async (
       taskRepo: createFsTaskRepository({ root: paths.dataRoot }),
     };
     const projectRepo = createFsProjectRepository({ root: paths.dataRoot });
-
-    const now = IsoTimestamp.now();
 
     const repo = unwrap(createRepository({ path: repoDir, name: 'hello-python', verifyScript: 'python3 hello.py' }));
     const project = unwrap(
@@ -248,10 +272,7 @@ export const seedDemoWorkspace = async (
       await seedImplementSprint(repos, project, repo, token, now),
     ];
 
-    // Sandbox marker — written last so a run that fails partway never leaves a marker behind
-    // that would make a broken sandbox look wipe-safe.
-    const markerPath = unwrap(AbsolutePath.parse(join(String(homeDir), DEMO_MARKER_FILENAME)));
-    unwrap(await writeFile(markerPath, `${String(now)}\n`));
+    if (!fresh) await markSandbox();
 
     return Result.ok({ homeDir, repoDir, projectName: project.displayName, sprints });
   } catch (cause) {
