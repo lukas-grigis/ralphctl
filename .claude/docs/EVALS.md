@@ -61,7 +61,7 @@ this way. A change to a prompt _definition_ (its TypeScript parameters or builde
 every row of the candidate arm.
 
 **Default arm.** `applyPreset('claude-economic', DEFAULT_SETTINGS)`, effort resolved per role through
-`resolveEffortForRow`. That preset runs Sonnet 5.5 (`claude-sonnet-5-5`) on implement: evaluate and
+`resolveEffortForRow`. That preset runs Sonnet 5.6 (`claude-sonnet-5-6`) on implement: evaluate and
 select-candidate use the evaluator row (`high`), implement the generator row (`high`); detect-scripts uses the
 readiness row and refine the refine row, both Haiku 5.5 (`claude-haiku-5-5`) at `medium`. Any preset name is accepted via `--preset`. `--provider/--model/--effort` replace their
 field on every row — `--candidate-model claude-sonnet-5` compares against the previous Sonnet. Model ids are

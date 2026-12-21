@@ -9,14 +9,16 @@ const CONTEXT_WINDOW: Readonly<Record<string, number>> = {
   'claude-fable-5': 1_000_000,
   // Haiku 5.5 — natively 1M in Claude Code, no `[1m]` selector.
   'claude-haiku-5-5': 1_000_000,
-  // Sonnet 5.5 and Sonnet 5 always run at their native 1M window on the Anthropic API — no `[1m]`
+  // Sonnet 5 and later always run at their native 1M window on the Anthropic API — no `[1m]`
   // selector, so the bare id carries the 1M figure directly.
   'claude-sonnet-5': 1_000_000,
   'claude-sonnet-5-5': 1_000_000,
+  'claude-sonnet-5-6': 1_000_000,
   // Opus 5 — natively 1M in Claude Code — no `[1m]` selector; the bare id carries the figure.
   'claude-opus-5': 1_000_000,
-  // Opus 5.5 and Fable 5.1 / 5.2 — natively 1M in Claude Code, no `[1m]` selector.
+  // Opus 5.5 / 5.6 and Fable 5.1 / 5.2 — natively 1M in Claude Code, no `[1m]` selector.
   'claude-opus-5-5': 1_000_000,
+  'claude-opus-5-6': 1_000_000,
   'claude-fable-5-1': 1_000_000,
   'claude-fable-5-2': 1_000_000,
   // Cataloged `[1m]` ids are still accepted by the CLI; the window equals the bare id's.

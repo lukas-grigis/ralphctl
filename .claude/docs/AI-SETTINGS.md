@@ -22,7 +22,7 @@ readiness → `medium`, createPr → `low`; review inherits implement's), floore
 ceiling — deliberately the lowest-precedence layer, below the global default, so an operator who has
 set `ai.effort` keeps that deliberate choice untouched. Every flow has an entry on purpose: ralphctl never
 leaves an effort-capable provider on its CLI's built-in default, which moves between model releases
-(Claude Code runs Opus 5.5 and Sonnet 5.5 at `medium` with no `--effort`; earlier Opus and Sonnet
+(Claude Code runs Opus and Sonnet 5.5 / 5.6 at `medium` with no `--effort`; earlier Opus and Sonnet
 models ran at `high`). The only
 path that still reaches the CLI default is an opencode row with no row or global effort. Readiness,
 distill, the implement roles, create-pr and review all resolve through the same function.
@@ -38,8 +38,7 @@ list — `CLAUDE_MODEL_EFFORT_LEVELS` (`settings-models/claude.ts`: `claude-haik
 `GROK_MODEL_EFFORT_LEVELS` (`settings-models/grok.ts`, from the model menus shipped in the Grok Build CLI
 1.0.62 binary), read via `modelEffortLevels()` in `effort.ts`. The Copilot, Codex and Grok
 CLIs exit 1 on a level the model lacks. `clampEffortToModel`
-drops effort for a model with none (Copilot `claude-haiku-4.5` — the CLI rejects every level; Claude Code
-`claude-haiku-4-5` — the CLI ignores it) and otherwise
+drops effort for a model with none (Claude Code `claude-haiku-4-5` — the CLI ignores it) and otherwise
 takes the strongest supported level below the request; it applies to an explicit row effort too. An
 unknown model (custom id, `grok-4.7-build-fast`, or an opencode row) falls back to the provider floor for the
 global / default / agent-binding layers and passes an explicit row effort through verbatim. When a CLI
@@ -74,7 +73,7 @@ data and passes through. Grok has a `FIXED_EFFORT_RUNG` entry. The implement gen
 resolved effort also feeds the escalation policy's same-model effort rung,
 whose target is provider- and model-aware: a Claude generator at the top of the model ladder climbs one
 tier above its EFFECTIVE effort — the explicit level, or, only when genuinely unset, the model's own
-Claude Code CLI default (`medium` on Opus 5.5 and Sonnet 5.5, `high` on every other effort-capable Claude model — the gap
+Claude Code CLI default (`medium` on Opus and Sonnet 5.5 / 5.6, `high` on older effort-capable Claude models — the gap
 between the two is exactly why ralphctl stamps an explicit effort on every flow now) — while Copilot
 escalates to a fixed `high` and Codex and Grok to a fixed `xhigh` (on Grok capped to the model's ceiling,
 so `grok-4.5` climbs to `high`) — see
@@ -137,7 +136,7 @@ resolution** above). The families:
 - **standard** (`mixed`, `claude-only`, `copilot-only`, `codex-only`, `opencode-only`, `grok-only`) —
   flagship model on `plan`/`implement`; `refine` and `readiness` at `medium`; `ideate` at `high`; `createPr`
   at `low`. Effort on the deep flows follows each vendor's guidance for that model, not one family-wide
-  level: Opus 5.5 (Claude Code and Copilot) runs `plan` and the generator at `high` and keeps the evaluator at
+  level: Opus (5.6 on Claude Code, 5.5 on Copilot) runs `plan` and the generator at `high` and keeps the evaluator at
   `xhigh`; Codex `gpt-6.2-sol` and `grok-4.7` run `plan`/`implement` at `xhigh`. Luna rows follow OpenAI's
   "for Luna, start with High": `codex-only` and `mixed` run `refine` on `gpt-6-luna` at `high`, and
   `codex-only` runs `readiness` there at `high` too. `opencode-only` is a single-member extra by
@@ -155,7 +154,7 @@ resolution** above). The families:
   cheaper tokens on easy tasks, same quality gate on hard ones. `claude-economic` also moves its light
   flows to `claude-haiku-5-5`: `refine` / `readiness` at `medium` (Anthropic's start point for Haiku 5.5;
   `low` skips searches and checks in long agent prompts) and `createPr` at `low`; `plan` / `implement` /
-  `ideate` stay on Sonnet 5.5. `codex-economic` is the exception: it stays
+  `ideate` stay on Sonnet 5.6. `codex-economic` is the exception: it stays
   on `gpt-6-luna` — one tier below `gpt-6.2-sol` — and buys back quality with `xhigh` effort instead of a
   model bump; `gpt-6-luna` at `xhigh` is reported to match `gpt-5.6-sol` at roughly 1/20 of the sol price.
   `mixed-economic` pairs a Sonnet generator with that same Codex-luna-at-`xhigh` critic — a cross-provider
@@ -170,13 +169,13 @@ resolution** above). The families:
   tier. The Codex variant (`gpt-6-luna` gen → `gpt-6.2-sol` gate) is a single ladder rung, and its generator
   runs at `xhigh` rather than `high` — the same effort-compensates-for-tier pattern as `codex-economic`.
   The Grok variant has no model tier to split on: both roles run `grok-4.7`, the author at `high` and the
-  judge at `xhigh`. On the Anthropic and Copilot variants `plan` runs Opus 5.5 at `high` and the evaluator
+  judge at `xhigh`. On the Anthropic and Copilot variants `plan` runs Opus at `high` and the evaluator
   stays at `xhigh`; the Claude readiness row (Sonnet) is `medium`, and the Codex variant's `refine` and
   `readiness` Luna rows are `high`.
 - **fast** (`mixed-fast`, `claude-fast`, `copilot-fast`, `codex-fast`, `grok-fast`) — cheapest viable tier at
   `low` effort across the board; implement always stays on a code-capable tier, never a sub-coding model —
   too weak to author code reliably. `claude-fast` runs Haiku 5.5 (`claude-haiku-5-5`) on the light flows
-  (`refine` / `readiness` / `createPr`) and Sonnet 5.5 on `plan` / `implement` / `ideate`, all at `low` —
+  (`refine` / `readiness` / `createPr`) and Sonnet 5.6 on `plan` / `implement` / `ideate`, all at `low` —
   implement stays on the code-capable Sonnet. `codex-fast` and `grok-fast` are uniformly one model
   (`gpt-6-luna` / `grok-4.7`) at `low` across every row — `gpt-6-luna` is itself code-capable, so Codex
   needs no separate implement tier. `copilot-fast` and `mixed-fast` still mix
@@ -189,14 +188,14 @@ resolution** above). The families:
 - **frontier** (`mixed-frontier`, `claude-frontier`, `copilot-frontier`, `codex-frontier`, `grok-frontier`) —
   the vendor's top model on the deep flows (`plan`/`implement`); `refine`/`readiness` at
   `high`, `ideate` at `high`, `createPr` at `medium` — no row runs a light flow at `max`. Effort differs per
-  provider: `codex-frontier` and the `gpt-6.2-astra` evaluator in `mixed-frontier` run `max`;
+  provider: `codex-frontier` and the `gpt-6.3-astra` evaluator in `mixed-frontier` run `max`;
   `claude-frontier` and `mixed-frontier` run Fable 5.2 at `high` (Anthropic: start at `high`, reserve `max`
   for measuring the ceiling; the plateau effort rung still climbs per stuck task) with a global `high`;
   `copilot-frontier` runs Opus 5.5 at `xhigh` (global too); `grok-frontier` runs `xhigh`. Frontier now means
   Claude's flagship is Fable 5.2, not Opus: `claude-frontier` and `mixed-frontier` run `plan`/`implement`/
   `ideate` on `claude-fable-5-2` (Claude Code >= 2.1.321; every Fable model needs a non-ZDR org). `claude-frontier` keeps
-  `refine`/`readiness`/`createPr` on Opus 5.5; `mixed-frontier` keeps only `readiness` there, runs
-  `refine`/`createPr` on `gpt-6.2-sol`, and gates implement with a `gpt-6.2-astra` critic. `codex-frontier` steps up to `gpt-6.2-astra` on the deep flows,
+  `refine`/`readiness`/`createPr` on Opus 5.6; `mixed-frontier` keeps only `readiness` there, runs
+  `refine`/`createPr` on `gpt-6.2-sol`, and gates implement with a `gpt-6.3-astra` critic. `codex-frontier` steps up to `gpt-6.3-astra` on the deep flows,
   with `gpt-6.2-sol` on the light ones; `ultra` is deliberately not used (plan-gated to Plus+, would brick
   spawns on lower plans). `copilot-frontier` and `grok-frontier` have no equivalent premium tier available
   by default, so they stay on their existing flagship (`claude-opus-5.5` — GitHub gates Opus 4.8 / 5 / 5.5
@@ -212,8 +211,8 @@ strong-gate / frontier all stamp it `true`; fast stamps it `false`. The rest of 
 `escalationMap`, `plateauThreshold`, …) plus all other top-level settings keys are preserved verbatim.
 
 **Model-tier ordering.** The ladders each family relies on are grounded in SWE-bench rankings (June
-2026 data): Claude haiku 5.5 < sonnet < opus 5.5 < fable (Haiku 5.5 runs only the light flows of the
-fast / economic presets; Haiku 4.5 is pin-only ahead of its Anthropic retirement horizon); GPT 5.6 (luna < terra < sol) < GPT-6 (luna < sol < astra; 6.2 sol and astra above their 6.1-era siblings) — the older
+2026 data): Claude haiku 5.5 < sonnet < opus < fable (Haiku 5.5 runs only the light flows of the
+fast / economic presets; Haiku 4.5 is pin-only ahead of its Anthropic retirement horizon); GPT 5.6 (luna < terra < sol) < GPT-6 (luna < sol < astra; 6.2 sol and 6.3 astra on top of their lines) — the older
 GPT-5 ids (`gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5-mini`) are retired on both Codex and Copilot and
 remapped at parse time; Grok `grok-4.5` < `grok-4.6` < `grok-4.7` (`grok-4.6` and `grok-4.7` publish the
 same token price). These
@@ -242,21 +241,28 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
 
 **Model catalog versions used by the presets** (verified against the tool versions noted per row):
 
-- Claude Code — lists 13 models: `claude-haiku-4-5` / `claude-haiku-5-5` / `claude-sonnet-4-6` / `claude-sonnet-5` /
-  `claude-sonnet-5-5` / `claude-opus-4-8` / `claude-opus-4-8[1m]` / `claude-opus-5` / `claude-opus-5-5` /
-  `claude-fable-5` / `claude-fable-5[1m]` / `claude-fable-5-1` / `claude-fable-5-2` (verified against Claude Code v2.1.197;
+- Claude Code — lists 15 models: `claude-haiku-4-5` / `claude-haiku-5-5` / `claude-sonnet-4-6` / `claude-sonnet-5` /
+  `claude-sonnet-5-5` / `claude-sonnet-5-6` / `claude-opus-4-8` / `claude-opus-4-8[1m]` / `claude-opus-5` / `claude-opus-5-5` /
+  `claude-opus-5-6` / `claude-fable-5` / `claude-fable-5[1m]` / `claude-fable-5-1` / `claude-fable-5-2` (verified against Claude Code v2.1.197;
   `claude-opus-5-5` and `claude-fable-5-1` were live-probed on Claude Code 2.1.280, 2026-09-22 — Opus 5.5
-  requires that version or later). **Added 2026-10-11:** `claude-haiku-5-5` (Claude Code >= 2.1.293,
+  requires that version or later). **Added 2026-12-21:** `claude-opus-5-6` and `claude-sonnet-5-6` (both Claude Code >= 2.1.354,
+  live-probed on that version). They are the **default Opus and Sonnet** across the Claude presets, the
+  new-install defaults and the main ladder (Haiku 5.5 → Sonnet 5.6 → Opus 5.6), at the 5.5 prices ($4/$20 and
+  $2/$10 per MTok), natively 1M with no `[1m]` variant, all five effort levels, CLI default effort `medium`.
+  **Opus 5.6 requires 30-day data retention** (a zero-data-retention org gets a 400) and Enterprise orgs must
+  allow it, so rows pinned to an older Sonnet or Opus still top out on `claude-opus-5-5`: no built-in rung
+  moves a 5.5-era setup onto 5.6. Such an org pins `claude-opus-5-5` / `claude-sonnet-5-5` per row after
+  applying a preset (Sonnet 5.6 itself has no retention requirement, but its ladder rung climbs to Opus 5.6).
+  **Added 2026-10-11:** `claude-haiku-5-5` (Claude Code >= 2.1.293,
   released 2026-10-07), the default Haiku on the Anthropic API — $0.10/$0.50 per MTok ($0.50/$2.50 for
   prompts over 100K), natively 1M with no `[1m]` variant, 128K output, all five effort levels, and a CLI
   default effort of `medium`. It runs the light flows of `claude-fast` / `claude-economic` and is the
-  bottom rung of the claude-code ladder (Haiku 5.5 → Sonnet 5.5 → Opus 5.5). `claude-haiku-4-5` (no
+  bottom rung of the claude-code ladder. `claude-haiku-4-5` (no
   effort dimension; still Active, retirement not before 2026-10-15) stays for pinned configs only and
-  keeps its rung to Sonnet 5.5.
+  keeps its rung to Sonnet 5.6.
   **Added since the 2026-09-22 reconciliation:** `claude-sonnet-5-5`, live-probed on Claude Code 2.1.285
-  (2026-09-30; the CLI requires v2.1.284 or later). It is the **default Sonnet** across the Claude-family
-  presets, the new-install claude-code defaults, and the claude-code escalation ladder (Haiku 5.5 → Sonnet
-  5.5 → Opus 5.5): $2/$10 per MTok, natively 1M with no `[1m]` variant, 128K output, all five effort levels,
+  (2026-09-30; the CLI requires v2.1.284 or later). It was the default Sonnet until
+  5.6 and stays for pinned configs, with its rung to Opus 5.5: $2/$10 per MTok, natively 1M with no `[1m]` variant, 128K output, all five effort levels,
   and — like Opus 5.5 — a Claude Code CLI default effort of `medium` (the Claude API documents `high`;
   the effort rung follows the CLI). Its effort levels are recalibrated against Sonnet 5, so the same
   preset level does not buy the same amount of thinking. Copilot serves it as the dotted
@@ -264,8 +270,8 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   ladder use it (see the Copilot entry below). `claude-sonnet-5` is **not retired** — it stays live on Claude Code
   (and is Claude Code's cybersecurity fallback for Sonnet 5.5), keeps its own ladder rung to Opus 5.5, and
   a row pinned to it loads unchanged (no `RETIRED_MODEL_REMAPS` entry). Nothing was removed.
-  `claude-opus-5-5` is the Opus 5 successor and the **default Opus** across presets, the new-install
-  defaults, and the escalation ladder — and it's cheaper, not pricier: $4/$20 per MTok against Opus 5's
+  `claude-opus-5-5` is the Opus 5 successor, the default until 5.6, and the Opus to pin where 5.6's data
+  retention rule is a problem. It's cheaper than Opus 5, not pricier: $4/$20 per MTok against Opus 5's
   $5/$25. Its Claude Code CLI default effort is `medium`, unlike every earlier Opus's `high` — the reason
   ralphctl stamps an explicit effort on every flow rather than relying on the CLI default (see **Effort
   resolution** above). `claude-opus-5` and `claude-opus-4-8` are kept alongside it (all Active at
@@ -282,23 +288,21 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   Those two are **redundant** — Claude Code runs Opus 4.7+ and every Fable at 1M by default with no suffix,
   so the bare `claude-opus-4-8` / `claude-fable-5` ids carry 1M in the context-window tables too —
   and stay only so pinned configs keep loading. Fable is **opt-in only** outside the frontier presets — no default or
-  built-in escalation rung references Fable; pick per row or add a `'claude-opus-5-5': 'claude-fable-5-2'`
+  built-in escalation rung references Fable; pick per row or add a `'claude-opus-5-6': 'claude-fable-5-2'`
   rung via `settings.harness.escalationMap`. Fable is **GA** (the 2026-06-12 export-control suspension has
   been lifted — `settings-models/suspended-models.ts` keeps the kill-switch mechanism, now empty) — it
   stays opt-in outside the frontier presets for a different reason: its cost is an operator spend
   decision, not a capability gate.
-- GitHub Copilot — lists 29 models reconciled to GitHub's supported-models doc + changelog and
-  checked against the Copilot SDK's `listModels()` (Copilot CLI 1.0.114) on a reference account (as of 2026-11-21): OpenAI
+- GitHub Copilot — lists 26 models reconciled to GitHub's supported-models doc + changelog and
+  checked against the Copilot SDK's `listModels()` (Copilot CLI 1.0.129) on a reference account (as of 2026-12-21): OpenAI
   `gpt-5.3-codex`, `gpt-5.4-nano`, `gpt-5.6-sol`,
   `gpt-5.6-luna`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`,
-  `gpt-6-luna`; Anthropic `claude-haiku-4.5`,
-  `claude-haiku-5.5`, `claude-opus-4.8-fast`, `claude-opus-5.5`,
-  `claude-fable-5`, `claude-fable-5.1`, `claude-fable-5.2`, `claude-sonnet-5`, `claude-sonnet-5.5`; Google
-  `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-carbon`; Microsoft `mai-code-1.1-flash`, `mai-code-2`,
-  `mai-code-2-flash`; Moonshot `kimi-k3`; xAI `grok-4.6`, `grok-4.7`. The 2026-09-01 GitHub deprecation (changelog
+  `gpt-6.3-astra`, `gpt-6-luna`; Anthropic `claude-haiku-5.5`, `claude-opus-5.5`, `claude-fable-5.1`, `claude-fable-5.2`, `claude-sonnet-5`, `claude-sonnet-5.5`; Google
+  `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-neon`, `gemini-helium`; Microsoft `mai-code-2`,
+  `mai-code-2-flash`; Moonshot `kimi-k3.1-pro`; xAI `grok-4.7`. The 2026-09-01 GitHub deprecation (changelog
   2026-08-31) removed `claude-opus-4.5`, `claude-opus-4.6`, `claude-sonnet-4.5` (the former default),
   `claude-sonnet-4.6` (kept upstream only for individual annual-plan subscribers), `gemini-3.1-pro`, and
-  `raptor-mini`; `mai-code-1-flash` was dropped as superseded by `mai-code-1.1-flash`. The 2026-10-02
+  `raptor-mini`; `mai-code-1-flash` was dropped as superseded. The 2026-10-02
   deprecation removed `gemini-3.5-flash`, `gemini-3.6-flash`, `kimi-k2.7-code` and `claude-opus-4.7`
   (remapped at parse time; every retired Copilot Gemini id now lands on `gemini-4-hydrogen`, the current successor). The 2026-10-19
   deprecation removed `gpt-5.5` / `gpt-5.4` (→ `gpt-5.6-sol`), `gpt-5.4-mini` / `gpt-5-mini`
@@ -307,33 +311,30 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   `xai-grok` backend, so its remap is copilot-provider-guarded. **Added 2026-10-17:** `claude-haiku-5.5`
   (changelog 2026-10-07; needs Copilot CLI 1.0.94 or later), with a ladder rung to `claude-sonnet-5.5`.
   **Removed 2026-11-21** (the 2026-11-16 retirement, changelog 2026-10-15):
-  `claude-opus-4.8` and `claude-opus-5` (→ `claude-opus-5.5`; `claude-opus-4.8-fast` stays) and
+  `claude-opus-4.8` and `claude-opus-5` (→ `claude-opus-5.5`) and
   `gpt-5.6-terra` (→ `gpt-6.1-terra`), with their ladder rungs. **Added 2026-11-21:** `gpt-6.1-terra`
   (efforts `low..max`, seen on `listModels()`), plus `gpt-6.2-sol`, `gpt-6.2-astra` and `gemini-4-hydrogen`
   from GitHub's CLI command reference — those three did not answer on the reference account, so they have no
   effort rows and effort passes through verbatim. `claude-fable-5.2` and `gemini-4-carbon` were added the
-  same day, both printed by `copilot help config` on CLI 1.0.114; `mai-code-2` and `mai-code-2-flash` are
-  unverified, taken from strings in that CLI's binary rather than from a listing. None of the four is listed on
-  the reference account, so effort passes through for them too. `claude-haiku-5.5` is now confirmed (`low..max`), and
-  `gpt-6.1-sol` lost `none` (`low..max`). **Retiring** (changelog): 2026-12-14 `claude-fable-5`,
-  `claude-haiku-4.5`, `gemini-3.8-flash`, `grok-4.6` and `kimi-k3`; 2026-12-18 `mai-code-1.1-flash`. They stay
-  listed until their date.
+  same day. **Removed 2026-12-21** (retired 2026-11-30, 12-14 and 12-18): `claude-opus-4.8-fast` (→
+  `claude-opus-5.5`), `claude-fable-5` (→ `claude-fable-5.2`), `claude-haiku-4.5` (→ `claude-haiku-5.5`; GitHub
+  keeps 4.5 for individual annual plans only), `gemini-3.8-flash` (→ `gemini-4-hydrogen`), `grok-4.6` (→
+  `grok-4.7`, Copilot only), `kimi-k3` (→ `kimi-k3.1-pro`) and `mai-code-1.1-flash` (→ `mai-code-2-flash`).
+  **Added 2026-12-21:** `gpt-6.3-astra` (Pro+ and up), `kimi-k3.1-pro`, `gemini-4-neon` and `gemini-helium`.
+  `gemini-helium` and `gpt-5.4-nano` are the only ids `copilot help config` doesn't print; both are
+  convention-derived and unverified. Copilot doesn't serve Opus 5.6 or Sonnet 5.6 yet.
   New in the 2026-09
   changelog: `claude-opus-5.5` (09-22, Pro+/Max/Business/Enterprise), `claude-fable-5.1` (09-01, Pro+ and
   up, off by default for Business/Enterprise), `gpt-6-astra` (09-04, Pro+ and up), `gpt-6-sol` /
-  `gpt-6-luna` (09-22; luna includes Pro), `gemini-3.8-flash` (09-03), and `grok-4.7` (09-21, gradual
-  rollout). Of these, only `gemini-3.8-flash` answered on the reference account; the other six
-  (`claude-opus-5.5`, `claude-fable-5.1`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `grok-4.7`) did not
-  yet, so they are catalog + pin-only.
-  Listed by `listModels()` on the reference account (CLI 1.0.114, 2026-11-21): `claude-sonnet-5`, `claude-sonnet-5.5`,
-  `claude-opus-5.5`, `claude-haiku-5.5`, `claude-haiku-4.5`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`,
-  `gpt-6-astra`, `gpt-5.6-sol` / `-luna`, `gpt-5.3-codex`, `mai-code-1.1-flash`, and `grok-4.7`; the
-  remaining entries are convention-derived slugs from the doc's display names — the Copilot CLI still
-  cannot enumerate its catalog non-interactively (github/copilot-cli issue #700) — and are not validated
-  against the live CLI. Every rename/delisting is covered by `RETIRED_MODEL_REMAPS`, so a pinned settings
+  `gpt-6-luna` (09-22; luna includes Pro), and `grok-4.7` (09-21, gradual
+  rollout).
+  Listed by `listModels()` on the reference account (CLI 1.0.129, 2026-12-21): `claude-sonnet-5`, `claude-sonnet-5.5`,
+  `claude-opus-5.5`, `claude-haiku-5.5`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-astra`,
+  `gpt-5.6-sol` / `-luna`, `gpt-5.3-codex`, `mai-code-2`, `mai-code-2-flash` and `grok-4.7`. The other ids aren't
+  reachable there, so they have no effort row and effort passes through. Every rename/delisting is covered by `RETIRED_MODEL_REMAPS`, so a pinned settings
   row loads on its successor rather than on a slug the adapter rejects at spawn. Note: `claude-sonnet-5`
-  and `claude-fable-5` carry no dot/date, so their Copilot slugs are the SAME string as
-  the Claude-Code ids — the escalation ladder is scoped per provider now (`escalation-map.ts`), so the
+  carries no dot/date, so its Copilot slug is the SAME string as
+  the Claude-Code id — the escalation ladder is scoped per provider now (`escalation-map.ts`), so the
   collision no longer constrains either climb. GitHub gates `claude-opus-5.5` to
   Pro+/Max/Business/Enterprise (none on Pro), so Copilot's curated presets, provider defaults and default
   escalation ladder top out on it ($4/$20); rows pinned to the retired 4.8 or 5 load on it. On a Pro
@@ -342,22 +343,24 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   for the account's models — the CLI handles auth, so no keychain token is read — and keeps those with an
   `enabled` policy or no policy. It fails open to the full catalog (the `connect` handshake is marked
   experimental in the Copilot SDK).
-- OpenAI Codex — verified against `codex debug models` (codex CLI 0.171.0, 2026-11-21); lists 11 models.
+- OpenAI Codex — verified against `codex debug models` (codex CLI 0.179.0, 2026-12-21); lists 12 models.
   `gpt-6.2-sol` is the flagship, the CLI's own default model, and the top rung of the Codex escalation
   ladder — the Codex provider default, the new-install implement evaluator, and the model `codex-only` runs
-  implement on (`codex-frontier` runs it on `gpt-6.2-astra`). Both 6.2 ids need Codex CLI 0.166.0 or later
+  implement on (`codex-frontier` runs it on `gpt-6.3-astra`, added 2026-12-21). Both 6.2 ids need Codex CLI 0.166.0 or later
   (**added 2026-11-21**); a CLI that does not list them gets the 6.1-era sibling through
   `PRESET_MODEL_FALLBACKS` (`gpt-6.2-sol` → `gpt-6.1-sol` → `gpt-6-sol` → `gpt-5.6-sol`; astra tries
-  `gpt-6-astra` first). `gpt-6.1-sol` and `gpt-6-sol` are older generations, kept for pinned configs and
-  climbing to `gpt-6.2-sol`; `gpt-6-luna` is the cheap tier ($0.10/$0.50); `gpt-6.2-astra` and `gpt-6-astra`
-  are the premium tier (frontier presets only, never a default or ladder rung). `gpt-6.1-terra` is
+  `gpt-6.2-astra`, then `gpt-6-astra` first). `gpt-6.1-sol` and `gpt-6-sol` are older generations, kept for pinned configs and
+  climbing to `gpt-6.2-sol`; `gpt-6-luna` is the cheap tier ($0.10/$0.50); `gpt-6.3-astra` is
+  the premium tier (frontier presets only, never a default or ladder rung), with `gpt-6.2-astra` and
+  `gpt-6-astra` kept for pinned configs. Its extra `persistent` effort, an hours-long mode, is left out on purpose. `gpt-6.1-terra` is
   catalog-only (OpenAI positions it for vision and computer use): no preset row, no ladder rung. All run
   `low..max`; `ultra` exists on every model but `gpt-6-luna` and `gpt-5.6-luna` — effort resolution
   narrows per model from `CODEX_MODEL_EFFORT_LEVELS` (see **Effort resolution**). OpenAI's launch post notes
   that the 6.2 models "were more likely to omit mentioning obstacles that blocked their work" in two tests —
   worth knowing when you read a 6.2 generator's final report. `gpt-5.6-sol` / `gpt-5.6-terra` / `gpt-5.6-luna` remain in the catalog for
-  pinned configs and chain up their own tier (`gpt-5.6-sol` → `gpt-6.2-sol`, `gpt-5.6-terra` → `gpt-5.6-sol`,
-  `gpt-5.6-luna` → `gpt-5.6-terra`). `gpt-5.5` retired from Codex on 2026-10-14 and was REMOVED;
+  pinned configs, and all three climb straight to `gpt-6.2-sol`: Codex switches 5.6 sol to `gpt-6.2-sol` and 5.6
+  terra to `gpt-6.1-terra` from 2026-12-23, so no rung lands on either. Remove both, with those remaps, at the
+  next refresh. `gpt-5.5` retired from Codex on 2026-10-14 and was REMOVED;
   persisted rows remap to `gpt-6.1-sol`, OpenAI's named replacement (Copilot's `gpt-5.5` still maps to
   `gpt-5.6-sol`, so a provider-less `escalationMap` value of `gpt-5.5` is warned about, not rewritten). `gpt-5.4` / `gpt-5.4-mini`
   retired from Codex on 2026-08-31 and were REMOVED from this catalog; persisted rows remap to
@@ -369,9 +372,8 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   `ultra` every non-luna tier of those two families.
 - OpenCode — structurally unlike the other four: `OPENCODE_MODELS`
   (`src/domain/value/settings-models/opencode.ts`, verified against `opencode models opencode`,
-  opencode-ai v1.18.35, 2026-11-21 — 11 ids, all `opencode/`-prefixed; the refresh dropped eight ids
-  and added eight. Same-family successors are remapped at parse time (`deepseek-v4-flash-free` →
-  `deepseek-v4.1-flash-free`, `longcat-2.5-preview-free` → `longcat-2.5-free`, `mimo-v2.5-free` →
+  opencode-ai v1.19.6, 2026-12-21 — 11 ids, all `opencode/`-prefixed. Same-family successors are remapped at parse time (`deepseek-v4-flash-free` →
+  `deepseek-v4.1-flash-free`, `flint-40b-free` → `flint-v1.1-free`, `mimo-v2.5-free` →
   `mimo-v2.6-flash-free`); ids with no successor, such as `ling-3.0-tiny-free` and
   `muse-spark-1.2-contributor-free`, are kept verbatim and the CLI rejects them at spawn) is the **zero-auth free-tier floor**, not a vendor catalog. Only
   **OpenCode 1** is supported: OpenCode 2 ships as the same `opencode` binary but its `run` has no
@@ -398,12 +400,12 @@ never rewrites a row. Live sources: Copilot's headless server, Codex's `~/.codex
   the CLI is OpenCode's contract, not Grok's).
 
 **Default escalation posture (effort rung twice, no model ladder).**
-`DEFAULT_SETTINGS.ai.implement.generator` is `claude-opus-5-5`, which has no key in
+`DEFAULT_SETTINGS.ai.implement.generator` is `claude-opus-5-6`, which has no key in
 `DEFAULT_ESCALATION_LADDERS['claude-code']` — so the shipped default never model-escalates. (A pinned
 `claude-opus-4-8` or `claude-opus-5` generator DOES model-escalate — both carry a live rung up to
 `claude-opus-5-5` — before the effort rung below applies.) The default's effort rung is NOT inert, though,
 and now fires twice: the generator's effort is left unset in `DEFAULT_SETTINGS`, so it resolves through
-the `implement` flow's shipped default (`high` — see **Effort resolution** above), not through Opus 5.5's
+the `implement` flow's shipped default (`high` — see **Effort resolution** above), not through Opus 5.6's
 own `medium` CLI default. On the first plateau at the top of the model ladder the graduated policy raises
 reasoning effort (the `escalate-effort` rung) from `high` to `xhigh`; a second plateau raises it again,
 `xhigh` to `max` — two live remedies where the old fixed `high` target would have been a no-op on every
@@ -411,11 +413,11 @@ earlier Opus (their CLI default was already `high`). Then — on a further plate
 change-of-approach directive), then — since `harness.bestOfNCandidates` now defaults to `2` — one best-of-N
 attempt that samples two candidates and selects by verification then judging, and only then settles
 `done-with-warning`. To also activate a live MODEL ladder, use one of the `*-economic` presets (where
-`implement.generator` starts on Sonnet and escalates to Opus 5.5) or add a custom rung via
+`implement.generator` starts on Sonnet and escalates to Opus) or add a custom rung via
 `settings.harness.escalationMap`:
 
 ```json
-"escalationMap": { "claude-opus-5-5": "claude-fable-5-2" }
+"escalationMap": { "claude-opus-5-6": "claude-fable-5-2" }
 ```
 
 `claude-fable-5-2`, the older `claude-fable-5-1` and the legacy `claude-fable-5` / `claude-fable-5[1m]` are in the Claude catalog as

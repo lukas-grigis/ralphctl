@@ -1,6 +1,7 @@
 // Verified against `claude --help` / `claude config get` (Claude Code v2.x); Opus 5.5 / Fable 5.1
 // live-probed on Claude Code 2.1.280 (2026-09-22); Fable 5.2 from model-config + the 2.1.330 binary (2026-11-21); Sonnet 5.5 on Claude Code 2.1.285 (2026-09-30);
-// Haiku 5.5 from the Claude Code CHANGELOG (>= 2.1.293) + platform model overview (2026-10-11).
+// Haiku 5.5 from the Claude Code CHANGELOG (>= 2.1.293) + platform model overview (2026-10-11);
+// Opus 5.6 / Sonnet 5.6 from model-config + the platform model overview (2026-12-21).
 // Docs: https://docs.claude.com/en/docs/claude-code/cli-reference
 
 /**
@@ -10,11 +11,14 @@
  * mistyped CLI input is caught with `InvalidStateError` rather than dispatched as
  * `--model <bogus>`.
  *
- * `claude-opus-5-5` (Claude Code >= 2.1.280, 2026-09-22) is the current Opus: cheaper than Opus 5
- * ($4/$20 vs $5/$25 per MTok), natively 1M in Claude Code (default AND max, so NO `[1m]`
- * variant), 128K output, and the top of the built-in Claude-Code escalation ladder. Its CLI
- * default effort is `medium`, not `high`, which is why ralphctl never relies on the implicit
- * default — see `escalation-map.ts`.
+ * `claude-opus-5-6` and `claude-sonnet-5-6` (both Claude Code >= 2.1.354, 2026-12-21) are the current
+ * Opus and Sonnet: priced like their 5.5 predecessors ($4/$20 and $2/$10 per MTok), natively 1M (no
+ * `[1m]` variant), 128K output, all five effort levels, CLI default effort `medium`. Opus 5.6 requires
+ * 30-day data retention like Fable, and Enterprise orgs must allow it; Sonnet 5.6 has neither limit.
+ *
+ * `claude-opus-5-5` (Claude Code >= 2.1.280) stays for pinned configs and is the Opus for
+ * zero-data-retention orgs. It tops the ladder for older pinned rows, so they never climb into a
+ * model their org may not be allowed to run — see `escalation-map.ts`.
  * `claude-opus-5` and `claude-opus-4-8` are kept so pinned configs keep working; both carry a
  * ladder rung to Opus 5.5.
  *
@@ -23,17 +27,15 @@
  * `claude-fable-5` stay for pinned configs. Every Fable requires 30-day data retention
  * (zero-data-retention orgs get a 400). Fable is never a provider default or a built-in escalation
  * rung; only the frontier presets pick it (on their deep flows). Elsewhere opt in per row, or via
- * `settings.harness.escalationMap` (e.g. `'claude-opus-5-5': 'claude-fable-5-2'`).
+ * `settings.harness.escalationMap` (e.g. `'claude-opus-5-6': 'claude-fable-5-2'`).
  *
  * The `[1m]` suffix is Claude Code's long-context (1M-token) variant syntax — a literal part of the
  * `--model` value, passed through verbatim (argv array, never a shell — the brackets cannot glob).
  * Only `claude-opus-4-8[1m]` and `claude-fable-5[1m]` are cataloged with it, kept so pinned
  * configs keep working; both are opt-in only (no preset, default, or ladder rung).
  *
- * `claude-sonnet-5-5` (Claude Code >= 2.1.284) is the default Sonnet and the preset pick: $2/$10
- * per MTok, natively 1M with no `[1m]` variant, all five effort levels, and — like Opus 5.5 — a
- * CLI default effort of `medium` (code.claude.com/docs/en/model-config). Copilot serves the same
- * model under the dotted id `claude-sonnet-5.5`.
+ * `claude-sonnet-5-5` (Claude Code >= 2.1.284) stays for pinned configs with its rung to Opus 5.5.
+ * Copilot serves the same model under the dotted id `claude-sonnet-5.5`.
  * `claude-sonnet-5` is NOT retired: it stays live (and is Claude Code's cybersecurity fallback
  * for Sonnet 5.5), keeps its own ladder rung to Opus 5.5, and pinned configs load unchanged.
  * `claude-sonnet-4-6` is kept too (still Active at Anthropic) so configs pinned to 4.6 keep
@@ -48,10 +50,12 @@ export const CLAUDE_MODELS = [
   'claude-sonnet-4-6',
   'claude-sonnet-5',
   'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-opus-4-8',
   'claude-opus-4-8[1m]',
   'claude-opus-5',
   'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-fable-5',
   'claude-fable-5[1m]',
   'claude-fable-5-1',
@@ -75,10 +79,12 @@ export const CLAUDE_MODEL_EFFORT_LEVELS: Readonly<Record<ClaudeModel, readonly s
   'claude-sonnet-4-6': ['low', 'medium', 'high', 'max'],
   'claude-sonnet-5': ALL_CLAUDE_EFFORTS,
   'claude-sonnet-5-5': ALL_CLAUDE_EFFORTS,
+  'claude-sonnet-5-6': ALL_CLAUDE_EFFORTS,
   'claude-opus-4-8': ALL_CLAUDE_EFFORTS,
   'claude-opus-4-8[1m]': ALL_CLAUDE_EFFORTS,
   'claude-opus-5': ALL_CLAUDE_EFFORTS,
   'claude-opus-5-5': ALL_CLAUDE_EFFORTS,
+  'claude-opus-5-6': ALL_CLAUDE_EFFORTS,
   'claude-fable-5': ALL_CLAUDE_EFFORTS,
   'claude-fable-5[1m]': ALL_CLAUDE_EFFORTS,
   'claude-fable-5-1': ALL_CLAUDE_EFFORTS,

@@ -1,9 +1,9 @@
 import type { AiSettings } from '@src/domain/entity/settings.ts';
-import { CODEX, GPT_6_2_ASTRA, GPT_6_LUNA, GPT_6_2_SOL } from '@src/business/settings/preset-model-ids.ts';
+import { CODEX, GPT_6_3_ASTRA, GPT_6_LUNA, GPT_6_2_SOL } from '@src/business/settings/preset-model-ids.ts';
 
 /*
  * GPT-6 family throughout: `gpt-6-luna` (cheap), `gpt-6.2-sol` (flagship, top of the Codex ladder),
- * `gpt-6.2-astra` (premium — frontier only). Every row pins an explicit effort so nothing
+ * `gpt-6.3-astra` (premium — frontier only). Every row pins an explicit effort so nothing
  * falls back to the preset's global or the codex CLI's per-model default. `ultra` is plan-gated
  * and luna does not accept it, so no row stamps it.
  */
@@ -67,19 +67,19 @@ export const CODEX_FAST: AiSettings = {
 };
 
 /**
- * No cost ceiling: `gpt-6.2-astra` (premium tier, Plus-and-up plans) on the deep
+ * No cost ceiling: `gpt-6.3-astra` (premium tier, Plus-and-up plans) on the deep
  * flows and `gpt-6.2-sol` on the light ones. Astra is off the default ladder, so nothing escalates
  * from here.
  */
 export const CODEX_FRONTIER: AiSettings = {
   effort: 'max',
   refine: { provider: CODEX, model: GPT_6_2_SOL, effort: 'high' },
-  plan: { provider: CODEX, model: GPT_6_2_ASTRA, effort: 'max' },
+  plan: { provider: CODEX, model: GPT_6_3_ASTRA, effort: 'max' },
   implement: {
-    generator: { provider: CODEX, model: GPT_6_2_ASTRA, effort: 'max' },
-    evaluator: { provider: CODEX, model: GPT_6_2_ASTRA, effort: 'max' },
+    generator: { provider: CODEX, model: GPT_6_3_ASTRA, effort: 'max' },
+    evaluator: { provider: CODEX, model: GPT_6_3_ASTRA, effort: 'max' },
   },
   readiness: { provider: CODEX, model: GPT_6_2_SOL, effort: 'high' },
-  ideate: { provider: CODEX, model: GPT_6_2_ASTRA, effort: 'high' },
+  ideate: { provider: CODEX, model: GPT_6_3_ASTRA, effort: 'high' },
   createPr: { provider: CODEX, model: GPT_6_2_SOL, effort: 'medium' },
 };

@@ -4,13 +4,12 @@
  * defaults (or vice versa).
  *
  * The dash vs dot spelling is provider-specific and load-bearing: claude-code uses the dash
- * form (`claude-opus-5-5`, `claude-sonnet-5-5`) while github-copilot uses the dotted form
+ * form (`claude-opus-5-6`, `claude-sonnet-5-6`) while github-copilot uses the dotted form
  * (`claude-opus-5.5`). Do not normalise one into the other.
  *
- * Sonnet 5.5 is the Sonnet on both backends: `SONNET` (`claude-sonnet-5-5`, Claude Code >= 2.1.284)
- * and `COPILOT_SONNET` (`claude-sonnet-5.5`, Copilot Pro and up since the 2026-09-28 changelog — it
- * matches Sonnet 5 on coding in fewer steps and tokens at the same token price). Sonnet 5 stays in
- * both catalogs for pinned rows.
+ * `OPUS` / `SONNET` are the 5.6 generation (Claude Code >= 2.1.354). Opus 5.6 needs 30-day data
+ * retention; a zero-data-retention org pins `claude-opus-5-5`. Copilot does not serve 5.6 yet, so
+ * `COPILOT_SONNET` is `claude-sonnet-5.5` (Pro and up).
  *
  * `COPILOT_OPUS` is `claude-opus-5.5`, which GitHub gates to Pro+ and up; an unavailable Opus 5.5
  * steps to Sonnet 5.5.
@@ -23,7 +22,7 @@
  * gets a 400). It is never a default or an escalation-ladder rung.
  *
  * Codex rows run the GPT-6 family: `gpt-6-luna` (cheap, $0.10/$0.50), `gpt-6.2-sol` (flagship,
- * the CLI default, top of the Codex ladder), `gpt-6.2-astra` (premium — frontier presets
+ * the CLI default, top of the Codex ladder), `gpt-6.3-astra` (premium — frontier presets
  * only, never a ladder rung). Copilot light rows run `gpt-6-luna` too (Pro and up; half the
  * `gpt-5.6-luna` input price on Copilot and reachable on the reference account, 2026-10-03).
  */
@@ -34,14 +33,14 @@ export const CODEX = 'openai-codex';
 export const OPENCODE = 'opencode';
 export const GROK = 'xai-grok';
 
-export const OPUS = 'claude-opus-5-5';
-export const SONNET = 'claude-sonnet-5-5';
+export const OPUS = 'claude-opus-5-6';
+export const SONNET = 'claude-sonnet-5-6';
 export const HAIKU = 'claude-haiku-5-5';
 export const FABLE = 'claude-fable-5-2';
 export const COPILOT_OPUS = 'claude-opus-5.5';
 export const COPILOT_SONNET = 'claude-sonnet-5.5';
 export const COPILOT_LUNA = 'gpt-6-luna';
-export const GPT_6_2_ASTRA = 'gpt-6.2-astra';
+export const GPT_6_3_ASTRA = 'gpt-6.3-astra';
 export const GPT_6_2_SOL = 'gpt-6.2-sol';
 export const GPT_6_LUNA = 'gpt-6-luna';
 

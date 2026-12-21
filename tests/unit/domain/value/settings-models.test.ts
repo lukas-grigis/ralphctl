@@ -82,7 +82,7 @@ describe('settings-models / codex catalog', () => {
 });
 
 describe('settings-models / copilot catalog', () => {
-  // Reconciled to GitHub's supported-models doc + changelog (as of 2026-11-21).
+  // Reconciled to GitHub's supported-models doc + changelog (as of 2026-12-21).
   const official = [
     // OpenAI
     'gpt-5.3-codex',
@@ -95,33 +95,30 @@ describe('settings-models / copilot catalog', () => {
     'gpt-6.1-terra',
     'gpt-6.2-sol',
     'gpt-6.2-astra',
+    'gpt-6.3-astra',
     'gpt-6-luna',
     // Anthropic
-    'claude-haiku-4.5',
     'claude-haiku-5.5',
-    'claude-opus-4.8-fast',
     'claude-opus-5.5',
-    'claude-fable-5',
     'claude-fable-5.1',
     'claude-fable-5.2',
     'claude-sonnet-5',
     'claude-sonnet-5.5',
     // Google
-    'gemini-3.8-flash',
     'gemini-4-hydrogen',
     'gemini-4-carbon',
+    'gemini-4-neon',
+    'gemini-helium',
     // Microsoft
-    'mai-code-1.1-flash',
     'mai-code-2',
     'mai-code-2-flash',
     // Moonshot
-    'kimi-k3',
+    'kimi-k3.1-pro',
     // xAI
-    'grok-4.6',
     'grok-4.7',
   ] as const;
 
-  // New in the 2026-09 GitHub changelog.
+  // New in the 2026-09 and 2026-12 GitHub changelogs.
   const added = [
     'claude-sonnet-5.5',
     'gpt-6.1-sol',
@@ -130,8 +127,10 @@ describe('settings-models / copilot catalog', () => {
     'gpt-6-astra',
     'gpt-6-sol',
     'gpt-6-luna',
-    'gemini-3.8-flash',
     'grok-4.7',
+    'gpt-6.3-astra',
+    'kimi-k3.1-pro',
+    'gemini-helium',
   ] as const;
 
   // De-listed or deprecated by GitHub — must no longer appear in the static catalog. All the
@@ -176,6 +175,14 @@ describe('settings-models / copilot catalog', () => {
     'claude-opus-4.8',
     'claude-opus-5',
     'gpt-5.6-terra',
+    // 2026-11-30, 2026-12-14 and 2026-12-18 deprecations.
+    'claude-opus-4.8-fast',
+    'claude-fable-5',
+    'claude-haiku-4.5',
+    'gemini-3.8-flash',
+    'grok-4.6',
+    'kimi-k3',
+    'mai-code-1.1-flash',
   ] as const;
 
   it('contains exactly the official supported-models list', () => {
@@ -188,7 +195,7 @@ describe('settings-models / copilot catalog', () => {
     }
   });
 
-  it('adds the 2026-09 entries', () => {
+  it('adds the 2026-09 and 2026-12 entries', () => {
     for (const m of added) {
       expect(COPILOT_MODELS).toContain(m);
       expect(isCopilotModel(m)).toBe(true);
@@ -208,19 +215,19 @@ describe('settings-models / copilot catalog', () => {
 });
 
 describe('settings-models / opencode catalog', () => {
-  // Verified against `opencode models opencode` on opencode-ai v1.18.35 (2026-11-21).
+  // Verified against `opencode models opencode` on opencode-ai v1.19.6 (2026-12-21).
   it('matches the live free-tier listing exactly', () => {
     expect([...OPENCODE_MODELS].sort()).toEqual([
-      'opencode/beam-free',
       'opencode/big-pickle',
       'opencode/deepseek-v4.1-flash-free',
-      'opencode/flint-40b-free',
+      'opencode/flint-v1.1-free',
       'opencode/hy4-flash-free',
       'opencode/iceman-free',
-      'opencode/longcat-2.5-free',
       'opencode/mimo-v2.6-flash-free',
+      'opencode/muse-ember-1.1-free',
       'opencode/nemotron-3.5-lightning-free',
       'opencode/nemotron-3.5-super-vl-free',
+      'opencode/subq-savant-1.4-free',
       'opencode/tidepool-alpha-free',
     ]);
   });
@@ -239,6 +246,9 @@ describe('settings-models / opencode catalog', () => {
       'opencode/ling-3.0-flash-fin-free',
       'opencode/ling-3.1-flash-free',
       'opencode/longcat-2.5-preview-free',
+      'opencode/longcat-2.5-free',
+      'opencode/beam-free',
+      'opencode/flint-40b-free',
       'opencode/muse-spark-1.3-contributor-free',
       'opencode/nemotron-3-ultra-free',
       'opencode/space-bunny-free',

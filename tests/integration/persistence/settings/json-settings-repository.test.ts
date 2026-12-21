@@ -350,7 +350,8 @@ describe('JsonSettingsRepository', () => {
   // live successor rather than on a slug the adapter rejects at spawn.
   it.each([
     ['gemini-3.1-pro-preview', 'gemini-4-hydrogen'],
-    ['raptor-mini-preview', 'mai-code-1.1-flash'],
+    ['raptor-mini-preview', 'mai-code-2-flash'],
+    ['claude-haiku-4.5', 'claude-haiku-5.5'],
     ['gemini-2.5-pro', 'gemini-4-hydrogen'],
     ['gemini-3-flash', 'gemini-4-hydrogen'],
     ['claude-opus-4.7', 'claude-opus-5.5'],
@@ -421,7 +422,7 @@ describe('JsonSettingsRepository', () => {
     expect(onDisk.ai['plan']).toEqual({ provider: 'github-copilot', model: 'gpt-5.4', effort: 'xhigh' });
   });
 
-  // Sonnet 5 stays live on Claude Code after the presets moved to Sonnet 5.5 — a row pinned to it,
+  // Sonnet 5 stays live on Claude Code after the presets moved past it — a row pinned to it,
   // and an escalation rung naming it, must load exactly as written (no retired-id remap).
   it('load leaves a persisted claude-code row pinned to claude-sonnet-5 unchanged', async () => {
     const path = join(String(configRoot), SETTINGS_FILE_NAME);

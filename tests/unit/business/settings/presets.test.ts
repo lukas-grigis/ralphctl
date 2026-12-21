@@ -95,8 +95,8 @@ const C = 'claude-code';
 const P = 'github-copilot';
 const X = 'openai-codex';
 const G = 'xai-grok';
-const S = 'claude-sonnet-5-5';
-const O = 'claude-opus-5-5';
+const S = 'claude-sonnet-5-6';
+const O = 'claude-opus-5-6';
 const F = 'claude-fable-5-2';
 const H = 'claude-haiku-5-5';
 // Copilot spells Sonnet 5.5 with a dot (Pro and up since the 2026-09-28 changelog).
@@ -107,12 +107,12 @@ const CO = 'claude-opus-5.5';
 const L = 'gpt-6-luna';
 const LUNA = 'gpt-6-luna';
 const SOL = 'gpt-6.2-sol';
-const ASTRA = 'gpt-6.2-astra';
+const ASTRA = 'gpt-6.3-astra';
 
 /**
  * The full shipped matrix of every preset except `opencode-only` (which carries no effort): the
  * exact provider / model / effort of every row. Every row pins an effort — nothing may fall back
- * to the preset's global, let alone the AI CLI's own default (Opus 5.5's is only `medium`).
+ * to the preset's global, let alone the AI CLI's own default (Opus 5.6's is only `medium`).
  */
 const EXPECTED_MATRICES: Readonly<Record<Exclude<PresetName, 'opencode-only'>, Matrix>> = {
   'claude-only': {
@@ -592,14 +592,14 @@ describe('presets', () => {
     }
   });
 
-  it('routes claude readiness by family — Haiku 5.5 on the fast / economic families, Sonnet 5.5 elsewhere', () => {
+  it('routes claude readiness by family — Haiku 5.5 on the fast / economic families, Sonnet 5.6 elsewhere', () => {
     // The fast and economic families run their light flows on Haiku 5.5; standard and strong-gate
-    // keep Sonnet 5.5 at `medium`. `low` is pinned EXPLICITLY on the
+    // keep Sonnet 5.6 at `medium`. `low` is pinned EXPLICITLY on the
     // cheap rows — leaving effort unset would inherit the global (`high` for economic /
     // strong-gate) and silently raise the bill.
-    expect(applyPreset('claude-only', DEFAULT_SETTINGS).ai.readiness.model).toBe('claude-sonnet-5-5');
+    expect(applyPreset('claude-only', DEFAULT_SETTINGS).ai.readiness.model).toBe('claude-sonnet-5-6');
     expect(applyPreset('claude-only', DEFAULT_SETTINGS).ai.readiness.effort).toBe('medium');
-    expect(applyPreset('claude-strong-gate', DEFAULT_SETTINGS).ai.readiness.model).toBe('claude-sonnet-5-5');
+    expect(applyPreset('claude-strong-gate', DEFAULT_SETTINGS).ai.readiness.model).toBe('claude-sonnet-5-6');
     for (const preset of ['claude-economic', 'claude-fast'] as const) {
       expect(applyPreset(preset, DEFAULT_SETTINGS).ai.readiness.model, preset).toBe('claude-haiku-5-5');
     }
@@ -612,7 +612,7 @@ describe('presets', () => {
   it('every migrated cheap-flow row pins effort explicitly so it cannot inherit a pricier global', () => {
     // The cheap claude light-flow rows: refine / readiness / createPr on claude-economic and
     // claude-fast run Haiku 5.5; readiness / createPr on claude-strong-gate and ideate on
-    // mixed-fast + claude-fast stay on Sonnet 5.5. Haiku 5.5 and Sonnet 5.5 readiness start at
+    // mixed-fast + claude-fast stay on Sonnet 5.6. Haiku 5.5 and Sonnet 5.6 readiness start at
     // `medium` outside the fast family; everything else cheap pins `low`.
     const cheapClaudeRows: ReadonlyArray<
       [PresetName, 'refine' | 'readiness' | 'ideate' | 'createPr', string, 'low' | 'medium']
@@ -620,12 +620,12 @@ describe('presets', () => {
       ['claude-economic', 'refine', 'claude-haiku-5-5', 'medium'],
       ['claude-economic', 'readiness', 'claude-haiku-5-5', 'medium'],
       ['claude-economic', 'createPr', 'claude-haiku-5-5', 'low'],
-      ['claude-strong-gate', 'readiness', 'claude-sonnet-5-5', 'medium'],
-      ['claude-strong-gate', 'createPr', 'claude-sonnet-5-5', 'low'],
-      ['mixed-fast', 'ideate', 'claude-sonnet-5-5', 'low'],
+      ['claude-strong-gate', 'readiness', 'claude-sonnet-5-6', 'medium'],
+      ['claude-strong-gate', 'createPr', 'claude-sonnet-5-6', 'low'],
+      ['mixed-fast', 'ideate', 'claude-sonnet-5-6', 'low'],
       ['claude-fast', 'refine', 'claude-haiku-5-5', 'low'],
       ['claude-fast', 'readiness', 'claude-haiku-5-5', 'low'],
-      ['claude-fast', 'ideate', 'claude-sonnet-5-5', 'low'],
+      ['claude-fast', 'ideate', 'claude-sonnet-5-6', 'low'],
       ['claude-fast', 'createPr', 'claude-haiku-5-5', 'low'],
     ];
     for (const [preset, flow, model, effort] of cheapClaudeRows) {
@@ -636,8 +636,8 @@ describe('presets', () => {
     }
   });
 
-  it('routes every Sonnet row to Sonnet 5.5 in its provider spelling (dash on claude-code, dot on copilot)', () => {
-    // The spellings are provider-specific: the Copilot CLI rejects `claude-sonnet-5-5` and Claude Code
+  it('routes every Sonnet row to the newest its provider serves (5.6 on claude-code, 5.5 on copilot)', () => {
+    // The spellings are provider-specific: the Copilot CLI rejects `claude-sonnet-5-6` and Claude Code
     // uses the dash form, so a row carrying the other provider's spelling would fail at spawn.
     let claudeSonnetRows = 0;
     let copilotSonnetRows = 0;
@@ -649,7 +649,7 @@ describe('presets', () => {
           if (!row.model.startsWith('claude-sonnet')) continue;
           if (row.provider === 'claude-code') {
             claudeSonnetRows += 1;
-            expect(row.model, `${preset}/${flow}`).toBe('claude-sonnet-5-5');
+            expect(row.model, `${preset}/${flow}`).toBe('claude-sonnet-5-6');
           } else {
             copilotSonnetRows += 1;
             expect(row.provider, `${preset}/${flow}`).toBe('github-copilot');

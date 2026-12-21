@@ -16,8 +16,8 @@ type GlobalEffort = NonNullable<Settings['ai']['effort']>;
 /**
  * Shipped per-flow effort default, consulted only when neither the row nor the global effort
  * is set. Covers EVERY flow on purpose: ralphctl never leaves an effort-capable provider on its
- * CLI's built-in default, because that default moves under us — Claude Code runs Opus 5.5 at
- * `medium` when no `--effort` is passed, where every earlier Opus ran at `high`. Stamping an
+ * CLI's built-in default, because that default moves under us — Claude Code runs Opus 5.5 and 5.6 at
+ * `medium` when no `--effort` is passed, where earlier Opus models ran at `high`. Stamping an
  * explicit level keeps a model bump from silently changing how hard each flow thinks.
  *
  * The review flow has no row of its own — it runs on the implement generator row and therefore
@@ -98,7 +98,7 @@ export const clampEffortToProvider = (effort: string, provider: AiProvider): str
 /**
  * Narrow an effort to what the row's MODEL accepts, using the catalog's per-model effort list
  * (`modelEffortLevels`). The provider CLIs hard-fail on a level the model doesn't support (Copilot
- * on any level for `claude-haiku-4.5`; Codex `ultra` on the luna tiers) or ignore it (Claude Code on
+ * on any level for a model without effort; Codex `ultra` on the luna tiers) or ignore it (Claude Code on
  * `claude-haiku-4-5`), so this applies to an explicit row effort too:
  *
  * - model has no effort dimension → `undefined` (no flag is sent);

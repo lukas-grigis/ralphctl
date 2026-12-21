@@ -220,13 +220,13 @@ const row = (provider: AiFlowSettings['provider'], model: string, effort?: strin
   ({ provider, model, ...(effort !== undefined ? { effort } : {}) }) as AiFlowSettings;
 
 describe('clampEffortToModel', () => {
-  it('drops every level for a Copilot model without an effort dimension (claude-haiku-4.5)', () => {
-    expect(clampEffortToModel('xhigh', 'github-copilot', 'claude-haiku-4.5')).toBeUndefined();
-    expect(clampEffortToModel('low', 'github-copilot', 'claude-haiku-4.5')).toBeUndefined();
+  it('drops every level for a model without an effort dimension (claude-haiku-4-5)', () => {
+    expect(clampEffortToModel('xhigh', 'claude-code', 'claude-haiku-4-5')).toBeUndefined();
+    expect(clampEffortToModel('low', 'claude-code', 'claude-haiku-4-5')).toBeUndefined();
   });
 
   it('floors to the strongest level the model supports below the request', () => {
-    expect(clampEffortToModel('max', 'github-copilot', 'mai-code-1.1-flash')).toBe('high');
+    expect(clampEffortToModel('max', 'github-copilot', 'gpt-5.3-codex')).toBe('xhigh');
     expect(clampEffortToModel('ultra', 'openai-codex', 'gpt-6-luna')).toBe('max');
   });
 
@@ -261,7 +261,7 @@ describe('floorEffort', () => {
     expect(floorEffort('max', 'openai-codex', 'gpt-6-sol')).toBe('max');
     expect(floorEffort('ultra', 'openai-codex', 'gpt-6-luna')).toBe('max');
     expect(floorEffort('max', 'openai-codex', 'my-custom-model')).toBe('xhigh');
-    expect(floorEffort('high', 'github-copilot', 'claude-haiku-4.5')).toBeUndefined();
+    expect(floorEffort('high', 'claude-code', 'claude-haiku-4-5')).toBeUndefined();
     // Grok has no provider-level floor, so a global `max` only narrows on a catalogued model.
     expect(floorEffort('max', 'xai-grok', 'grok-4.7')).toBe('xhigh');
     expect(floorEffort('max', 'xai-grok', 'grok-4.7-build-fast')).toBe('max');
@@ -269,12 +269,12 @@ describe('floorEffort', () => {
 });
 
 describe('resolveEffortForRow — per-model effort', () => {
-  it('sends no effort to Copilot claude-haiku-4.5 on any layer (row, global, shipped default)', () => {
+  it('sends no effort to claude-haiku-4-5 on any layer (row, global, shipped default)', () => {
     expect(
-      resolveEffortForRow(row('github-copilot', 'claude-haiku-4.5', 'xhigh'), undefined, 'implement')
+      resolveEffortForRow(row('claude-code', 'claude-haiku-4-5', 'xhigh'), undefined, 'implement')
     ).toBeUndefined();
-    expect(resolveEffortForRow(row('github-copilot', 'claude-haiku-4.5'), 'max', 'implement')).toBeUndefined();
-    expect(resolveEffortForRow(row('github-copilot', 'claude-haiku-4.5'), undefined, 'implement')).toBeUndefined();
+    expect(resolveEffortForRow(row('claude-code', 'claude-haiku-4-5'), 'max', 'implement')).toBeUndefined();
+    expect(resolveEffortForRow(row('claude-code', 'claude-haiku-4-5'), undefined, 'implement')).toBeUndefined();
   });
 
   it('narrows Claude Code rows to the model — no effort on haiku-4-5, xhigh → high on sonnet-4-6', () => {
@@ -286,9 +286,7 @@ describe('resolveEffortForRow — per-model effort', () => {
   });
 
   it('narrows an explicit row effort the model rejects, but keeps it verbatim on a custom model', () => {
-    expect(resolveEffortForRow(row('github-copilot', 'mai-code-1.1-flash', 'xhigh'), undefined, 'implement')).toBe(
-      'high'
-    );
+    expect(resolveEffortForRow(row('github-copilot', 'gpt-5.3-codex', 'max'), undefined, 'implement')).toBe('xhigh');
     expect(resolveEffortForRow(row('openai-codex', 'my-custom-model', 'max'), undefined, 'implement')).toBe('max');
   });
 

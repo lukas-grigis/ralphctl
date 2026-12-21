@@ -18,8 +18,10 @@ describe('settings-models / per-model effort levels', () => {
     }
   });
 
-  it('records claude-haiku-4.5 on Copilot as having no effort dimension', () => {
-    expect(modelEffortLevels('github-copilot', 'claude-haiku-4.5')).toEqual([]);
+  it('records the Copilot MAI Code 2 pair at low..max', () => {
+    for (const model of ['mai-code-2', 'mai-code-2-flash']) {
+      expect(modelEffortLevels('github-copilot', model), model).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    }
   });
 
   it('records the Claude Code per-model facts — haiku-4-5 has no effort, sonnet-4-6 lacks xhigh, the rest take all five', () => {

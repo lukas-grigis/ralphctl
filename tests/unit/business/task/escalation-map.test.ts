@@ -47,17 +47,18 @@ const CODEX_LADDER = DEFAULT_ESCALATION_LADDERS['openai-codex'];
 const GROK_LADDER = DEFAULT_ESCALATION_LADDERS['xai-grok'];
 
 describe('DEFAULT_ESCALATION_LADDERS', () => {
-  it('climbs the Claude-Code ladder haiku-5-5 → sonnet-5-5 → opus-5-5', () => {
-    expect(CLAUDE_LADDER['claude-haiku-5-5']).toBe('claude-sonnet-5-5');
+  it('climbs the Claude-Code ladder haiku-5-5 → sonnet-5-6 → opus-5-6', () => {
+    expect(CLAUDE_LADDER['claude-haiku-5-5']).toBe('claude-sonnet-5-6');
     // Haiku 4.5 stays keyed so a row still pinned to it keeps its rung.
-    expect(CLAUDE_LADDER['claude-haiku-4-5']).toBe('claude-sonnet-5-5');
-    expect(CLAUDE_LADDER['claude-sonnet-5-5']).toBe('claude-opus-5-5');
-    expect(CLAUDE_LADDER['claude-opus-5-5']).toBeUndefined();
+    expect(CLAUDE_LADDER['claude-haiku-4-5']).toBe('claude-sonnet-5-6');
+    expect(CLAUDE_LADDER['claude-sonnet-5-6']).toBe('claude-opus-5-6');
+    expect(CLAUDE_LADDER['claude-opus-5-6']).toBeUndefined();
   });
 
-  it('converges pinned legacy Claude-Code tiers on Opus 5.5', () => {
-    // Sonnet 5 stays keyed so a row still pinned to it keeps its Opus 5.5 rung after the
-    // presets moved to Sonnet 5.5.
+  it('converges pinned legacy Claude-Code tiers on Opus 5.5, never on the retention-gated 5.6', () => {
+    // Opus 5.6 needs 30-day data retention, so a zero-data-retention org's pinned rows must not climb into it.
+    expect(CLAUDE_LADDER['claude-sonnet-5-5']).toBe('claude-opus-5-5');
+    expect(CLAUDE_LADDER['claude-opus-5-5']).toBeUndefined();
     expect(CLAUDE_LADDER['claude-sonnet-5']).toBe('claude-opus-5-5');
     expect(CLAUDE_LADDER['claude-sonnet-4-6']).toBe('claude-opus-4-8');
     expect(CLAUDE_LADDER['claude-opus-4-8']).toBe('claude-opus-5-5');
@@ -80,7 +81,6 @@ describe('DEFAULT_ESCALATION_LADDERS', () => {
   });
 
   it('tops the Copilot Claude ladder at Opus 5.5', () => {
-    expect(COPILOT_LADDER['claude-haiku-4.5']).toBe('claude-sonnet-5.5');
     expect(COPILOT_LADDER['claude-sonnet-5.5']).toBe('claude-opus-5.5');
     expect(COPILOT_LADDER['claude-opus-5.5']).toBeUndefined();
     expect(COPILOT_LADDER['claude-haiku-5.5']).toBe('claude-sonnet-5.5');
@@ -97,6 +97,7 @@ describe('DEFAULT_ESCALATION_LADDERS', () => {
       'claude-opus-4.8',
       'claude-opus-5',
       'gpt-5.6-terra',
+      'claude-haiku-4.5',
     ]) {
       expect(COPILOT_LADDER[retired], retired).toBeUndefined();
     }
@@ -108,6 +109,7 @@ describe('DEFAULT_ESCALATION_LADDERS', () => {
     expect(CODEX_LADDER['gpt-6-luna']).toBe('gpt-6.2-sol');
     expect(CODEX_LADDER['gpt-6.1-sol']).toBe('gpt-6.2-sol');
     expect(CODEX_LADDER['gpt-6.2-sol']).toBeUndefined();
+    expect(Object.values(CODEX_LADDER)).not.toContain('gpt-6.3-astra');
     expect(Object.values(CODEX_LADDER)).not.toContain('gpt-6.2-astra');
     expect(Object.values(CODEX_LADDER)).not.toContain('gpt-6-astra');
   });
@@ -116,8 +118,8 @@ describe('DEFAULT_ESCALATION_LADDERS', () => {
     expect(CODEX_LADDER['gpt-6-sol']).toBe('gpt-6.2-sol');
     // `gpt-5.5` retired from Codex on 2026-10-14 — remapped to `gpt-6.1-sol` at parse time.
     expect(CODEX_LADDER['gpt-5.5']).toBeUndefined();
-    expect(CODEX_LADDER['gpt-5.6-luna']).toBe('gpt-5.6-terra');
-    expect(CODEX_LADDER['gpt-5.6-terra']).toBe('gpt-5.6-sol');
+    expect(CODEX_LADDER['gpt-5.6-luna']).toBe('gpt-6.2-sol');
+    expect(CODEX_LADDER['gpt-5.6-terra']).toBe('gpt-6.2-sol');
     expect(CODEX_LADDER['gpt-5.6-sol']).toBe('gpt-6.2-sol');
   });
 
@@ -151,7 +153,7 @@ describe('mergeEscalationMap', () => {
     const merged = mergeEscalationMap({ 'claude-sonnet-4-6': 'custom-overlord' }, 'claude-code');
     expect(merged['claude-sonnet-4-6']).toBe('custom-overlord');
     // Other default rungs are still present — user override does not wipe the ladder.
-    expect(merged['claude-haiku-4-5']).toBe('claude-sonnet-5-5');
+    expect(merged['claude-haiku-4-5']).toBe('claude-sonnet-5-6');
   });
 
   it("applies the flat user map on top of every provider's ladder", () => {
@@ -336,9 +338,9 @@ describe('DEFAULT_ESCALATION_LADDERS — catalog lockstep (mechanizes the sectio
       .slice(0, 16);
 
   it('catalog fingerprints are unchanged — a failure means a model bump landed; run the model-bump audit', () => {
-    expect(fingerprint(CLAUDE_MODELS)).toBe('fb7e59c8a8ba6dc0');
-    expect(fingerprint(CODEX_MODELS)).toBe('9e0e2a0689340b28');
-    expect(fingerprint(COPILOT_MODELS)).toBe('d7cb2cf56e1a4afa');
+    expect(fingerprint(CLAUDE_MODELS)).toBe('feca8fec14cf5c3d');
+    expect(fingerprint(CODEX_MODELS)).toBe('993067c07a218bc8');
+    expect(fingerprint(COPILOT_MODELS)).toBe('b83d7d04ff6f0c1d');
     expect(fingerprint(GROK_MODELS)).toBe('2c56e449169a2ec3');
   });
 });
@@ -348,6 +350,8 @@ describe('nextEffortRung', () => {
   //    level, or the model's CLI default (`medium` on Fable 5.2 / Opus / Sonnet / Haiku 5.5, `high` elsewhere) — so it never
   //    re-stamps the implicit default. ──
 
+  const OPUS56 = 'claude-opus-5-6'; // CLI default `medium`
+  const SONNET56 = 'claude-sonnet-5-6'; // CLI default `medium`
   const OPUS55 = 'claude-opus-5-5'; // CLI default `medium`
   const SONNET55 = 'claude-sonnet-5-5'; // CLI default `medium`, xhigh-capable
   const OPUS = 'claude-opus-4-8'; // xhigh-capable, CLI default `high`
@@ -355,7 +359,9 @@ describe('nextEffortRung', () => {
   const SONNET46 = 'claude-sonnet-4-6'; // effort-capable but NOT xhigh-capable (CLI default `high`)
   const HAIKU = 'claude-haiku-4-5'; // no effort dimension
 
-  it('claude unset → one tier above the model CLI default (Opus / Sonnet 5.5 medium → high; others high → xhigh)', () => {
+  it('claude unset → one tier above the model CLI default (Opus / Sonnet 5.5 and 5.6 medium → high; others high → xhigh)', () => {
+    expect(nextEffortRung('claude-code', OPUS56, undefined)).toBe('high');
+    expect(nextEffortRung('claude-code', SONNET56, undefined)).toBe('high');
     expect(nextEffortRung('claude-code', OPUS55, undefined)).toBe('high');
     expect(nextEffortRung('claude-code', SONNET55, undefined)).toBe('high');
     expect(nextEffortRung('claude-code', 'claude-opus-5', undefined)).toBe('xhigh');
@@ -416,11 +422,6 @@ describe('nextEffortRung', () => {
   it('copilot returns undefined when already at/above the fixed target (no headroom)', () => {
     expect(nextEffortRung('github-copilot', 'gpt-5.6-sol', 'high')).toBeUndefined();
     expect(nextEffortRung('github-copilot', 'gpt-5.6-sol', 'xhigh')).toBeUndefined();
-  });
-
-  it('copilot skips the rung for a model with no effort dimension — the CLI would reject any level', () => {
-    expect(nextEffortRung('github-copilot', 'claude-haiku-4.5', undefined)).toBeUndefined();
-    expect(nextEffortRung('github-copilot', 'claude-haiku-4.5', 'low')).toBeUndefined();
   });
 
   // ── Codex targets the fixed `xhigh` rung — universal across the codex catalog since the

@@ -369,7 +369,7 @@ ralphctl settings apply-preset codex-fast
 ralphctl settings apply-preset grok-fast
 
 # Frontier — the vendor's top model on plan/implement; effort follows each vendor's guidance.
-# Claude/Codex step up to Fable 5.2 / gpt-6.2-astra (Fable needs a non-ZDR org);
+# Claude/Codex step up to Fable 5.2 / gpt-6.3-astra (Fable needs a non-ZDR org);
 # Copilot/Grok keep their flagship (Opus 5.5 / grok-4.7).
 ralphctl settings apply-preset mixed-frontier
 ralphctl settings apply-preset claude-frontier
