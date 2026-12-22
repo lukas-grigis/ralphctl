@@ -13,8 +13,15 @@ const BANNER = `
      ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝  ╚═╝ ╚═════╝   ╚═╝   ╚══════╝
 `;
 
+/** The bare wordmark: no blank rows, no left inset, for the frameless banner. */
+const WORDMARK = BANNER.split('\n')
+  .filter((line) => line.trim() !== '')
+  .map((line) => line.trimStart())
+  .join('\n');
+
 export const banner = {
   art: BANNER,
+  wordmark: WORDMARK,
   tagline: "I'm helping with your sprints!",
 } as const;
 

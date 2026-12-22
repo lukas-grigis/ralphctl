@@ -1,6 +1,6 @@
 /**
  * Outcome summary card — shown when a chain settles. States the outcome in the title bar (colour,
- * glyph, verb) and one plain sentence, then answers the two questions a settled run leaves open:
+ * glyph, verb), one plain sentence and the run's figures, then answers the two questions a settled run leaves open:
  * what to do next, and — on a failure — where to look.
  *
  * Both trailing blocks are supplied by the caller: `nextSteps` from `buildNextSteps`, `forensics`
@@ -10,6 +10,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
+import type { Field } from '@src/application/ui/tui/components/field-list.tsx';
 import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
 import { NextStepList } from '@src/application/ui/tui/components/next-steps.tsx';
 import type { ForensicPath, NextStep } from '@src/application/ui/shared/next-steps.ts';
@@ -24,6 +25,8 @@ export interface ResultCardProps {
   readonly outcome?: string | undefined;
   /** The error text of a failed run. */
   readonly summary?: string | undefined;
+  /** The run's figures, one per row. */
+  readonly fields?: readonly Field[];
   readonly nextSteps?: readonly NextStep[];
   /** Dim aside on the `Next steps` heading, e.g. how to start the first one. */
   readonly nextStepsHint?: string | undefined;
@@ -54,6 +57,7 @@ export const ResultCard = ({
   title,
   outcome,
   summary,
+  fields,
   nextSteps,
   nextStepsHint,
   forensics,
@@ -71,6 +75,11 @@ export const ResultCard = ({
       {summary !== undefined && summary.length > 0 && (
         <Box marginTop={spacing.section}>
           <Text>{summary}</Text>
+        </Box>
+      )}
+      {fields !== undefined && fields.length > 0 && (
+        <Box marginTop={spacing.section}>
+          <FieldList fields={fields} />
         </Box>
       )}
       {nextSteps !== undefined && nextSteps.length > 0 && (

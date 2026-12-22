@@ -32,8 +32,8 @@
  * metadata that scrolls with the page body. The banner + breadcrumb are global anchors that
  * stay put across navigation.
  *
- * The wordmark `'full'` banner is reserved for the home view; every other view defaults to a
- * single-line compact strip so the viewport stays content-first.
+ * On a tall, wide terminal every view shows the boxed banner. Below that Home keeps the bare wordmark
+ * (`wordmarkBanner`) and every other view gets the one-line strip, so lists keep their rows.
  */
 
 import React from 'react';
@@ -64,6 +64,8 @@ export interface ViewShellProps {
    * fallback the view declares; absent both, Banner's width-based auto-switch applies.
    */
   readonly compactBanner?: boolean;
+  /** Home only: show the frameless wordmark on mid-size terminals instead of the one-line strip. */
+  readonly wordmarkBanner?: boolean;
   /**
    * When true, the inner {@link ScrollRegion} ignores arrow / paging / vim scroll keys so a view
    * that owns its own list cursor handles them itself (no double-scroll). Mouse-wheel scroll is
@@ -89,6 +91,7 @@ export const ViewShell = ({
   subtitle,
   right,
   compactBanner,
+  wordmarkBanner = false,
   suppressScrollArrows,
   feedback,
   children,
@@ -103,7 +106,7 @@ export const ViewShell = ({
     <Box flexDirection="column" flexGrow={1}>
       {/* ── HEADER ─────────────────────────────────────────────────────────────────────── */}
       <Box flexDirection="column" flexShrink={0}>
-        <Banner {...(banner !== undefined ? { compact: banner } : {})} />
+        <Banner wordmark={wordmarkBanner} {...(banner !== undefined ? { compact: banner } : {})} />
         <Breadcrumb />
       </Box>
 

@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { ViewShell } from '@src/application/ui/tui/components/view-shell.tsx';
-import { ActionMenu } from '@src/application/ui/tui/components/action-menu.tsx';
+import { HomeMenu } from '@src/application/ui/tui/views/home-internals/home-menu.tsx';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { useRouter } from '@src/application/ui/tui/runtime/router.tsx';
@@ -470,7 +470,7 @@ export const HomeView = (): React.JSX.Element => {
   useSuppressGlobalHints(HOME_INERT_KEYS);
 
   return (
-    <ViewShell title="Home" subtitle="Where do we start today?">
+    <ViewShell title="Home" subtitle="Where do we start today?" wordmarkBanner>
       {ui.helpOpen ? (
         <HelpOverlay />
       ) : (
@@ -482,15 +482,13 @@ export const HomeView = (): React.JSX.Element => {
             localError={localError ?? launchError}
           />
           <OwnerLine owner={interrupted.owner} />
-          <Box marginY={spacing.section}>
-            {/* Remount once the snapshot lands, when the sprint changes, and when the attention group or another process comes or goes, so the
-                cursor always starts on the first thing to do rather than on whatever row the loading menu had. */}
-            <ActionMenu
-              key={`${attentionKey}|${snapshotLoading ? 'loading' : (currentSprint?.id ?? 'none')}`}
-              items={items}
-              active={!ui.modalOpen}
-            />
-          </Box>
+          {/* Remount once the snapshot lands, when the sprint changes, and when the attention group or another process comes or goes, so the
+              cursor always starts on the first thing to do rather than on whatever row the loading menu had. */}
+          <HomeMenu
+            key={`${attentionKey}|${snapshotLoading ? 'loading' : (currentSprint?.id ?? 'none')}`}
+            items={items}
+            active={!ui.modalOpen}
+          />
         </Box>
       )}
     </ViewShell>

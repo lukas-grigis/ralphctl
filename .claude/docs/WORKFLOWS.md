@@ -404,7 +404,7 @@ nested shape, so the promotion fires at most once per file.
 NEXT STEP (the cursor starts there and `↵` does it; Implement is replaced by a line above the menu while another
 ralphctl works the sprint), SWITCH SPRINT (the five most recent sprints on `1`–`5`, plus `+` Create new sprint), WORK
 (`n` Start a flow, `r` Sprints, `S` Switch sprint, `a` Add ticket, `P` Switch project, `p` Projects), OBSERVE (`x`
-Active sessions) and SYSTEM (`s` Settings, `K` Skills catalog, `!` Doctor, `H` Housekeeping) — under a boxed banner and
+Active sessions) and SYSTEM (`s` Settings, `K` Skills catalog, `!` Doctor, `H` Housekeeping) — under the wordmark banner and
 a header / breadcrumb line. Switch sprint and Switch project are full-screen pick views that set the current selection.
 `esc` goes back one view; `h` returns to Home.
 

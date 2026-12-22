@@ -5,7 +5,7 @@ import type { NextStep, NextStepAction } from '@src/application/ui/shared/next-s
 import { fmtSpan } from '@src/application/ui/tui/theme/duration.ts';
 import { glyphs } from '@src/application/ui/tui/theme/tokens.ts';
 
-const NEXT_STEP_SECTION = 'next step';
+export const NEXT_STEP_SECTION = 'next step';
 
 /** A live run on the current sprint: watching it is the next step, starting the same flow again is not. */
 export interface LiveRun {

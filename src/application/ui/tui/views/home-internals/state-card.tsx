@@ -88,7 +88,9 @@ const SprintCounts = ({
     { text: plural(state.sprint?.tickets.length ?? 0, 'ticket') },
     ...(pendingTicketCount > 0 ? [{ text: `${String(pendingTicketCount)} to refine`, color: inkColors.warning }] : []),
     ...(approvedTicketCount > 0 ? [{ text: `${String(approvedTicketCount)} approved`, color: inkColors.success }] : []),
-    ...(resumableTaskCount > 0 ? [{ text: `${plural(resumableTaskCount, 'task')} to do` }] : []),
+    ...(resumableTaskCount > 0
+      ? [{ text: `${plural(resumableTaskCount, 'task')} to do`, color: inkColors.highlight }]
+      : []),
     ...(blocked > 0 ? [{ text: `${plural(blocked, 'task')} blocked`, color: inkColors.error }] : []),
   ];
   return (
@@ -96,7 +98,9 @@ const SprintCounts = ({
       {parts.map((p, i) => (
         <Text key={p.text}>
           {i > 0 && <Text dimColor> {glyphs.bullet} </Text>}
-          <Text {...(p.color !== undefined ? { color: p.color } : {})}>{p.text}</Text>
+          <Text bold {...(p.color !== undefined ? { color: p.color } : {})}>
+            {p.text}
+          </Text>
         </Text>
       ))}
     </Text>

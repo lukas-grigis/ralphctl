@@ -12,6 +12,8 @@ import React from 'react';
 import { Box } from 'ink';
 import { useScrollAnchor } from '@src/application/ui/tui/components/scroll-region.tsx';
 import { ResultCard } from '@src/application/ui/tui/components/result-card.tsx';
+import type { Field } from '@src/application/ui/tui/components/field-list.tsx';
+import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
 import { flowIdToTitle } from '@src/application/ui/shared/flow-title.ts';
 import { glyphs } from '@src/application/ui/tui/theme/tokens.ts';
 import type { SessionDescriptor } from '@src/application/ui/tui/runtime/session-manager.ts';
@@ -49,6 +51,18 @@ const clipError = (message: string | undefined): string | undefined => {
   return clipped ? `${body.trimEnd()}${glyphs.clipEllipsis}` : body;
 };
 
+const figuresOf = ({
+  descriptor,
+  tasksDone,
+  tasksTotal,
+  elapsed,
+}: Pick<RunResultProps, 'descriptor' | 'tasksDone' | 'tasksTotal' | 'elapsed'>): readonly Field[] => [
+  { label: 'Status', value: descriptor.status },
+  { label: 'Steps', value: String(descriptor.trace.length) },
+  ...(tasksTotal > 0 ? [{ label: 'Tasks', value: `${String(tasksDone)}/${String(tasksTotal)}` }] : []),
+  { label: 'Elapsed', value: elapsed },
+];
+
 const RunResultImpl = ({
   descriptor,
   tasksDone,
@@ -61,6 +75,8 @@ const RunResultImpl = ({
   // Closing a task card scrolls back up to the result. A zero-height marker, not the card itself: a card taller
   // than the viewport would otherwise scroll the page title away as soon as the run settles.
   const ref = useScrollAnchor(!taskOpen);
+  // A short terminal needs these rows for the next steps; the sentence above already says the essentials.
+  const fields = useShortTerminal() ? [] : figuresOf({ descriptor, tasksDone, tasksTotal, elapsed });
   const steps = nextSteps.steps.slice(0, MAX_NEXT_STEPS);
   // A step with a key names its own way in; the others are waiting under Home's cursor.
   const startsFromHome = descriptor.status === 'completed' && steps[0] !== undefined && steps[0].key === undefined;
@@ -78,6 +94,7 @@ const RunResultImpl = ({
           finished: descriptor.status === 'completed',
         })}
         summary={clipError(descriptor.error?.message)}
+        fields={fields}
         nextSteps={steps}
         nextStepsHint={startsFromHome ? 'press ↵ twice for the first one' : undefined}
         forensics={nextSteps.forensics.slice(0, MAX_FORENSICS)}

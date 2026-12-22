@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { render } from 'ink-testing-library';
+import { renderAtSize } from '@tests/helpers/render-at-size.tsx';
 import { RunResult } from '@src/application/ui/tui/views/execute-view-internals/run-result.tsx';
 import type { SessionDescriptor } from '@src/application/ui/tui/runtime/session-manager.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
@@ -80,5 +81,41 @@ describe('settled ResultCard row budget', () => {
     expect(frame).not.toContain('step-11');
     expect(frame).toContain('art-0');
     expect(frame).not.toContain('art-11');
+  });
+});
+
+describe('settled run figures', () => {
+  const frameAt = (rows: number, tasksTotal: number): string => {
+    const r = renderAtSize(
+      <RunResult
+        descriptor={descriptorWithError('boom')}
+        tasksBlocked={0}
+        taskOpen={false}
+        tasksDone={1}
+        tasksTotal={tasksTotal}
+        elapsed="2m 10s"
+        nextSteps={NO_EXTRAS}
+      />,
+      { columns: 100, rows }
+    );
+    const frame = r.lastFrame() ?? '';
+    r.unmount();
+    return frame;
+  };
+
+  it('lists status, steps, tasks and elapsed', () => {
+    const frame = frameAt(46, 3);
+    expect(frame).toMatch(/Status:\s+failed/);
+    expect(frame).toMatch(/Steps:\s+0/);
+    expect(frame).toMatch(/Tasks:\s+1\/3/);
+    expect(frame).toMatch(/Elapsed:\s+2m 10s/);
+  });
+
+  it('leaves Tasks out for a flow without tasks', () => {
+    expect(frameAt(46, 0)).not.toContain('Tasks:');
+  });
+
+  it('keeps only the sentence on a short terminal', () => {
+    expect(frameAt(24, 3)).not.toContain('Status:');
   });
 });

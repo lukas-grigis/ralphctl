@@ -16,10 +16,11 @@ to [Semantic Versioning](https://semver.org/).
 - A new sprint takes you straight back to Home, ready for its first ticket.
 - Create PR, in the TUI and in `ralphctl create-pr` without `--base`, opens against the default branch of origin instead
   of always `main`. Pass `--base main` to the command to keep the old target.
-- Home opens with your next step under the cursor, and `↵` does it. On first run, one key sets up the repository you
-  started ralphctl in.
-- A finished run opens on its result and next steps, with the tasks collapsed below: `space` opens one, `↵` goes
-  Home. Blocked tasks show a warning instead of a green check.
+- The RALPHCTL wordmark and its quote are back on Home from 80 columns by 40 rows. Before, you needed 100 by 56.
+- Home opens with your next step framed and under the cursor, and `↵` does it. On first run, one key sets up the
+  repository you started ralphctl in.
+- A finished run opens on its result, figures and next steps, with the tasks collapsed below: `space` opens one, `↵`
+  goes Home. Blocked tasks show a warning instead of a green check.
 - Add ticket opens with one field: type what you want built, or paste an issue link. The description is optional.
 - Settings opens on an overview of the tool and model per step. Presets explain themselves, mark the one in use and
   list what will change.
