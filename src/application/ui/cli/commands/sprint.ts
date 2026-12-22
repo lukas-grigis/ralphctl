@@ -6,6 +6,7 @@ import type { FindTasksBySprintId } from '@src/domain/repository/task/find-tasks
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { DISPLAY_TEXT_MAX_CHARS, sanitizeDisplayText } from '@src/domain/value/display-text.ts';
 import { nameBlockedTasks } from '@src/business/sprint/name-blocked-tasks.ts';
+import { branchDisplay } from '@src/business/sprint/render-sprint-state-header.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { plural } from '@src/application/ui/shared/plural.ts';
@@ -290,7 +291,7 @@ const progressSprintAction = async (raw?: string): Promise<void> => {
   const execution = await deps.sprintExecutionRepo.findById(sprintId);
   const branchLine = execution.ok
     ? execution.value.branch !== null
-      ? execution.value.branch
+      ? branchDisplay(execution.value.branch)
       : '(no branch assigned yet — first implement run will assign one)'
     : '(no execution record — sprint never started)';
   process.stdout.write(formatProgress(sprint.value, tasks.value, branchLine));

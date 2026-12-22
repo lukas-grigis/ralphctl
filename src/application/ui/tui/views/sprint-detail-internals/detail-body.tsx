@@ -53,6 +53,8 @@ import type { SprintDetailContentProps } from '@src/application/ui/tui/views/spr
 
 export interface SprintDetailProps extends Readonly<Record<string, unknown>> {
   readonly sprintId: SprintId;
+  /** Opened to unblock: start on the first blocked task, so `u` works at once. */
+  readonly focusBlocked?: boolean;
 }
 
 interface FocusedSelection {
@@ -118,6 +120,7 @@ interface UseFocusModelArgs {
   readonly loaded: boolean;
   /** Feeds the third `focusedStuckTask` case — a `todo` task stranded on a `review` sprint. */
   readonly sprintStatus: Sprint['status'] | undefined;
+  readonly focusBlocked: boolean;
 }
 
 export interface FocusModel extends FocusedSelection {
@@ -140,7 +143,7 @@ export interface FocusModel extends FocusedSelection {
  * not unmounted) so it never double-handles a keypress once the override engages.
  */
 const useFocusModel = (args: UseFocusModelArgs): FocusModel => {
-  const { focusList, ticketsEditable, modalOpen, loaded, sprintStatus } = args;
+  const { focusList, ticketsEditable, modalOpen, loaded, sprintStatus, focusBlocked } = args;
   const { rows } = useBreakpoint();
   const focusVisibleRows = Math.max(8, sectionWindowCards(rows) * 2);
   // Id-stable cursor over the flat focus list. Items are keyed as `ticket:<id>` / `task:<id>`
@@ -149,6 +152,12 @@ const useFocusModel = (args: UseFocusModelArgs): FocusModel => {
   const getFocusItemId = useMemo(() => focusItemId, []);
 
   const [jumpOverrideIdx, setJumpOverrideIdx] = useState<number | undefined>(undefined);
+  const [seedPending, setSeedPending] = useState(focusBlocked);
+  // During render, not in an effect: the first painted list already has the cursor on the blocked task.
+  if (seedPending && loaded) {
+    setSeedPending(false);
+    setJumpOverrideIdx(nextBlockedIndex(focusList, -1));
+  }
 
   const { focusedIndex: listCursorIdx } = useListWindow<FocusItem>({
     items: focusList,
@@ -280,7 +289,7 @@ const useSprintDetailData = (): SprintDetailData => {
   const deps = useDeps();
   const router = useRouter();
   const ui = useOverlayState();
-  const { sprintId } = useViewProps<SprintDetailProps>();
+  const { sprintId, focusBlocked } = useViewProps<SprintDetailProps>();
   const selection = useSelection();
 
   const { state, project, reload } = useSprintBundle({ sprintId, deps });
@@ -303,6 +312,7 @@ const useSprintDetailData = (): SprintDetailData => {
     modalOpen: ui.modalOpen,
     loaded: state.kind === 'ok',
     sprintStatus: sprint?.status,
+    focusBlocked: focusBlocked === true,
   });
 
   return {

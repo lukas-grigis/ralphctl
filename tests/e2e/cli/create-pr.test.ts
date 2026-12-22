@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
+import { createFsSprintRepository } from '@src/integration/persistence/sprint/repository.ts';
+import { createFsSprintExecutionRepository } from '@src/integration/persistence/sprint-execution/repository.ts';
+import { makeReviewSprint } from '@tests/fixtures/domain.ts';
+import { createOriginRepo } from '@tests/fixtures/origin-repo.ts';
 import { type CliHome, createCliHome, runCliCaptured } from '@tests/e2e/cli/_harness.ts';
 
 describe('ralphctl create-pr', () => {
@@ -49,5 +54,30 @@ describe('ralphctl create-pr', () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('--cwd');
     expect(result.stderr).toContain('path must be absolute');
+  });
+
+  it.each([
+    ['stayed on it', ''],
+    ['was typed as it', 'develop'],
+  ])('exits 1 without pushing to a trunk called develop when the sprint %s', async (_how, stored) => {
+    const repo = await createOriginRepo('develop');
+    try {
+      repo.commit('ai work');
+      const sprint = makeReviewSprint();
+      await createFsSprintRepository({ root: cli.paths.dataRoot }).save(sprint);
+      const saved = await createFsSprintExecutionRepository({ root: cli.paths.dataRoot }).save(
+        setExecutionBranch(createSprintExecution({ sprintId: sprint.id }), stored)
+      );
+      expect(saved.ok).toBe(true);
+
+      const argv = ['create-pr', '--sprint', String(sprint.id), '--cwd', String(repo.cwd), '--no-ai'];
+      const result = await runCliCaptured(cli, argv);
+
+      expect(repo.originLog('develop')).toEqual(['seed']);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('git switch -c');
+    } finally {
+      await repo.cleanup();
+    }
   });
 });

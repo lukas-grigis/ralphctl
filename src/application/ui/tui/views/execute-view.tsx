@@ -80,8 +80,8 @@ import type { ResponsiveLayout } from '@src/application/ui/tui/views/execute-vie
 import type { BucketedDerivation } from '@src/application/ui/tui/views/execute-view-internals/use-bucketed-tasks.ts';
 import type { CancelHandlers } from '@src/application/ui/tui/views/execute-view-internals/use-cancel-handlers.ts';
 import type { NextSteps } from '@src/application/ui/shared/next-steps.ts';
-import { titleSubject } from '@src/application/ui/shared/flow-title.ts';
-import { ROUTE_LABELS, runLabel } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
+import { flowIdToTitle, titleSubject } from '@src/application/ui/shared/flow-title.ts';
+import { ROUTE_LABELS } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
 import { useRunSprintContext } from '@src/application/ui/tui/views/execute-view-internals/use-run-sprint-context.ts';
 
 import { ExecuteBody } from '@src/application/ui/tui/views/execute-view-internals/body.tsx';
@@ -372,7 +372,7 @@ const ExecuteViewFrame = ({
 
   return (
     <ViewShell
-      title={runLabel(descriptor.flowId)}
+      title={flowIdToTitle(descriptor.flowId)}
       subtitle={titleSubject(descriptor.flowId, descriptor.title)}
       compactBanner
       // The task cursor owns ↑/↓, so every section here is row-capped against the terminal height
@@ -437,17 +437,17 @@ export const ExecuteView = (): React.JSX.Element => {
 
   // `v` — the panel supplies the focused card id; this resolves the overlay target.
   const evaluation = useEvaluationChord({ sprintId: pinnedSprintId, taskState, openEvaluation: ui.openEvaluation });
+  // A stale pin, or a flow that shows its steps instead, leaves no task list on screen to answer space / v / u.
+  const hasTaskList = !pinnedSprintStale && (descriptor?.taskNames?.size ?? 0) > 0;
   const runControls = useExecuteRunControls({
     descriptor,
     modalOpen: ui.modalOpen,
     escapeClaimed: ui.escapeClaimed,
     router,
-    // A stale pin unmounts the panel that owns `space`, too.
-    hasTasks: !pinnedSprintStale && (descriptor?.taskNames?.size ?? 0) > 0,
+    hasTasks: hasTaskList,
     hasPinnedSprint: pinnedSprintId !== undefined,
-    hasEvaluation: evaluation.hasAny,
-    // A stale pin unmounts the `TasksPanelHost` that owns `u`, so the hint goes with it.
-    hasBlockedTask: !pinnedSprintStale && (taskState?.some((t) => t.status === 'blocked') ?? false),
+    hasEvaluation: hasTaskList && evaluation.hasAny,
+    hasBlockedTask: hasTaskList && (taskState?.some((t) => t.status === 'blocked') ?? false),
   });
 
   const { flow, bucketedTasks } = useExecuteProgress(descriptor, sessionId, eventBus, chainEvents, signals);

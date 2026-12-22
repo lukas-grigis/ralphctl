@@ -18,12 +18,14 @@ import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { Project } from '@src/domain/entity/project.ts';
 import type { Task } from '@src/domain/entity/task.ts';
+import { loadPullRequestUrl } from '@src/application/ui/shared/state-snapshot.ts';
 import { type AsyncLoadState, useAsyncLoad } from '@src/application/ui/tui/runtime/use-async-load.ts';
 import { useSessionTransitionReload } from '@src/application/ui/tui/runtime/use-session-transition-reload.ts';
 
 export interface SprintBundle {
   readonly sprint: Sprint;
   readonly tasks: readonly Task[];
+  readonly pullRequestUrl?: string;
 }
 
 interface UseSprintBundleArgs {
@@ -41,13 +43,18 @@ export const useSprintBundle = (args: UseSprintBundleArgs): UseSprintBundleRetur
   const { sprintId, deps } = args;
 
   const { state, reload } = useAsyncLoad<SprintBundle>(async () => {
-    const [sprintR, tasksR] = await Promise.all([
+    const [sprintR, tasksR, pullRequestUrl] = await Promise.all([
       deps.sprintRepo.findById(sprintId),
       deps.taskRepo.findBySprintId(sprintId),
+      loadPullRequestUrl(deps.sprintExecutionRepo, sprintId),
     ]);
     if (!sprintR.ok) throw new Error(sprintR.error.message);
     if (!tasksR.ok) throw new Error(tasksR.error.message);
-    return { sprint: sprintR.value, tasks: tasksR.value };
+    return {
+      sprint: sprintR.value,
+      tasks: tasksR.value,
+      ...(pullRequestUrl !== undefined ? { pullRequestUrl } : {}),
+    };
   }, [sprintId]);
 
   useSessionTransitionReload(reload);

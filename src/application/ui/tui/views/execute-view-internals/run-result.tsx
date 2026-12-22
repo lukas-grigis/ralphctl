@@ -12,7 +12,7 @@ import React from 'react';
 import { Box } from 'ink';
 import { useScrollAnchor } from '@src/application/ui/tui/components/scroll-region.tsx';
 import { ResultCard } from '@src/application/ui/tui/components/result-card.tsx';
-import { runLabel } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
+import { flowIdToTitle } from '@src/application/ui/shared/flow-title.ts';
 import { glyphs } from '@src/application/ui/tui/theme/tokens.ts';
 import type { SessionDescriptor } from '@src/application/ui/tui/runtime/session-manager.ts';
 import type { NextSteps } from '@src/application/ui/shared/next-steps.ts';
@@ -69,7 +69,7 @@ const RunResultImpl = ({
       <Box ref={ref} height={0} />
       <ResultCard
         kind={resultKindOf(descriptor.status, tasksBlocked)}
-        title={runLabel(descriptor.flowId)}
+        title={flowIdToTitle(descriptor.flowId)}
         outcome={runOutcome({
           tasksDone,
           tasksTotal,

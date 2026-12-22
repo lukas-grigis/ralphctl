@@ -57,6 +57,7 @@ const applyRefineDecision = async (
     case 'edit': {
       const edited = await interactive.askTextArea(`Edit refined requirements for "${ticket.title}"`, {
         initial: body,
+        escLabel: 'back',
       });
       // Cancel keeps the prior body so the reviewer never loses their place; only a non-
       // empty submission replaces it.
@@ -80,7 +81,7 @@ const buildReviewBeforeApprove =
     let body = proposed;
     while (true) {
       const message = `Approve refined requirements for "${ticket.title}"?\n\n${body.trim()}`;
-      const answered = await interactive.askChoice<RefineDecision>(message, options);
+      const answered = await interactive.askChoice<RefineDecision>(message, options, { escLabel: 'reject' });
       if (!answered.ok) return { accept: false };
       const applied = await applyRefineDecision(interactive, ticket, answered.value, body);
       if (applied.outcome !== undefined) return applied.outcome;

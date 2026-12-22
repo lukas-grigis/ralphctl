@@ -1,5 +1,5 @@
 /**
- * The one-line card notice about a task's rejected diff in git stash — shared by the Execute Tasks
+ * The one-line card notice about a task's earlier work in git stash — shared by the Execute Tasks
  * panel and Sprint detail so both read the same. Pure; glyphs come from the theme tokens.
  */
 
@@ -47,19 +47,19 @@ const attemptNotice = (outcome: PriorWorkOutcome): PriorWorkNotice => {
       return {
         tone: 'dim',
         icon: glyphs.refresh,
-        text: `continued from earlier rejected work${statSuffix(outcome.stat, ` ${glyphs.bullet} `)}`,
+        text: `continued from earlier work${statSuffix(outcome.stat, ` ${glyphs.bullet} `)}`,
       };
     case 'kept-by-choice':
       return {
         tone: 'dim',
         icon: glyphs.infoGlyph,
-        text: `started fresh by choice ${glyphs.bullet} rejected diff still in git stash`,
+        text: `started fresh by choice ${glyphs.bullet} earlier work still in git stash`,
       };
     case 'not-restored':
       return {
         tone: 'warning',
         icon: glyphs.warningGlyph,
-        text: `earlier rejected work not restored ${glyphs.emDash} ${reasonText(outcome.reason, outcome.uncommittedPaths)}; still in git stash`,
+        text: `earlier work not restored ${glyphs.emDash} ${reasonText(outcome.reason, outcome.uncommittedPaths)}; still in git stash`,
       };
   }
 };
@@ -74,7 +74,7 @@ const taskNotice = (task: Task, surface: PriorWorkSurface, unblockKey: boolean):
     return {
       tone: 'dim',
       icon: glyphs.infoGlyph,
-      text: `rejected diff kept in git stash${statSuffix(fact.stat, ` ${dot} `)}${hint}`,
+      text: `earlier work kept in git stash${statSuffix(fact.stat, ` ${dot} `)}${hint}`,
     };
   }
   if (task.status !== 'todo') return undefined;
@@ -83,20 +83,20 @@ const taskNotice = (task: Task, surface: PriorWorkSurface, unblockKey: boolean):
     return {
       tone: 'dim',
       icon: glyphs.infoGlyph,
-      text: `next attempt starts fresh ${dot} rejected diff stays in git stash${stat}`,
+      text: `next attempt starts fresh ${dot} earlier work stays in git stash${stat}`,
     };
   }
   if (fact.nextAttempt === 'continue') {
     return {
       tone: 'dim',
       icon: glyphs.refresh,
-      text: `next attempt continues from the rejected diff${statSuffix(fact.stat, ` ${dot} `)}`,
+      text: `next attempt continues from the earlier work${statSuffix(fact.stat, ` ${dot} `)}`,
     };
   }
   return {
     tone: 'dim',
     icon: glyphs.refresh,
-    text: 'next attempt restores the rejected diff in git stash (no choice recorded)',
+    text: 'next attempt restores the earlier work in git stash (no choice recorded)',
   };
 };
 

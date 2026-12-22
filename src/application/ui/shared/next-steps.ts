@@ -47,6 +47,8 @@ export interface NextStepsInput {
   readonly blockedTaskCount: number;
   /** Subset of `blockedTaskCount` blocked solely on an unfinished prerequisite. */
   readonly upstreamBlockedTaskCount: number;
+  /** Set once the sprint has a pull request, so no surface asks for a second one. */
+  readonly pullRequestUrl?: string;
   /** Pre-resolved + existence-checked by the caller. Empty / omitted ⇒ no post-mortem block. */
   readonly forensics?: readonly ForensicPath[];
 }
@@ -143,6 +145,9 @@ const blockedTaskRow = (input: NextStepsInput, sprintIsDone = false): readonly N
         },
       ];
 
+const createPrRow = (input: NextStepsInput): readonly NextStep[] =>
+  input.pullRequestUrl === undefined ? [flowStep('create-pr', 'Create PR', 'open a pull request')] : [];
+
 /** Rows for a loaded sprint, keyed on its lifecycle status. */
 const sprintRows = (status: SprintStatus, input: NextStepsInput): readonly NextStep[] => {
   switch (status) {
@@ -176,18 +181,28 @@ const sprintRows = (status: SprintStatus, input: NextStepsInput): readonly NextS
           ];
     }
     case 'review':
-      // Three status rows on purpose: all three flows are visible at `review` and all are
-      // legitimate. Review leads so the pipeline stage and the first flow row agree.
+      // Every flow visible at `review` that still has something to do. Review leads so the pipeline stage and the first flow row agree.
       return [
         ...blockedTaskRow(input),
         flowStep('review', 'Review', 'ask for changes, or accept the work'),
-        flowStep('create-pr', 'Create PR', 'open a pull request'),
+        ...createPrRow(input),
         flowStep('close-sprint', 'Close sprint', 'mark the sprint done'),
       ];
     case 'done':
       // A closed sprint with blocked tasks is not "nothing left" — the confirm-and-proceed close-sprint gate lets a
       // sprint close with blocked work still in it.
-      return [...blockedTaskRow(input, true), flowStep('create-pr', 'Create PR', 'open a pull request')];
+      return [
+        ...blockedTaskRow(input, true),
+        ...(input.pullRequestUrl === undefined
+          ? createPrRow(input)
+          : [
+              {
+                action: 'create-sprint' as const,
+                label: 'create a new sprint',
+                detail: 'this one already has its pull request',
+              },
+            ]),
+      ];
   }
 };
 
@@ -221,5 +236,6 @@ export const nextStepsInputFromSnapshot = (
     resumableTaskCount,
     blockedTaskCount,
     upstreamBlockedTaskCount,
+    ...(snapshot.pullRequestUrl !== undefined ? { pullRequestUrl: snapshot.pullRequestUrl } : {}),
   };
 };

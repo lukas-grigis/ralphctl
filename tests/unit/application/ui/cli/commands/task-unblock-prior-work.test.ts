@@ -35,9 +35,13 @@ describe('ralphctl task unblock --prior-work', () => {
 
   const taskRepo = () => createFsTaskRepository({ root: cli.paths.dataRoot });
 
-  /** Seed project + sprint + one blocked task; optionally stash a one-file rejected diff under its key. */
+  /** Seed project + sprint + one blocked task; optionally stash one-file earlier work under its key. */
   const seed = async (
-    opts: { cause?: 'budget-exhausted' | 'generator-self-block'; stash?: boolean; repoPath?: string } = {}
+    opts: {
+      cause?: 'budget-exhausted' | 'generator-self-block' | 'commit-rejected';
+      stash?: boolean;
+      repoPath?: string;
+    } = {}
   ) => {
     const project = makeProject({
       repositories: [makeRepository({ path: opts.repoPath ?? repo.path })],
@@ -73,7 +77,7 @@ describe('ralphctl task unblock --prior-work', () => {
     expect(r.stdout).toBe(
       [
         `unblocked task 'Add retry' (${String(task.id)})`,
-        `rejected diff in git stash: ${message} — 1 file +1 -0`,
+        `earlier work in git stash: ${message} — 1 file +1 -0`,
         'next attempt: starts fresh (default after an attempt-budget block); the diff stays in the stash',
         `      to continue from it instead: ralphctl task unblock --sprint ${String(sprint.id)} ${String(task.id)} --prior-work continue`,
         '',
@@ -88,10 +92,17 @@ describe('ralphctl task unblock --prior-work', () => {
     const r = await runCliCaptured(cli, ['task', 'unblock', '--sprint', String(sprint.id), String(task.id)]);
 
     expect(r.stdout).toContain(
-      'next attempt: continues from the rejected diff (default after a self-block); it is restored before the first AI turn'
+      'next attempt: continues from the earlier work (default after a self-block); it is restored before the first AI turn'
     );
     expect(r.stdout).toContain(`--prior-work fresh`);
     expect((await stored(sprint.id)).quarantinedDiff?.nextAttempt).toBe('continue');
+  });
+
+  it('defaults to continue after a commit hook refusal, and names it', async () => {
+    const { sprint, task } = await seed({ cause: 'commit-rejected' });
+    const r = await runCliCaptured(cli, ['task', 'unblock', '--sprint', String(sprint.id), String(task.id)]);
+
+    expect(r.stdout).toContain('continues from the earlier work (default after a commit hook refusal)');
   });
 
   it('an explicit flag overrides the default and prints no alternative hint', async () => {
@@ -109,8 +120,8 @@ describe('ralphctl task unblock --prior-work', () => {
     expect(r.stdout).toBe(
       [
         `unblocked task 'Add retry' (${String(task.id)})`,
-        `rejected diff in git stash: ${message} — 1 file +1 -0`,
-        'next attempt: continues from the rejected diff (--prior-work continue); it is restored before the first AI turn',
+        `earlier work in git stash: ${message} — 1 file +1 -0`,
+        'next attempt: continues from the earlier work (--prior-work continue); it is restored before the first AI turn',
         '',
       ].join('\n')
     );
@@ -147,7 +158,7 @@ describe('ralphctl task unblock --prior-work', () => {
 
     expect(r.exitCode).toBe(0);
     expect(r.stderr).toContain(
-      'note: no rejected diff in git stash for this task — --prior-work has nothing to apply to'
+      'note: no earlier work in git stash for this task — --prior-work has nothing to apply to'
     );
     expect((await stored(sprint.id)).status).toBe('todo');
   });
@@ -164,7 +175,7 @@ describe('ralphctl task unblock --prior-work', () => {
 
       expect(r.exitCode).toBe(0);
       expect(r.stderr).toMatch(
-        /note: couldn't read git stash \(.+\); a rejected diff there would be restored on the next attempt\n/
+        /note: couldn't read git stash \(.+\); earlier work there would be restored on the next attempt\n/
       );
       expect((await stored(sprint.id)).status).toBe('todo');
     });
@@ -199,7 +210,7 @@ describe('ralphctl task unblock --prior-work', () => {
       'continue',
     ]);
 
-    expect(r.stdout).toContain('next attempt: continues from the rejected diff (was: starts fresh)');
+    expect(r.stdout).toContain('next attempt: continues from the earlier work (was: starts fresh)');
     expect((await stored(sprint.id)).quarantinedDiff?.nextAttempt).toBe('continue');
   });
 
@@ -213,6 +224,6 @@ describe('ralphctl task unblock --prior-work', () => {
 
     await runCliCaptured(cli, ['task', 'unblock', '--sprint', String(sprint.id), String(task.id)]);
     const todoList = await runCliCaptured(cli, ['task', 'list', '--sprint', String(sprint.id)]);
-    expect(todoList.stdout).toContain('       next attempt: starts fresh — rejected diff stays in git stash');
+    expect(todoList.stdout).toContain('       next attempt: starts fresh — earlier work stays in git stash');
   });
 });

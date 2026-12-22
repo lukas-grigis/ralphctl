@@ -122,6 +122,7 @@ interface PriorWorkPlan {
 
 const CAUSE_PHRASE: Partial<Record<BlockCause, string>> = {
   'budget-exhausted': 'an attempt-budget block',
+  'commit-rejected': 'a commit hook refusal',
   'generator-self-block': 'a self-block',
   'operator-cancelled': 'an operator cancel',
   'post-verify-regression': 'a post-verify regression',
@@ -161,14 +162,14 @@ const planPriorWork = async (
 };
 
 const STARTS_FRESH = 'starts fresh';
-const CONTINUES = 'continues from the rejected diff';
+const CONTINUES = 'continues from the earlier work';
 
 const describeChoice = (fact: QuarantinedDiff | undefined): string =>
   fact?.nextAttempt === 'fresh'
     ? STARTS_FRESH
     : fact?.nextAttempt === 'continue'
       ? CONTINUES
-      : 'restores the rejected diff (no choice recorded)';
+      : 'restores the earlier work (no choice recorded)';
 
 const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
@@ -242,20 +243,18 @@ const writePriorWorkReport = (
     process.stderr.write(
       flag !== undefined
         ? `note: couldn't read git stash (${probe.error}) — recorded --prior-work ${flag} anyway\n`
-        : `note: couldn't read git stash (${probe.error}); a rejected diff there would be restored on the next attempt\n`
+        : `note: couldn't read git stash (${probe.error}); earlier work there would be restored on the next attempt\n`
     );
     return;
   }
   if (probe.kind === 'none') {
     if (flag !== undefined) {
-      process.stderr.write(
-        'note: no rejected diff in git stash for this task — --prior-work has nothing to apply to\n'
-      );
+      process.stderr.write('note: no earlier work in git stash for this task — --prior-work has nothing to apply to\n');
     }
     return;
   }
   const choice = plan.decision?.choice ?? 'fresh';
-  process.stdout.write(`rejected diff in git stash: ${probe.stashMessage} — ${formatDiffStat(probe.stat)}\n`);
+  process.stdout.write(`earlier work in git stash: ${probe.stashMessage} — ${formatDiffStat(probe.stat)}\n`);
   if (before.status === 'todo') {
     const now = choice === 'fresh' ? STARTS_FRESH : CONTINUES;
     process.stdout.write(`next attempt: ${now} (was: ${describeChoice(before.quarantinedDiff)})\n`);
@@ -303,7 +302,7 @@ export const registerTaskCommand = (program: Command): void => {
     .addOption(
       new Option(
         '--prior-work <choice>',
-        'what the next attempt does with its quarantined rejected diff (default depends on why it stopped)'
+        'what the next attempt does with its earlier work in git stash (default depends on why it stopped)'
       ).choices(['continue', 'fresh'])
     )
     .action(unblockTaskAction);
@@ -318,10 +317,10 @@ const formatTaskLine = (t: Task, sprintRef: string): string => {
   if (t.status === 'todo' && fact !== undefined) {
     const next =
       fact.nextAttempt === 'fresh'
-        ? 'starts fresh — rejected diff stays in git stash'
+        ? 'starts fresh — earlier work stays in git stash'
         : fact.nextAttempt === 'continue'
-          ? 'continues from the rejected diff'
-          : 'restores the rejected diff in git stash (no choice recorded)';
+          ? 'continues from the earlier work'
+          : 'restores the earlier work in git stash (no choice recorded)';
     return `${head}\n       next attempt: ${next}`;
   }
   if (t.status !== 'blocked') return head;

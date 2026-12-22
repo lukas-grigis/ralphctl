@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { titleSubject } from '@src/application/ui/shared/flow-title.ts';
+import { flowIdToTitle, titleSubject } from '@src/application/ui/shared/flow-title.ts';
+
+describe('flowIdToTitle', () => {
+  it.each([
+    ['implement', 'Implement'],
+    ['create-sprint', 'Create sprint'],
+    ['detect-scripts', 'Detect scripts'],
+    ['create-pr', 'Create PR'],
+    ['a-flow-nobody-named', 'a-flow-nobody-named'],
+  ])('names %s "%s"', (flowId, title) => {
+    expect(flowIdToTitle(flowId)).toBe(title);
+  });
+});
 
 describe('titleSubject', () => {
   it('drops the flow-name prefix the section stamp already shows', () => {
@@ -8,8 +20,8 @@ describe('titleSubject', () => {
     );
   });
 
-  it('matches the prefix case-insensitively (launchers write "Create sprint", the stamp says "Create Sprint")', () => {
-    expect(titleSubject('create-sprint', 'Create sprint — Mainline')).toBe('Mainline');
+  it('matches the prefix case-insensitively', () => {
+    expect(titleSubject('create-sprint', 'Create Sprint — Mainline')).toBe('Mainline');
   });
 
   it('keeps a title that does not start with the flow name', () => {

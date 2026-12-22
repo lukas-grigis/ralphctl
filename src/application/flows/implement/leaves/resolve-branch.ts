@@ -13,8 +13,10 @@ import {
   branchNameProblem,
   DETACHED_HEAD,
   generateBranchName,
+  isBaseBranch,
   isValidBranchName,
 } from '@src/integration/io/branch-name.ts';
+import { readCachedDefaultBranch } from '@src/integration/scm/remote-default-branch.ts';
 import type { Choice, InteractivePrompt } from '@src/business/interactive/prompt.ts';
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
@@ -82,28 +84,52 @@ interface ResolveBranchOutput {
 
 type Strategy = 'new' | 'stay' | 'custom';
 
-const askCustomName = async (interactive: InteractivePrompt): Promise<Result<string, DomainError>> => {
+interface RepoBranches {
+  /** The distinct branches checked out across the repos; one git cannot name is left out. */
+  readonly checkedOut: readonly string[];
+  /** The checked-out branches no pull request can start from, each judged in its own repo. */
+  readonly checkedOutBases: readonly string[];
+  readonly isBaseAnywhere: (name: string) => boolean;
+}
+
+/** Local reads only: Create PR asks the remote before it pushes, and Implement has to work offline. */
+const readRepoBranches = async (gitRunner: GitRunner, cwds: readonly AbsolutePath[]): Promise<RepoBranches> => {
+  const checkedOut = new Set<string>();
+  const checkedOutBases = new Set<string>();
+  const defaults: Array<string | undefined> = [undefined];
+  for (const cwd of cwds) {
+    const remoteDefault = await readCachedDefaultBranch(gitRunner, cwd);
+    defaults.push(remoteDefault);
+    const current = await gitGetCurrentBranch(gitRunner, cwd);
+    if (!current.ok) continue;
+    checkedOut.add(current.value);
+    if (isBaseBranch(current.value, remoteDefault)) checkedOutBases.add(current.value);
+  }
+  return {
+    checkedOut: [...checkedOut],
+    checkedOutBases: [...checkedOutBases],
+    isBaseAnywhere: (name) => defaults.some((remoteDefault) => isBaseBranch(name, remoteDefault)),
+  };
+};
+
+const typedNameProblem = (name: string, repos: RepoBranches): string | undefined =>
+  branchNameProblem(name) ??
+  (repos.isBaseAnywhere(name)
+    ? `${name} is a base branch, so no pull request could start from it. Pick another name.`
+    : undefined);
+
+const askCustomName = async (
+  interactive: InteractivePrompt,
+  repos: RepoBranches
+): Promise<Result<string, DomainError>> => {
   // `validate` holds the prompt with the reason on screen, so a bad name never ends the run.
-  const answer = await interactive.askText('Branch name', { validate: (raw) => branchNameProblem(raw.trim()) });
+  const answer = await interactive.askText('Branch name', { validate: (raw) => typedNameProblem(raw.trim(), repos) });
   // A cancel arrives here as an AbortError; pass it on unchanged so the run ends as cancelled, not failed.
   if (!answer.ok) return Result.error(answer.error);
   return Result.ok(answer.value);
 };
 
-/** Create PR targets `main` unless told otherwise; `master` is the same branch in older repositories. */
-const isBaseBranch = (name: string): boolean => name === 'main' || name === 'master';
-
-/** The distinct branches checked out across the repos; one git cannot name is left out. */
-const currentBranches = async (gitRunner: GitRunner, cwds: readonly AbsolutePath[]): Promise<readonly string[]> => {
-  const names = new Set<string>();
-  for (const cwd of cwds) {
-    const current = await gitGetCurrentBranch(gitRunner, cwd);
-    if (current.ok) names.add(current.value);
-  }
-  return [...names];
-};
-
-const stayChoice = (branches: readonly string[]): Choice<Strategy> => {
+const stayChoice = ({ checkedOut: branches, checkedOutBases }: RepoBranches): Choice<Strategy> => {
   const [only] = branches;
   if (branches.length === 1 && only === DETACHED_HEAD) {
     return {
@@ -112,7 +138,7 @@ const stayChoice = (branches: readonly string[]): Choice<Strategy> => {
       description: 'no branch is checked out, so no pull request is possible',
     };
   }
-  const base = branches.find(isBaseBranch);
+  const [base] = checkedOutBases;
   const single = branches.length === 1;
   const where = branches.length > 1 ? `commits land on ${branches.join(' and ')}` : 'commits land there';
   const noPr = base === undefined ? '' : `, and no pull request is possible${single ? '' : ` from ${base}`}`;
@@ -129,10 +155,11 @@ const resolveFirstRun = async (
   cwds: readonly AbsolutePath[]
 ): Promise<Result<string, DomainError>> => {
   const generated = generateBranchName(String(sprint.slug), String(sprint.id));
+  const repos = await readRepoBranches(deps.gitRunner, cwds);
   // The first option is the preselected one.
   const choice = await deps.interactive.askChoice<Strategy>('Where should the work go?', [
     { label: `New branch ${generated} (recommended)`, value: 'new' },
-    stayChoice(await currentBranches(deps.gitRunner, cwds)),
+    stayChoice(repos),
     { label: 'Type a branch name', value: 'custom' },
   ]);
   // A cancel arrives here as an AbortError; pass it on unchanged so the run ends as cancelled, not failed.
@@ -143,7 +170,7 @@ const resolveFirstRun = async (
     case 'stay':
       return Result.ok('');
     case 'custom':
-      return askCustomName(deps.interactive);
+      return askCustomName(deps.interactive, repos);
   }
 };
 

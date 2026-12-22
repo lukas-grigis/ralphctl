@@ -41,10 +41,13 @@ const notesFor = (sprint: Sprint, tasks: readonly Task[], blocked: number): read
   ];
 };
 
-export const sprintNextSteps = (sprint: Sprint, tasks: readonly Task[]): SprintNextSteps => {
+export const sprintNextSteps = (sprint: Sprint, tasks: readonly Task[], pullRequestUrl?: string): SprintNextSteps => {
   const { blockedTaskCount, upstreamBlockedTaskCount } = computeTaskHealthCounts(tasks);
-  const { steps } = buildNextSteps(nextStepsInputFromSnapshot(snapshotFromLoadedSprint({ sprint, tasks })));
+  const { steps } = buildNextSteps(
+    nextStepsInputFromSnapshot(snapshotFromLoadedSprint({ sprint, tasks, pullRequestUrl }))
+  );
   const here = (step: NextStep): NextStep => {
+    if (step.action === 'create-sprint') return { label: step.label, detail: 'press h for Home, then +' };
     // `open-sprint` sends Home's reader to this very screen.
     if (step.action !== 'open-sprint') return step;
     if (blockedTaskCount === 0) return { label: 'check the tasks below', detail: 'no task is left to run' };
@@ -57,12 +60,14 @@ export const sprintNextSteps = (sprint: Sprint, tasks: readonly Task[]): SprintN
 export const NextStepCard = ({
   sprint,
   tasks,
+  pullRequestUrl,
 }: {
   readonly sprint: Sprint;
   readonly tasks: readonly Task[];
+  readonly pullRequestUrl?: string | undefined;
 }): React.JSX.Element => {
   const gap = useShortTerminal() ? 0 : spacing.section;
-  const { steps, notes } = sprintNextSteps(sprint, tasks);
+  const { steps, notes } = sprintNextSteps(sprint, tasks, pullRequestUrl);
   const blocked = tasks.some((t) => t.status === 'blocked');
   const launchable = steps.some((s) => s.flow !== undefined);
   return (

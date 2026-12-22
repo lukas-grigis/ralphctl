@@ -104,7 +104,7 @@ describe('TasksPanel prior-work notice', () => {
         {
           tone: 'dim' as const,
           icon: 'i',
-          text: 'rejected diff kept in git stash · 5 files +142 -38 · u decides what the next attempt does',
+          text: 'earlier work kept in git stash · 5 files +142 -38 · u decides what the next attempt does',
         },
       ],
     ]);
@@ -114,10 +114,10 @@ describe('TasksPanel prior-work notice', () => {
     const lines = (r.lastFrame() ?? '').split('\n');
     r.unmount();
     const reason = lines.findIndex((l) => l.includes('attempt budget exhausted'));
-    const notice = lines.findIndex((l) => l.includes('rejected diff kept in git stash'));
+    const notice = lines.findIndex((l) => l.includes('earlier work kept in git stash'));
     expect(reason).toBeGreaterThanOrEqual(0);
     expect(notice).toBeGreaterThan(reason);
     expect(lines[notice]).toContain('u decides what the next attempt does');
-    expect(lines[reason]).not.toContain('rejected diff');
+    expect(lines[reason]).not.toContain('earlier work');
   });
 });

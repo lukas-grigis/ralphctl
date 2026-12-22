@@ -67,6 +67,17 @@ describe('task.schema — quarantinedDiff + priorWork', () => {
     expect(parsed).toEqual(original);
   });
 
+  it('round-trips the exact stash entry, and reads anything else there as absent', () => {
+    const entry = 'a'.repeat(40);
+    const original: TodoTask = { ...makeTodoTask(), quarantinedDiff: { stashMessage: MSG, entry } };
+    expect(unwrap(fromJsonTask(onDisk(original))).quarantinedDiff).toStrictEqual({ stashMessage: MSG, entry });
+    for (const bad of ['stash@{0}', '', 7, null]) {
+      const row = { ...onDisk(original), quarantinedDiff: { stashMessage: MSG, entry: bad } };
+      expect(unwrap(fromJsonTask(row)).quarantinedDiff?.entry).toBeUndefined();
+      expect(unwrap(fromJsonTask(row)).quarantinedDiff?.stashMessage).toBe(MSG);
+    }
+  });
+
   it('parses a legacy row with neither field unchanged', () => {
     const legacy = onDisk(makeTodoTask({ name: 'legacy' }));
     const parsed = unwrap(fromJsonTask(legacy));

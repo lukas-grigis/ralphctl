@@ -51,3 +51,10 @@ export const generateBranchName = (sprintSlug: string, sprintId: string): string
 
 /** What `git rev-parse --abbrev-ref HEAD` prints when no branch is checked out. */
 export const DETACHED_HEAD = 'HEAD';
+
+/**
+ * True for a branch no pull request can start from: `main`, `master`, or the remote's default branch.
+ * Both names count even when the default is another one, because they are trunks by convention.
+ */
+export const isBaseBranch = (name: string, remoteDefault?: string): boolean =>
+  name === 'main' || name === 'master' || name === remoteDefault;

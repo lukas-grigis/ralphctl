@@ -9,10 +9,14 @@ import type { Project } from '@src/domain/entity/project.ts';
 import { createRepository } from '@src/domain/entity/repository.ts';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { ConflictError } from '@src/domain/value/error/conflict-error.ts';
+import { toKebabCase } from '@src/domain/value/kebab-case.ts';
 import { Slug } from '@src/domain/value/slug.ts';
 
-/** Every answer the wizard collects — the confirm step's payload. */
-interface Draft {
+/**
+ * Every answer, submitted or not: each step carries the whole draft, so going back never loses one.
+ * A blank slug follows the name and a blank repo name follows the folder.
+ */
+export interface Draft {
   readonly name: string;
   readonly slug: string;
   readonly description: string;
@@ -21,97 +25,55 @@ interface Draft {
   readonly isGitRepo: boolean;
 }
 
-/** `prefill` holds answers from a later step the user stepped back from, used as prompt defaults. */
-interface Prefill {
-  readonly prefill?: Draft;
+const DETAIL_STEPS = ['name', 'slug', 'description', 'repo-path', 'repo-name', 'confirm'] as const;
+type DetailKind = (typeof DETAIL_STEPS)[number];
+
+export interface DetailStep {
+  readonly kind: DetailKind;
+  readonly draft: Draft;
 }
 
 export type Step =
   | { readonly kind: 'detecting' }
   | { readonly kind: 'pick-folder' }
-  | { readonly kind: 'offer'; readonly repoPath: string; readonly isGitRepo: boolean }
-  | ({ readonly kind: 'name' } & Prefill)
-  | ({ readonly kind: 'slug'; readonly name: string } & Prefill)
-  | ({ readonly kind: 'description'; readonly name: string; readonly slug: string } & Prefill)
-  | ({
-      readonly kind: 'repo-path';
-      readonly name: string;
-      readonly slug: string;
-      readonly description: string;
-    } & Prefill)
-  | ({
-      readonly kind: 'repo-name';
-      readonly name: string;
-      readonly slug: string;
-      readonly description: string;
-      readonly repoPath: string;
-    } & Prefill)
-  | ({ readonly kind: 'confirm' } & Draft)
+  /** `kept` holds the details typed before the user came back here; "Change name and details" resumes them. */
+  | { readonly kind: 'offer'; readonly repoPath: string; readonly isGitRepo: boolean; readonly kept?: Draft }
+  | DetailStep
   | { readonly kind: 'saving' }
   | { readonly kind: 'error'; readonly message: string; readonly back: Step };
 
-export type ConfirmStep = Extract<Step, { kind: 'confirm' }>;
-
-export const carry = (prefill: Draft | undefined): Prefill => (prefill !== undefined ? { prefill } : {});
-
-const draftOf = (s: ConfirmStep): Draft => ({
-  name: s.name,
-  slug: s.slug,
-  description: s.description,
-  repoPath: s.repoPath,
-  repoName: s.repoName,
-  isGitRepo: s.isGitRepo,
-});
-
-/**
- * Previous step for the current one. Used as the `esc` target so the user can fix a typo
- * without starting the wizard over. Returns `undefined` on the first step (esc cancels the
- * wizard entirely) and while saving.
- */
+/** What `esc` returns to with everything in `step` kept, or `undefined` where `esc` leaves the wizard. */
 export const backStep = (step: Step): Step | undefined => {
   switch (step.kind) {
     case 'detecting':
     case 'pick-folder':
     case 'offer':
-      return undefined;
-    case 'name':
-      return step.prefill && offerFor(step.prefill);
-    case 'slug':
-      // A new name re-derives the slug default, so the kept slug stops here.
-      return { kind: 'name', ...carry(step.prefill && { ...step.prefill, name: step.name, slug: '' }) };
-    case 'description':
-      return { kind: 'slug', name: step.name, ...carry(step.prefill) };
-    case 'repo-path':
-      return { kind: 'description', name: step.name, slug: step.slug, ...carry(step.prefill) };
-    case 'repo-name':
-      return {
-        kind: 'repo-path',
-        name: step.name,
-        slug: step.slug,
-        description: step.description,
-        ...carry(step.prefill),
-      };
-    case 'confirm':
-      return {
-        kind: 'repo-name',
-        name: step.name,
-        slug: step.slug,
-        description: step.description,
-        repoPath: step.repoPath,
-        prefill: draftOf(step),
-      };
     case 'saving':
       return undefined;
     case 'error':
       return step.back;
+    default: {
+      const { kind, draft } = step;
+      const previous = DETAIL_STEPS[DETAIL_STEPS.indexOf(kind) - 1];
+      return previous === undefined
+        ? { kind: 'offer', repoPath: draft.repoPath, isGitRepo: draft.isGitRepo, kept: draft }
+        : { kind: previous, draft };
+    }
   }
 };
 
-/** Back from the details walk to the one-key offer; the folder was already checked on the way in. */
-const offerFor = ({ repoPath, isGitRepo }: Pick<Draft, 'repoPath' | 'isGitRepo'>): Step => ({
-  kind: 'offer',
+/** A slug equal to the default is stored blank, so it keeps following the name. */
+export const withSlug = (draft: Draft, value: string): Draft => ({
+  ...draft,
+  slug: value.trim() === toKebabCase(draft.name) ? '' : value,
+});
+
+/** A repo name only applies to the folder it was typed for. */
+export const withRepoPath = (draft: Draft, repoPath: string, isGitRepo: boolean): Draft => ({
+  ...draft,
   repoPath,
   isGitRepo,
+  repoName: repoPath === draft.repoPath ? draft.repoName : '',
 });
 
 type ErrorStep = Extract<Step, { kind: 'error' }>;
@@ -119,17 +81,16 @@ type ErrorStep = Extract<Step, { kind: 'error' }>;
 /** Validates the confirmed answers and persists them; a failure names the step esc returns to. */
 export const saveProject = async (
   deps: Pick<AppDeps, 'projectRepo' | 'logger'>,
-  s: ConfirmStep
+  s: Draft
 ): Promise<{ readonly kind: 'saved'; readonly project: Project } | ErrorStep> => {
-  const prefill = draftOf(s);
-  const atSlug: Step = { kind: 'slug', name: s.name, prefill };
+  const backTo = (kind: DetailKind): Step => ({ kind, draft: s });
 
   const pathResult = AbsolutePath.parse(expandHome(s.repoPath.trim()));
   if (!pathResult.ok) {
     return {
       kind: 'error',
       message: `repo path: ${pathResult.error.message}`,
-      back: { kind: 'repo-path', name: s.name, slug: s.slug, description: s.description, prefill },
+      back: backTo('repo-path'),
     };
   }
 
@@ -142,20 +103,13 @@ export const saveProject = async (
     return {
       kind: 'error',
       message: `repo: ${repoResult.error.message}`,
-      back: {
-        kind: 'repo-name',
-        name: s.name,
-        slug: s.slug,
-        description: s.description,
-        repoPath: s.repoPath,
-        prefill,
-      },
+      back: backTo('repo-name'),
     };
   }
 
   const slugInput = s.slug.trim().length > 0 ? Slug.parse(s.slug.trim()) : undefined;
   if (slugInput !== undefined && !slugInput.ok) {
-    return { kind: 'error', message: `slug: ${slugInput.error.message}`, back: atSlug };
+    return { kind: 'error', message: `slug: ${slugInput.error.message}`, back: backTo('slug') };
   }
 
   const projectResult = await createProjectUseCase({
@@ -172,7 +126,7 @@ export const saveProject = async (
     const error = projectResult.error;
     const slugTaken = error instanceof ConflictError && error.field === 'slug';
     // A failure tied to no single answer (storage) returns to confirm, so a retry is one key.
-    return { kind: 'error', message: error.message, back: slugTaken ? atSlug : s };
+    return { kind: 'error', message: error.message, back: backTo(slugTaken ? 'slug' : 'confirm') };
   }
   return { kind: 'saved', project: projectResult.value };
 };
@@ -187,5 +141,5 @@ export const draftFromFolder = (repoPath: string, isGitRepo: boolean): Draft => 
 export const firstStep = async (projectRepo: Pick<AppDeps['projectRepo'], 'list'>): Promise<Step> => {
   const [root, projects] = await Promise.all([findGitRoot(process.cwd()), projectRepo.list()]);
   const taken = projects.ok && projects.value.some((p) => p.repositories.some((r) => String(r.path) === root));
-  return root === undefined || taken ? { kind: 'pick-folder' } : offerFor({ repoPath: root, isGitRepo: true });
+  return root === undefined || taken ? { kind: 'pick-folder' } : { kind: 'offer', repoPath: root, isGitRepo: true };
 };

@@ -276,7 +276,9 @@ describe('renderRetryFeedbackSection', () => {
   it('wraps the trimmed feedback in a tag with its framing preface when provided', () => {
     const out = renderRetryFeedbackSection('  Command: pnpm test\nExit 1  ');
     expect(out.startsWith('<retry_feedback>\n')).toBe(true);
-    expect(out).toContain('post-task verify failed');
+    // The body names the cause; the headline must hold for a refused commit as well as a failed verify.
+    expect(out).toContain('A previous attempt ended with the problem below');
+    expect(out).not.toMatch(/verify|regression/);
     expect(out).toContain('Command: pnpm test\nExit 1\n</retry_feedback>');
   });
 
@@ -511,7 +513,7 @@ describe('buildImplementPrompt — end-to-end against the real template', () => 
     });
     expect(withRestored.ok).toBe(true);
     if (!withRestored.ok) return;
-    expect(withRestored.value).toContain('<restored_work>\nAn earlier attempt at this task was rejected');
+    expect(withRestored.value).toContain('<restored_work>\nAn earlier attempt at this task ended before');
     expect(withRestored.value).toContain('3 files, +10 -2 lines');
     expect(withRestored.value).toContain('off by one');
 
@@ -526,6 +528,12 @@ describe('buildImplementPrompt — end-to-end against the real template', () => 
     const template = (await fs.readFile(TEMPLATE_PATH, 'utf8')).replace(/\s+/g, ' ');
     expect(template).toContain('the reproduction test named in `<reproduction>`');
     expect(template).toContain('`<prior_critique>`, `<retry_feedback>`, `<prior_attempts>` or `<restored_work>`');
+    expect(template).toContain("a `<retry_feedback>` or `<prior_attempts>` saying an attempt's changes were set aside");
+  });
+
+  it('puts the retry problem first without calling it a regression', async () => {
+    const template = (await fs.readFile(TEMPLATE_PATH, 'utf8')).replace(/\s+/g, ' ');
+    expect(template).toContain('the problem in `<retry_feedback>` first, then the `<prior_critique>` dimensions');
   });
 
   it('renders prior attempts when priorAttempts is provided', async () => {

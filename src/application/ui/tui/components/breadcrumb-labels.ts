@@ -1,6 +1,5 @@
-/** Display names for the breadcrumb: one per view, and the flow's own name for a run. */
+/** Display names for the breadcrumb, one per view; a run shows its flow's own title instead. */
 
-import { flowIdToTitle } from '@src/application/ui/shared/flow-title.ts';
 import type { ViewId } from '@src/application/ui/tui/views/view-registry.tsx';
 
 /** Typed over every view id, so a new view does not compile until it has a label. */
@@ -27,7 +26,3 @@ export const ROUTE_LABELS: Readonly<Record<ViewId, string>> = {
   'pick-project': 'Pick project',
   'pick-sprint': 'Pick sprint',
 };
-
-/** The flow's name in sentence case, like every other screen title; acronyms keep their capitals. */
-export const runLabel = (flowId: string): string =>
-  flowIdToTitle(flowId).replace(/ [A-Z](?=[a-z])/g, (m) => m.toLowerCase());

@@ -140,13 +140,13 @@ const Body = ({
   ticketsEditable,
   isCurrent,
 }: BodyProps): React.JSX.Element => {
-  const { sprint, tasks } = bundle;
+  const { sprint, tasks, pullRequestUrl } = bundle;
   return (
     <Box flexDirection="column">
       <SprintHeader sprint={sprint} tasks={tasks} isCurrent={isCurrent} />
       {(sprint.status === 'review' || sprint.status === 'done') && <OutcomeReportCard sprint={sprint} tasks={tasks} />}
       {/* Right above the list: on a short terminal the page follows the focused card, and only its neighbour stays visible. */}
-      <NextStepCard sprint={sprint} tasks={tasks} />
+      <NextStepCard sprint={sprint} tasks={tasks} pullRequestUrl={pullRequestUrl} />
       <TicketsSection
         sprint={sprint}
         tasks={tasks}

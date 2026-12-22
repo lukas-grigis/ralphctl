@@ -26,7 +26,11 @@ import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx
 import { useLaunchCreateSprint } from '@src/application/ui/tui/runtime/use-launch-create-sprint.ts';
 import { StateCard } from '@src/application/ui/tui/views/home-internals/state-card.tsx';
 import type { LiveRun } from '@src/application/ui/tui/views/home-internals/next-step-items.ts';
-import { buildNextSteps, nextStepsInputFromSnapshot } from '@src/application/ui/shared/next-steps.ts';
+import {
+  buildNextSteps,
+  nextStepsInputFromSnapshot,
+  type NextStepAction,
+} from '@src/application/ui/shared/next-steps.ts';
 import { useSuppressGlobalHints, useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { buildMenuItems, type WaitingRun } from '@src/application/ui/tui/views/home-internals/menu-items.ts';
 import { useSessions } from '@src/application/ui/tui/runtime/sessions-context.tsx';
@@ -34,6 +38,7 @@ import { useAwaitingSessions } from '@src/application/ui/tui/runtime/use-awaitin
 import { useInterrupted } from '@src/application/ui/tui/views/home-internals/use-interrupted.ts';
 import { useResumeLaunch } from '@src/application/ui/tui/views/home-internals/use-resume-launch.ts';
 import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
+import type { LiveSprintOwner } from '@src/business/runs/find-live-sprint-owner.ts';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
 
 type SelectionApi = ReturnType<typeof useSelection>;
@@ -165,6 +170,25 @@ const HOME_INERT_KEYS = ['esc', 'h'] as const;
 /** Minute-level age labels need only a slow refresh. */
 const HOME_CLOCK_TICK_MS = 30_000;
 
+/** `open-sprint` is always about stuck work, so the sprint opens on it. */
+const openStep = (
+  router: ReturnType<typeof useRouter>,
+  action: Exclude<NextStepAction, 'create-sprint'>,
+  sprint: Sprint | undefined
+): void => {
+  switch (action) {
+    case 'open-sprint':
+      if (sprint !== undefined)
+        router.push({ id: 'sprint-detail', props: { sprintId: sprint.id, focusBlocked: true } });
+      return;
+    case 'add-ticket':
+      if (sprint !== undefined) router.push({ id: action, props: { sprintId: sprint.id } });
+      return;
+    default:
+      router.push({ id: action });
+  }
+};
+
 /** Builds the action-menu rows via {@link buildMenuItems}, wiring each callback to the router /
  *  selection / create-sprint launcher. Isolated so the orchestrator's dependency array doesn't
  *  double as inline callback wiring. */
@@ -199,6 +223,7 @@ const useHomeMenuItems = ({
         hasProject,
         steps: snapshot === undefined ? [] : buildNextSteps(nextStepsInputFromSnapshot(snapshot)).steps,
         liveRuns,
+        ownedElsewhere: interrupted.owner !== undefined,
         loading: snapshotLoading,
         currentSprint,
         recentSprints,
@@ -212,13 +237,8 @@ const useHomeMenuItems = ({
         onResumeImplement: resumeImplement,
         onLaunchFlow: launchFlow,
         onAction: (action): void => {
-          if (action === 'create-sprint') {
-            void launchCreateSprint();
-            return;
-          }
-          const id = action === 'open-sprint' ? 'sprint-detail' : action;
-          if (id !== 'sprint-detail' && id !== 'add-ticket') router.push({ id });
-          else if (currentSprint !== undefined) router.push({ id, props: { sprintId: currentSprint.id } });
+          if (action === 'create-sprint') void launchCreateSprint();
+          else openStep(router, action, currentSprint);
         },
         onOpenRun: (sessionId) => router.push({ id: 'execute', props: { sessionId } }),
         onPushHome: (id) => router.push({ id }),
@@ -275,6 +295,17 @@ const HomeFeedbackLines = ({
   </>
 );
 
+/** Stands in for the Implement step: starting it here would only wait for the other process's lock and fail. */
+const OwnerLine = ({ owner }: { readonly owner: LiveSprintOwner | undefined }): React.JSX.Element | null =>
+  owner === undefined ? null : (
+    <Box paddingX={spacing.indent} marginTop={spacing.section}>
+      <Text color={inkColors.info}>
+        {glyphs.infoGlyph} Another ralphctl (pid {String(owner.pid)}) is working on this sprint. You can start Implement
+        here once it stops.
+      </Text>
+    </Box>
+  );
+
 /** Running sessions parked on a prompt, oldest first. */
 const useWaitingRuns = (): readonly WaitingRun[] => {
   const sessions = useSessions();
@@ -300,14 +331,19 @@ const useAttention = (
 ): {
   readonly waitingRuns: readonly WaitingRun[];
   readonly interrupted: ReturnType<typeof useInterrupted>;
-  readonly launch: (flowId: string) => Promise<boolean>;
+  readonly launchFlow: (flowId: string) => void;
   readonly resumeImplement: () => void;
+  /** Changes when the first thing to do changes. */
+  readonly attentionKey: string;
   readonly launchError: string | undefined;
 } => {
   const waitingRuns = useWaitingRuns();
-  const interrupted = useInterrupted(snapshot);
+  const interrupted = useInterrupted(snapshot, reload);
   const { launch, resume, launchError } = useResumeLaunch(snapshot, reload, interrupted.dismissStale);
-  return { waitingRuns, interrupted, launch, resumeImplement: resume, launchError };
+  const launchFlow = useCallback((flowId: string): void => void launch(flowId), [launch]);
+  const hasAttention = interrupted.tasks.length > 0 || waitingRuns.length > 0;
+  const attentionKey = `${hasAttention ? 'attention' : 'plain'}|${String(interrupted.owner?.pid)}`;
+  return { attentionKey, waitingRuns, interrupted, launchFlow, resumeImplement: resume, launchError };
 };
 
 /** Why the quick actions are unavailable, straight from the snapshot — `undefined` means available. */
@@ -385,9 +421,11 @@ export const HomeView = (): React.JSX.Element => {
   // re-run whenever this render's `??` would allocate a fresh `[]`.
   const recentSprints = useMemo(() => snapshot?.recentSprints ?? [], [snapshot?.recentSprints]);
 
-  const { waitingRuns, interrupted, launch, resumeImplement, launchError } = useAttention(snapshot, reload);
+  const { attentionKey, waitingRuns, interrupted, launchFlow, resumeImplement, launchError } = useAttention(
+    snapshot,
+    reload
+  );
   const liveRuns = useLiveRuns(currentSprint?.id);
-  const launchFlow = useCallback((flowId: string): void => void launch(flowId), [launch]);
 
   const { visible: switchToastVisible, lastSwitch } = useSwitchToast(selection);
   const { localError, flashErr } = useLocalErrorFlash();
@@ -408,9 +446,6 @@ export const HomeView = (): React.JSX.Element => {
     launchCreateSprint,
   });
 
-  const { switchSprintDisabled, addTicketDisabled } = gatingReasons(hasProject, currentSprint);
-  const hasAttention = interrupted.tasks.length > 0 || waitingRuns.length > 0;
-
   const items = useHomeMenuItems({
     router,
     selection,
@@ -419,8 +454,7 @@ export const HomeView = (): React.JSX.Element => {
     snapshotLoading,
     currentSprint,
     recentSprints,
-    switchSprintDisabled,
-    addTicketDisabled,
+    ...gatingReasons(hasProject, currentSprint),
     launchCreateSprint,
     interrupted,
     resumeImplement,
@@ -447,11 +481,12 @@ export const HomeView = (): React.JSX.Element => {
             switchLabel={lastSwitch?.sprintLabel}
             localError={localError ?? launchError}
           />
+          <OwnerLine owner={interrupted.owner} />
           <Box marginY={spacing.section}>
-            {/* Remount once the snapshot lands, when the sprint changes and when the attention group first appears, so the
+            {/* Remount once the snapshot lands, when the sprint changes, and when the attention group or another process comes or goes, so the
                 cursor always starts on the first thing to do rather than on whatever row the loading menu had. */}
             <ActionMenu
-              key={`${hasAttention ? 'attention' : 'plain'}|${snapshotLoading ? 'loading' : (currentSprint?.id ?? 'none')}`}
+              key={`${attentionKey}|${snapshotLoading ? 'loading' : (currentSprint?.id ?? 'none')}`}
               items={items}
               active={!ui.modalOpen}
             />

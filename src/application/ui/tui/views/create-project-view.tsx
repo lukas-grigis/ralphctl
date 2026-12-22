@@ -3,7 +3,7 @@
  *
  *   1. The git repository ralphctl was started in (or a picked folder) is offered as the project, named after its folder.
  *   2. ↵ saves it. "Change name and details" walks name → slug → description → path → repo name → confirm instead,
- *      prefilled with the same values.
+ *      prefilled with the same values. esc goes back a step and keeps everything typed so far.
  *
  * On a failure, esc returns to the step the error points at (confirm for storage), answers kept. Prompts render inline
  * rather than through the prompt queue: this view is a sequence of prompts and nothing competes for the keyboard.
@@ -31,11 +31,13 @@ import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens
 import type { Choice } from '@src/business/interactive/prompt.ts';
 import {
   backStep,
-  carry,
   draftFromFolder,
   firstStep,
   saveProject,
-  type ConfirmStep,
+  withRepoPath,
+  withSlug,
+  type DetailStep,
+  type Draft,
   type Step,
 } from '@src/application/ui/tui/views/create-project-internals/steps.ts';
 import { toKebabCase } from '@src/domain/value/kebab-case.ts';
@@ -66,9 +68,9 @@ export const CreateProjectView = (): React.JSX.Element => {
   // On a first run this view is the stack's root, where a pop goes nowhere.
   const cancel = (): void => (router.stack.length > 1 ? router.pop() : router.reset({ id: 'home' }));
 
-  const submit = async (s: ConfirmStep): Promise<void> => {
+  const submit = async (draft: Draft): Promise<void> => {
     setStep({ kind: 'saving' });
-    const outcome = await saveProject(deps, s);
+    const outcome = await saveProject(deps, draft);
     if (outcome.kind === 'error') {
       setStep(outcome);
       return;
@@ -90,10 +92,10 @@ interface StepViewProps {
   readonly step: Step;
   readonly onChange: (next: Step) => void;
   readonly onCancel: () => void;
-  readonly onSubmit: (s: ConfirmStep) => Promise<void>;
+  readonly onSubmit: (draft: Draft) => Promise<void>;
 }
 
-const renderPickFolderStep = (onChange: StepViewProps['onChange'], cancelOrBack: () => void): React.JSX.Element => (
+const renderPickFolderStep = (onChange: StepViewProps['onChange'], onCancel: () => void): React.JSX.Element => (
   <PathPickerPrompt
     key="pick-folder"
     message="Which repository do you want to work on?"
@@ -102,8 +104,14 @@ const renderPickFolderStep = (onChange: StepViewProps['onChange'], cancelOrBack:
         onChange({ kind: 'offer', repoPath: value, isGitRepo })
       );
     }}
-    onCancel={cancelOrBack}
+    onCancel={onCancel}
   />
+);
+
+const NotGitWarning = (): React.JSX.Element => (
+  <Text color={inkColors.warning}>
+    {glyphs.warningGlyph} Not a git repository yet. Run `git init` there first: ralphctl commits each finished task.
+  </Text>
 );
 
 type OfferAnswer = 'use' | 'other' | 'details';
@@ -125,12 +133,7 @@ const renderOfferStep = (
       <Card title={draft.name} tone="primary">
         <Box flexDirection="column" paddingX={spacing.indent}>
           <Text dimColor>{expandHome(step.repoPath)}</Text>
-          {!step.isGitRepo && (
-            <Text color={inkColors.warning}>
-              {glyphs.warningGlyph} Not a git repository yet. Run `git init` there first: ralphctl commits each finished
-              task.
-            </Text>
-          )}
+          {!step.isGitRepo && <NotGitWarning />}
         </Box>
       </Card>
       <Box marginTop={spacing.section}>
@@ -139,9 +142,9 @@ const renderOfferStep = (
           message="Work on this repository?"
           options={options}
           onSubmit={(answer) => {
-            if (answer === 'use') void onSubmit({ kind: 'confirm', ...draft });
+            if (answer === 'use') void onSubmit(draft);
             else if (answer === 'other') onChange({ kind: 'pick-folder' });
-            else onChange({ kind: 'name', prefill: draft });
+            else onChange({ kind: 'name', draft: step.kept ?? draft });
           }}
           onCancel={onCancel}
         />
@@ -150,136 +153,135 @@ const renderOfferStep = (
   );
 };
 
-const renderNameStep = (
-  step: Extract<Step, { kind: 'name' }>,
-  onChange: StepViewProps['onChange'],
-  cancelOrBack: () => void
-): React.JSX.Element => (
+interface DetailStepProps {
+  readonly draft: Draft;
+  readonly onChange: StepViewProps['onChange'];
+  /** Goes back a step, keeping `draft` with whatever is typed right now folded in. */
+  readonly onBack: (draft: Draft) => void;
+}
+
+const NameStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.Element => (
   <TextPrompt
-    key="name"
     message="Project display name"
-    initial={step.prefill?.name ?? ''}
+    initial={draft.name}
+    escLabel="back"
     onSubmit={(value) => {
-      const trimmed = value.trim();
-      if (trimmed.length === 0) return;
-      onChange({ kind: 'slug', name: trimmed, ...carry(step.prefill) });
+      const name = value.trim();
+      if (name.length === 0) return;
+      onChange({ kind: 'slug', draft: { ...draft, name } });
     }}
-    onCancel={cancelOrBack}
+    onCancel={(value) => onBack({ ...draft, name: value })}
   />
 );
 
-const renderSlugStep = (
-  step: Extract<Step, { kind: 'slug' }>,
-  onChange: StepViewProps['onChange'],
-  cancelOrBack: () => void
-): React.JSX.Element => (
+const SlugStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.Element => (
   <TextPrompt
-    key="slug"
     message="Project slug (kebab-case, blank for default)"
-    initial={(step.prefill?.slug.trim() ?? '') || toKebabCase(step.name)}
-    onSubmit={(value) => onChange({ kind: 'description', name: step.name, slug: value, ...carry(step.prefill) })}
-    onCancel={cancelOrBack}
+    initial={draft.slug.trim() || toKebabCase(draft.name)}
+    escLabel="back"
+    onSubmit={(value) => onChange({ kind: 'description', draft: withSlug(draft, value) })}
+    onCancel={(value) => onBack(withSlug(draft, value))}
   />
 );
 
-const renderDescriptionStep = (
-  step: Extract<Step, { kind: 'description' }>,
-  onChange: StepViewProps['onChange'],
-  cancelOrBack: () => void
-): React.JSX.Element => (
+const DescriptionStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.Element => (
   <TextPrompt
-    key="description"
     message="Description (optional, Enter to skip)"
-    initial={step.prefill?.description ?? ''}
-    onSubmit={(value) =>
-      onChange({ kind: 'repo-path', name: step.name, slug: step.slug, description: value, ...carry(step.prefill) })
-    }
-    onCancel={cancelOrBack}
+    initial={draft.description}
+    escLabel="back"
+    onSubmit={(value) => onChange({ kind: 'repo-path', draft: { ...draft, description: value } })}
+    onCancel={(value) => onBack({ ...draft, description: value })}
   />
 );
 
-const renderRepoPathStep = (
-  step: Extract<Step, { kind: 'repo-path' }>,
-  onChange: StepViewProps['onChange'],
-  cancelOrBack: () => void
-): React.JSX.Element => (
+const RepoPathStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.Element => (
   <PathPickerPrompt
-    key="repo-path"
     message="Repository directory"
-    {...(step.prefill !== undefined ? { initial: step.prefill.repoPath } : {})}
-    onSubmit={(value) =>
-      onChange({
-        kind: 'repo-name',
-        name: step.name,
-        slug: step.slug,
-        description: step.description,
-        repoPath: value,
-        ...carry(step.prefill),
-      })
-    }
-    onCancel={cancelOrBack}
+    initial={draft.repoPath}
+    onSubmit={(value) => {
+      void isGitRoot(expandHome(value.trim())).then((isGitRepo) =>
+        onChange({ kind: 'repo-name', draft: withRepoPath(draft, value, isGitRepo) })
+      );
+    }}
+    onCancel={() => onBack(draft)}
   />
 );
 
-const renderRepoNameStep = (
-  step: Extract<Step, { kind: 'repo-name' }>,
-  onChange: StepViewProps['onChange'],
-  cancelOrBack: () => void
-): React.JSX.Element => {
-  // A kept repo name only applies to the directory it was typed for.
-  const kept = step.prefill?.repoPath === step.repoPath ? step.prefill.repoName.trim() : '';
-  const fallback = kept || basename(expandHome(step.repoPath));
-  return (
-    <TextPrompt
-      key="repo-name"
-      message="Repository name (blank for default)"
-      initial={fallback}
-      onSubmit={(value) =>
-        onChange({
-          kind: 'confirm',
-          name: step.name,
-          slug: step.slug,
-          description: step.description,
-          repoPath: step.repoPath,
-          repoName: value,
-          isGitRepo: step.prefill?.isGitRepo ?? true,
-        })
-      }
-      onCancel={cancelOrBack}
-    />
-  );
-};
+const repoNameOf = (draft: Draft): string => draft.repoName.trim() || basename(expandHome(draft.repoPath));
 
-const renderConfirmStep = (
-  step: ConfirmStep,
-  onSubmit: StepViewProps['onSubmit'],
-  cancelOrBack: () => void
-): React.JSX.Element => (
+const RepoNameStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.Element => (
+  <TextPrompt
+    message="Repository name (blank for default)"
+    initial={repoNameOf(draft)}
+    escLabel="back"
+    onSubmit={(value) => onChange({ kind: 'confirm', draft: { ...draft, repoName: value } })}
+    onCancel={(value) => onBack({ ...draft, repoName: value })}
+  />
+);
+
+const ConfirmStep = ({
+  draft,
+  onSubmit,
+  onBack,
+}: Pick<DetailStepProps, 'draft' | 'onBack'> & Pick<StepViewProps, 'onSubmit'>): React.JSX.Element => (
   <Box flexDirection="column">
     <FieldList
       fields={[
-        { label: 'Name', value: <Text bold>{step.name}</Text> },
-        { label: 'Slug', value: step.slug.trim().length > 0 ? step.slug : toKebabCase(step.name) },
-        ...(step.description.trim().length > 0 ? [{ label: 'Description', value: step.description }] : []),
-        { label: 'Repo path', value: <Text dimColor>{expandHome(step.repoPath)}</Text> },
-        {
-          label: 'Repo name',
-          value: step.repoName.trim().length > 0 ? step.repoName : basename(expandHome(step.repoPath)),
-        },
+        { label: 'Name', value: <Text bold>{draft.name}</Text> },
+        { label: 'Slug', value: draft.slug.trim() || toKebabCase(draft.name) },
+        ...(draft.description.trim().length > 0 ? [{ label: 'Description', value: draft.description }] : []),
+        { label: 'Repo path', value: <Text dimColor>{expandHome(draft.repoPath)}</Text> },
+        { label: 'Repo name', value: repoNameOf(draft) },
       ]}
     />
+    {!draft.isGitRepo && (
+      <Box paddingX={spacing.indent} marginTop={spacing.section}>
+        <NotGitWarning />
+      </Box>
+    )}
     <Box marginTop={spacing.section}>
       <ConfirmPrompt
         message="Save this project?"
+        escLabel="back"
         onSubmit={(value) => {
-          if (value) void onSubmit(step);
-          else cancelOrBack();
+          if (value) void onSubmit(draft);
+          else onBack(draft);
         }}
-        onCancel={cancelOrBack}
+        onCancel={() => onBack(draft)}
       />
     </Box>
   </Box>
 );
+
+/** Each step is its own component type, so moving between two text steps never shares a buffer. */
+const DetailStepView = ({
+  step,
+  onChange,
+  onSubmit,
+}: Pick<StepViewProps, 'onChange' | 'onSubmit'> & { readonly step: DetailStep }): React.JSX.Element => {
+  const props: DetailStepProps = {
+    draft: step.draft,
+    onChange,
+    onBack: (draft) => {
+      const previous = backStep({ kind: step.kind, draft });
+      if (previous !== undefined) onChange(previous);
+    },
+  };
+  switch (step.kind) {
+    case 'name':
+      return <NameStep {...props} />;
+    case 'slug':
+      return <SlugStep {...props} />;
+    case 'description':
+      return <DescriptionStep {...props} />;
+    case 'repo-path':
+      return <RepoPathStep {...props} />;
+    case 'repo-name':
+      return <RepoNameStep {...props} />;
+    case 'confirm':
+      return <ConfirmStep draft={props.draft} onBack={props.onBack} onSubmit={onSubmit} />;
+  }
+};
 
 interface ErrorNoticeProps {
   readonly message: string;
@@ -302,37 +304,19 @@ const ErrorNotice = ({ message, onBack }: ErrorNoticeProps): React.JSX.Element =
 };
 
 const StepView = ({ step, onChange, onCancel, onSubmit }: StepViewProps): React.JSX.Element => {
-  // Per-step `key` so each TextPrompt is a fresh instance — otherwise React's reconciliation
-  // preserves the previous step's buffer at the same tree position and the next field pre-fills
-  // with the prior value.
-  //
-  // Esc on a non-first step steps back instead of exiting the wizard, so the user can fix a
-  // typo at the confirm step without losing earlier input.
-  const prev = backStep(step);
-  const cancelOrBack = prev !== undefined ? (): void => onChange(prev) : onCancel;
   switch (step.kind) {
     case 'detecting':
       return <Spinner label="looking for a repository…" />;
     case 'pick-folder':
-      return renderPickFolderStep(onChange, cancelOrBack);
+      return renderPickFolderStep(onChange, onCancel);
     case 'offer':
       // esc leaves: the picker is one of the options, not something the user came from.
       return renderOfferStep(step, onChange, onSubmit, onCancel);
-    case 'name':
-      return renderNameStep(step, onChange, cancelOrBack);
-    case 'slug':
-      return renderSlugStep(step, onChange, cancelOrBack);
-    case 'description':
-      return renderDescriptionStep(step, onChange, cancelOrBack);
-    case 'repo-path':
-      return renderRepoPathStep(step, onChange, cancelOrBack);
-    case 'repo-name':
-      return renderRepoNameStep(step, onChange, cancelOrBack);
-    case 'confirm':
-      return renderConfirmStep(step, onSubmit, cancelOrBack);
     case 'saving':
       return <Spinner label="saving project…" />;
     case 'error':
-      return <ErrorNotice message={step.message} onBack={cancelOrBack} />;
+      return <ErrorNotice message={step.message} onBack={() => onChange(step.back)} />;
+    default:
+      return <DetailStepView step={step} onChange={onChange} onSubmit={onSubmit} />;
   }
 };

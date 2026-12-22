@@ -43,13 +43,18 @@ const firstRunCtx = (): ImplementCtx => ({
 /** Every repo reports its scripted branch; checkouts are recorded, or fail when `failCheckout` is set. */
 const fakeGit = (
   branches: Readonly<Record<string, string>>,
-  opts: { readonly failCheckout?: boolean } = {}
+  opts: { readonly failCheckout?: boolean; readonly defaults?: Readonly<Record<string, string>> } = {}
 ): { readonly runner: GitRunner; readonly checkouts: string[][] } => {
   const checkouts: string[][] = [];
   const runner: GitRunner = {
     async run(cwd, args) {
       if (args[0] === 'rev-parse') {
         return Result.ok({ stdout: `${branches[String(cwd)] ?? ''}\n`, stderr: '', exitCode: 0 });
+      }
+      if (args[0] === 'symbolic-ref') {
+        const name = opts.defaults?.[String(cwd)];
+        const stdout = name === undefined ? '' : `refs/remotes/origin/${name}\n`;
+        return Result.ok({ stdout, stderr: '', exitCode: name === undefined ? 1 : 0 });
       }
       if (args[0] === 'show-ref') return Result.ok({ stdout: '', stderr: '', exitCode: 1 });
       if (args[0] === 'checkout') {
@@ -141,6 +146,28 @@ describe('resolveBranchLeaf — the first-run question', () => {
     expect(stay).toContain('no pull request');
   });
 
+  it("warns the same way for the remote's own default branch", async () => {
+    const interactive = scriptedInteractive();
+    const git = fakeGit({ [String(CWD)]: 'develop' }, { defaults: { [String(CWD)]: 'develop' } });
+    await resolveBranchLeaf(buildDeps(interactive, git.runner).deps, { cwds: [CWD] }).execute(firstRunCtx());
+
+    const stay = rowText(interactive.asked[0]?.options[1]);
+    expect(stay).toContain('Stay on develop');
+    expect(stay).toContain('no pull request');
+  });
+
+  it("does not mix up one repository's default branch with another's feature branch", async () => {
+    const other = absolutePath('/tmp/other');
+    const interactive = scriptedInteractive();
+    const git = fakeGit(
+      { [String(CWD)]: 'develop', [String(other)]: 'feature/x' },
+      { defaults: { [String(CWD)]: 'main', [String(other)]: 'develop' } }
+    );
+    await resolveBranchLeaf(buildDeps(interactive, git.runner).deps, { cwds: [CWD, other] }).execute(firstRunCtx());
+
+    expect(rowText(interactive.asked[0]?.options[1])).not.toContain('pull request');
+  });
+
   it('does not rule out a pull request when a feature branch is checked out', async () => {
     const interactive = scriptedInteractive();
     const git = fakeGit({ [String(CWD)]: 'feature/x' });
@@ -181,6 +208,16 @@ describe('resolveBranchLeaf — the first-run question', () => {
     expect(validate?.('my branch')).toContain('spaces');
     expect(validate?.(' feature/typed ')).toBeUndefined();
     expect(result.ok && result.value.ctx.expectedBranch).toBe('feature/typed');
+  });
+
+  it('does not take a base branch as the typed name', async () => {
+    const interactive = scriptedInteractive({ choice: Result.ok('custom') });
+    const git = fakeGit({ [String(CWD)]: 'feature/x' }, { defaults: { [String(CWD)]: 'develop' } });
+    await resolveBranchLeaf(buildDeps(interactive, git.runner).deps, { cwds: [CWD] }).execute(firstRunCtx());
+
+    const validate = interactive.textOpts[0]?.validate;
+    for (const base of ['main', ' main ', 'master', 'develop']) expect(validate?.(base)).toContain('base branch');
+    expect(validate?.('develop-login')).toBeUndefined();
   });
 
   it('stores nothing when git refuses the branch, so the next run asks again', async () => {

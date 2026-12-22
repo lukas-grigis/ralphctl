@@ -4,8 +4,9 @@
  * external side effect (creates an upstream PR), so the view shows a one-line confirm
  * prompt before firing — pressing the view by mistake doesn't ship an unwanted PR.
  *
- * Defaults: base = `main`, draft = false, AI authoring = on. Press `a` on the idle
- * screen to toggle AI authoring off (the template-derived title + body wins instead).
+ * Defaults: base = the default branch of `origin`, draft = false, AI authoring = on. Press `a`
+ * on the idle screen to toggle AI authoring off (the template-derived title + body wins instead).
+ * A sprint that worked in several repositories is asked which one the PR is for.
  * Users who need other options run the `ralphctl create-pr` CLI command directly.
  */
 
@@ -14,34 +15,33 @@ import { Box, Text, useInput } from 'ink';
 import { ViewShell } from '@src/application/ui/tui/components/view-shell.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
+import { WindowedList } from '@src/application/ui/tui/components/windowed-list.tsx';
 import { useDeps } from '@src/application/ui/tui/runtime/deps-context.tsx';
 import { useSelection } from '@src/application/ui/tui/runtime/selection-context.tsx';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
+import { useBreakpoint } from '@src/application/ui/tui/runtime/use-breakpoint.ts';
 import { useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
-import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
+import { glyphs, inkColors, listCapacity, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { createCreatePrFlow } from '@src/application/flows/create-pr/flow.ts';
-import { resolveCheckedOutHead } from '@src/application/flows/create-pr/head-branch.ts';
 import { resolveEffort } from '@src/business/settings/resolve-effort.ts';
 import { createAiProvider } from '@src/application/bootstrap/provider-factory.ts';
 import { createSkillsAdapter } from '@src/integration/ai/skills/adapter-factory.ts';
 import { buildComposedSkillSource } from '@src/application/ui/shared/launcher.ts';
 import { checkCli } from '@src/application/ui/shared/launch/check-cli.ts';
+import { type CreatePrPrep, prepareCreatePr } from '@src/application/ui/shared/launch/create-pr-prep.ts';
 import { resolveSprintDir } from '@src/integration/persistence/storage.ts';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import type { DomainError } from '@src/domain/value/error/domain-error.ts';
+import type { Repository } from '@src/domain/entity/repository.ts';
 import { Result } from '@src/domain/result.ts';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
-import type { ProjectId } from '@src/domain/value/id/project-id.ts';
+import type { RepositoryId } from '@src/domain/value/id/repository-id.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 
-const DEFAULT_BASE = 'main';
 const DEFAULT_DRAFT = false;
 
-type PrepState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly cwd: AbsolutePath; readonly branch: string }
-  | { readonly kind: 'error'; readonly message: string };
+type PrepState = { readonly kind: 'loading' } | CreatePrPrep;
+type ReadyPrep = Extract<CreatePrPrep, { readonly kind: 'ready' }>;
 
 type RunState =
   | { readonly kind: 'idle' }
@@ -49,68 +49,92 @@ type RunState =
   | { readonly kind: 'done'; readonly url: string }
   | { readonly kind: 'error'; readonly message: string };
 
-export const CreatePrView = (): React.JSX.Element => {
-  const deps = useDeps();
-  const selection = useSelection();
-  const ui = useOverlayState();
-  const [prep, setPrep] = useState<PrepState>({ kind: 'loading' });
-  const [run, setRun] = useState<RunState>({ kind: 'idle' });
-  const [useAi, setUseAi] = useState<boolean>(true);
-  const [prepAttempt, setPrepAttempt] = useState(0);
-  const canOpen = prep.kind === 'ready' && run.kind === 'idle';
-  useViewHints([
-    { keys: '↵', label: 'open PR', enabledWhen: canOpen },
-    { keys: 'a', label: 'toggle AI', enabledWhen: canOpen },
-    { keys: 'r', label: 'retry', enabledWhen: prep.kind === 'error' || run.kind === 'error' },
-    { keys: 'esc', label: 'back' },
-  ]);
+interface PrepApi {
+  readonly prep: PrepState;
+  readonly chooseRepository: (repository: Repository) => void;
+  readonly recheck: () => void;
+}
 
-  // Resolve cwd (project's first repo path) and the branch the PR opens from up front,
-  // so the confirm card can show concrete values rather than spinning twice.
+const usePrep = (deps: AppDeps): PrepApi => {
+  const { projectId, sprintId } = useSelection();
+  const [prep, setPrep] = useState<PrepState>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [repositoryId, setRepositoryId] = useState<RepositoryId | undefined>(undefined);
+
+  // Resolve the repository, head branch and base up front, so the confirm card can show concrete
+  // values rather than spinning twice.
   useEffect(() => {
     // Guard the setPrep write behind a `cancelled` flag: if the selection changes (a new load
-    // starts) or the view unmounts while `resolvePrepState`'s awaits are in flight, the stale
+    // starts) or the view unmounts while `prepareCreatePr`'s awaits are in flight, the stale
     // run must not write state — matches the cancelled-flag idiom used across the other async
-    // views. `resolvePrepState` itself runs to natural completion regardless (see its own doc
-    // comment); only the state write is gated here.
+    // views. `prepareCreatePr` itself runs to natural completion; only the state write is gated.
     let cancelled = false;
-    void resolvePrepState(deps, selection.projectId, selection.sprintId).then((next) => {
+    void prepareCreatePr(deps, { projectId, sprintId, repositoryId }).then((next) => {
       if (!cancelled) setPrep(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [deps, selection.projectId, selection.sprintId, prepAttempt]);
+  }, [deps, projectId, sprintId, repositoryId, attempt]);
+
+  const chooseRepository = (repository: Repository): void => {
+    setPrep({ kind: 'loading' });
+    setRepositoryId(repository.id);
+  };
+
+  const recheck = (): void => {
+    setPrep({ kind: 'loading' });
+    setRepositoryId(undefined);
+    setAttempt((n) => n + 1);
+  };
+
+  return { prep, chooseRepository, recheck };
+};
+
+export const CreatePrView = (): React.JSX.Element => {
+  const deps = useDeps();
+  const ui = useOverlayState();
+  const { prep, chooseRepository, recheck } = usePrep(deps);
+  const [run, setRun] = useState<RunState>({ kind: 'idle' });
+  const [useAi, setUseAi] = useState<boolean>(true);
+  const canOpen = prep.kind === 'ready' && run.kind === 'idle';
+  const choosing = prep.kind === 'choose-repository';
+  useViewHints([
+    { keys: '↑/↓', label: 'move', enabledWhen: choosing },
+    { keys: '↵', label: 'choose', enabledWhen: choosing },
+    { keys: '↵', label: 'open PR', enabledWhen: canOpen },
+    { keys: 'a', label: 'toggle AI', enabledWhen: canOpen },
+    { keys: 'r', label: 'retry', enabledWhen: prep.kind === 'error' || run.kind === 'error' },
+  ]);
 
   const runCreate = useCallback(
-    async (cwd: AbsolutePath): Promise<void> => {
+    async (ready: ReadyPrep): Promise<void> => {
       // Flip to running before any await so a second Enter (or `a`) during the pre-flight guards is disabled.
       setRun({ kind: 'running' });
-      const inputs = await resolveCreatePrInputs(deps, selection.sprintId, useAi);
-      if (!inputs.ok) {
-        setRun(inputs.error);
+      const sprintDir = await resolveSprintDirForPr(deps, ready.sprintId, useAi);
+      if (!sprintDir.ok) {
+        setRun(sprintDir.error);
         return;
       }
       setRun(
         await executeCreatePrFlow({
           deps,
-          sprintId: inputs.value.sprintId,
-          sprintDir: inputs.value.sprintDir,
-          cwd,
+          ready,
+          sprintDir: sprintDir.value,
           useAi,
         })
       );
     },
-    [deps, selection.sprintId, useAi]
+    [deps, useAi]
   );
 
   useInput((input, key) => {
     if (ui.modalOpen) return;
     if (key.return && prep.kind === 'ready' && run.kind === 'idle') {
-      void runCreate(prep.cwd);
+      void runCreate(prep);
       return;
     }
-    if (input === 'a' && run.kind === 'idle') {
+    if (input === 'a' && canOpen) {
       setUseAi((prev) => !prev);
       return;
     }
@@ -119,79 +143,39 @@ export const CreatePrView = (): React.JSX.Element => {
       // this view creates an upstream PR, so every attempt goes through the explicit Enter.
       setRun({ kind: 'idle' });
       // Re-read the branch: switching it in another terminal is how a refusal gets fixed.
-      setPrep({ kind: 'loading' });
-      setPrepAttempt((n) => n + 1);
+      recheck();
     }
   });
 
   return (
-    <ViewShell title="Create pull request" subtitle="open PR / MR for the sprint branch">
-      {ui.helpOpen ? <HelpOverlay /> : <Body prep={prep} run={run} useAi={useAi} />}
+    <ViewShell
+      title="Create pull request"
+      subtitle="open PR / MR for the sprint branch"
+      suppressScrollArrows={choosing}
+    >
+      {ui.helpOpen ? (
+        <HelpOverlay />
+      ) : (
+        <Body prep={prep} run={run} useAi={useAi} listActive={!ui.modalOpen} onChooseRepository={chooseRepository} />
+      )}
     </ViewShell>
   );
 };
 
 /**
- * Resolve the confirm card's inputs: the project's first repo path (`cwd`) and the branch the PR
- * opens from. Pure I/O, no state writes — the caller's effect owns the cancelled-flag
- * gate around the resulting `setPrep`, so (like `useAsyncLoad`'s untracked loaders) this runs
- * to natural completion even if the caller ends up discarding the result.
+ * Pre-flight for the `runCreate` handler: the PATH gate for the AI step, then the sprint dir. The
+ * gate comes FIRST: the create-pr AI session spawns the `createPr` row's provider CLI, so a missing
+ * binary surfaces the same actionable "binary not found" message every other AI flow gives, instead
+ * of an opaque spawn failure mid-run. Only relevant when AI authoring is on — the template path
+ * spawns no AI. Resolves the sprint dir via the tolerant id-prefix resolver (both `<id>--<slug>/` and
+ * the legacy bare `<id>/`) — the view only holds the sprint id, not the entity. Returns the failure
+ * `RunState` on error so the caller can `setRun` it directly.
  */
-const resolvePrepState = async (
-  deps: AppDeps,
-  projectId: ProjectId | undefined,
-  sprintId: SprintId | undefined
-): Promise<PrepState> => {
-  if (projectId === undefined || sprintId === undefined) {
-    return { kind: 'error', message: 'No project or sprint selected.' };
-  }
-  const project = await deps.projectRepo.findById(projectId);
-  if (!project.ok) return { kind: 'error', message: project.error.message };
-  const cwd = project.value.repositories[0]?.path;
-  if (cwd === undefined) {
-    return { kind: 'error', message: 'Project has no repositories — add one first.' };
-  }
-  const execution = await deps.sprintExecutionRepo.findById(sprintId);
-  if (!execution.ok) return { kind: 'error', message: execution.error.message };
-  if (execution.value.branch === null) {
-    return { kind: 'error', message: 'Sprint has no branch — implement at least one task first.' };
-  }
-  const branch = await resolveHeadBranch(deps, sprintId, cwd, execution.value.branch);
-  if (!branch.ok) return { kind: 'error', message: branch.error.message };
-  return { kind: 'ready', cwd, branch: branch.value };
-};
-
-/** A sprint without a pinned branch stores an empty one; the PR then opens from what is checked out. */
-const resolveHeadBranch = async (
+const resolveSprintDirForPr = async (
   deps: AppDeps,
   sprintId: SprintId,
-  cwd: AbsolutePath,
-  stored: string
-): Promise<Result<string, DomainError>> => {
-  if (stored !== '') return Result.ok(stored);
-  const sprint = await deps.sprintRepo.findById(sprintId);
-  if (!sprint.ok) return Result.error(sprint.error);
-  return resolveCheckedOutHead(deps.gitRunner, { cwd, base: DEFAULT_BASE, sprint: sprint.value });
-};
-
-/**
- * Guard chain for the `runCreate` handler: sprint-selected check, then the PATH gate for the AI
- * step, then the sprint-dir resolve + parse. PATH-gates the AI step FIRST: the create-pr AI
- * session spawns the `createPr` row's provider CLI. Probe for it before any sprint I/O so a
- * missing binary surfaces the same actionable "binary not found" message every other AI flow
- * gives, instead of an opaque spawn failure mid-run. Only relevant when AI authoring is on — the
- * template path spawns no AI. Resolves the sprint dir via the tolerant id-prefix resolver (both
- * `<id>--<slug>/` and the legacy bare `<id>/`) — the view only holds the sprint id, not the
- * entity. Returns the failure `RunState` on error so the caller can `setRun` it directly.
- */
-const resolveCreatePrInputs = async (
-  deps: AppDeps,
-  sprintId: SprintId | undefined,
   useAi: boolean
-): Promise<Result<{ readonly sprintId: SprintId; readonly sprintDir: AbsolutePath }, RunState>> => {
-  if (sprintId === undefined) {
-    return Result.error({ kind: 'error', message: 'No sprint selected.' });
-  }
+): Promise<Result<AbsolutePath, RunState>> => {
   if (useAi) {
     const gate = await checkCli('create-pr', deps.settings);
     if (gate !== undefined && !gate.ok) {
@@ -206,14 +190,13 @@ const resolveCreatePrInputs = async (
   if (!sprintDir.ok) {
     return Result.error({ kind: 'error', message: `sprint dir: ${sprintDir.error.message}` });
   }
-  return Result.ok({ sprintId, sprintDir: sprintDir.value });
+  return Result.ok(sprintDir.value);
 };
 
 interface ExecuteCreatePrFlowArgs {
   readonly deps: AppDeps;
-  readonly sprintId: SprintId;
+  readonly ready: ReadyPrep;
   readonly sprintDir: AbsolutePath;
-  readonly cwd: AbsolutePath;
   readonly useAi: boolean;
 }
 
@@ -232,7 +215,7 @@ interface ExecuteCreatePrFlowArgs {
  * view's composition symmetric with the CLI command's (which has no project on hand either).
  */
 const executeCreatePrFlow = async (args: ExecuteCreatePrFlowArgs): Promise<RunState> => {
-  const { deps, sprintId, sprintDir, cwd, useAi } = args;
+  const { deps, ready, sprintDir, useAi } = args;
   const resolvedProvider = deps.settings.ai.createPr.provider;
   const effort = resolveEffort('createPr', deps.settings);
   const provider = createAiProvider({
@@ -272,10 +255,10 @@ const executeCreatePrFlow = async (args: ExecuteCreatePrFlowArgs): Promise<RunSt
   );
   const result = await flow.execute({
     input: {
-      sprintId,
-      cwd,
+      sprintId: ready.sprintId,
+      cwd: ready.repository.path,
       sprintDir,
-      base: DEFAULT_BASE,
+      base: ready.base,
       draft: DEFAULT_DRAFT,
     },
   });
@@ -289,15 +272,56 @@ interface BodyProps {
   readonly prep: PrepState;
   readonly run: RunState;
   readonly useAi: boolean;
+  readonly listActive: boolean;
+  readonly onChooseRepository: (repository: Repository) => void;
 }
+
+const repositoryIdOf = (r: Repository): string => String(r.id);
+
+interface RepositoryChoiceProps {
+  readonly repositories: readonly Repository[];
+  readonly active: boolean;
+  readonly onChoose: (repository: Repository) => void;
+}
+
+const RepositoryChoice = ({ repositories, active, onChoose }: RepositoryChoiceProps): React.JSX.Element => {
+  const { rows } = useBreakpoint();
+  return (
+    <Card title="Which repository?" tone="rule">
+      <Text dimColor>
+        This sprint has tasks in {String(repositories.length)} repositories. Each one needs its own pull request.
+      </Text>
+      <Box flexDirection="column" marginTop={spacing.section}>
+        <WindowedList<Repository>
+          items={repositories}
+          getId={repositoryIdOf}
+          visibleRows={listCapacity(rows, { min: 4, max: 10 })}
+          active={active}
+          onSubmit={onChoose}
+          renderItem={(r, focused) => (
+            <Text wrap="truncate-end">
+              <Text color={focused ? inkColors.primary : inkColors.muted} bold={focused}>
+                {focused ? glyphs.actionCursor : ' '} {r.name}
+              </Text>
+              <Text dimColor>
+                {' '}
+                {glyphs.emDash} {String(r.path)}
+              </Text>
+            </Text>
+          )}
+        />
+      </Box>
+    </Card>
+  );
+};
 
 /**
  * Flat if-returns instead of a nested ternary chain — same branch order and same JSX as before,
  * just laid out as one branch per line (mirrors `SprintDetailContent` in sprint-detail-view.tsx,
  * the established fix for this exact cognitive-complexity shape in this codebase).
  */
-const Body = ({ prep, run, useAi }: BodyProps): React.JSX.Element => {
-  const content = renderBody(prep, run, useAi);
+const Body = (props: BodyProps): React.JSX.Element => {
+  const content = renderBody(props);
   return (
     <Box flexDirection="column" paddingX={spacing.indent} marginTop={spacing.section}>
       {content}
@@ -305,8 +329,11 @@ const Body = ({ prep, run, useAi }: BodyProps): React.JSX.Element => {
   );
 };
 
-const renderBody = (prep: PrepState, run: RunState, useAi: boolean): React.JSX.Element => {
-  if (prep.kind === 'loading') return <Spinner label="Loading project + sprint execution…" />;
+const renderBody = ({ prep, run, useAi, listActive, onChooseRepository }: BodyProps): React.JSX.Element => {
+  if (prep.kind === 'loading') return <Spinner label="Checking the branch and its remote…" />;
+  if (prep.kind === 'choose-repository') {
+    return <RepositoryChoice repositories={prep.repositories} active={listActive} onChoose={onChooseRepository} />;
+  }
   if (prep.kind === 'error') {
     return (
       <Card title="Cannot open PR" tone="rule">
@@ -321,15 +348,18 @@ const renderBody = (prep: PrepState, run: RunState, useAi: boolean): React.JSX.E
     return (
       <Card title="Confirm" tone="rule">
         <Text>
-          Branch <Text bold>{prep.branch}</Text> {glyphs.arrowRight} base <Text bold>{DEFAULT_BASE}</Text>{' '}
-          {glyphs.bullet} draft: <Text bold>{DEFAULT_DRAFT ? 'yes' : 'no'}</Text>
+          Repository <Text bold>{prep.repository.name}</Text> <Text dimColor>({String(prep.repository.path)})</Text>
+        </Text>
+        <Text>
+          Branch <Text bold>{prep.branch}</Text> {glyphs.arrowRight} base <Text bold>{prep.base}</Text> {glyphs.bullet}{' '}
+          draft: <Text bold>{DEFAULT_DRAFT ? 'yes' : 'no'}</Text>
         </Text>
         <Text>
           AI-authored: <Text bold>{useAi ? 'yes' : 'no'}</Text> {glyphs.bullet} press <Text bold>a</Text> to toggle
         </Text>
         <Text dimColor>
-          press <Text bold>enter</Text> to open the PR · esc to back out · use the CLI for non-default base / draft /
-          title / body
+          press <Text bold>enter</Text> to open the PR · esc to back out · use the CLI for another base / draft / title
+          / body
         </Text>
       </Card>
     );

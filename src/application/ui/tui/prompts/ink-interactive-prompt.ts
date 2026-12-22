@@ -1,7 +1,13 @@
 /** `InteractivePrompt` adapter that pushes prompts onto the TUI's queue. */
 
 import { Result } from '@src/domain/result.ts';
-import type { AskConfirmInput, AskTextOptions, Choice, InteractivePrompt } from '@src/business/interactive/prompt.ts';
+import type {
+  AskConfirmInput,
+  AskOptions,
+  AskTextOptions,
+  Choice,
+  InteractivePrompt,
+} from '@src/business/interactive/prompt.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import { AbortError } from '@src/domain/value/error/abort-error.ts';
 import type { EventBus } from '@src/business/observability/event-bus.ts';
@@ -9,12 +15,7 @@ import { IsoTimestamp } from '@src/domain/value/iso-timestamp.ts';
 import { currentRunSignal, rootSessionId } from '@src/application/session/session.ts';
 import type { PendingPromptInput, PromptQueue } from '@src/application/ui/tui/prompts/prompt-queue.ts';
 
-/** Lets a caller name what Esc does when it is not "cancel run", e.g. "back" or "reject". */
-interface EscHint {
-  readonly escLabel?: string;
-}
-
-const escHint = (opts: EscHint | undefined): EscHint =>
+const escHint = (opts: AskOptions | undefined): AskOptions =>
   opts?.escLabel !== undefined ? { escLabel: opts.escLabel } : {};
 
 type Enqueuer = Pick<PromptQueue, 'enqueue'>;
@@ -41,7 +42,7 @@ const ask = async <T>(
 const runAskText = async (
   queue: Enqueuer,
   prompt: string,
-  opts?: AskTextOptions & EscHint
+  opts?: AskTextOptions
 ): Promise<Result<string, DomainError>> =>
   (
     await ask<string>(queue, 'interactive.text', (resolve, reject) => ({
@@ -60,7 +61,7 @@ const runAskText = async (
 const runAskTextArea = (
   queue: Enqueuer,
   prompt: string,
-  opts?: EscHint & { readonly initial?: string }
+  opts?: AskOptions & { readonly initial?: string }
 ): Promise<Result<string, DomainError>> =>
   ask<string>(queue, 'interactive.textarea', (resolve, reject) => ({
     kind: 'textarea',
@@ -75,7 +76,7 @@ const runAskChoice = async <T>(
   queue: Enqueuer,
   prompt: string,
   options: ReadonlyArray<Choice<T>>,
-  opts?: EscHint
+  opts?: AskOptions
 ): Promise<Result<T, DomainError>> => {
   if (options.length === 0) {
     return Result.error(wrapError(new Error('askChoice requires at least one option'), 'interactive.choice'));
@@ -94,7 +95,7 @@ const runAskMultiChoice = async <T>(
   queue: Enqueuer,
   prompt: string,
   options: ReadonlyArray<Choice<T>>,
-  opts?: EscHint & { readonly initial?: readonly T[] }
+  opts?: AskOptions & { readonly initial?: readonly T[] }
 ): Promise<Result<readonly T[], DomainError>> => {
   if (options.length === 0) return Result.ok([]) as Result<readonly T[], DomainError>;
   return ask<readonly T[]>(queue, 'interactive.multi-choice', (resolve, reject) => ({
@@ -108,7 +109,7 @@ const runAskMultiChoice = async <T>(
   }));
 };
 
-const runAskConfirm = (queue: Enqueuer, input: AskConfirmInput & EscHint): Promise<Result<boolean, DomainError>> =>
+const runAskConfirm = (queue: Enqueuer, input: AskConfirmInput): Promise<Result<boolean, DomainError>> =>
   ask<boolean>(queue, 'interactive.confirm', (resolve, reject) => ({
     kind: 'confirm',
     message: input.message,
@@ -157,13 +158,17 @@ export const createInkInteractivePrompt = (rawQueue: PromptQueue, eventBus?: Eve
   return {
     askText: (prompt, opts) => runAskText(queue, prompt, opts),
     askTextArea: (prompt, opts) => runAskTextArea(queue, prompt, opts),
-    askChoice<T>(prompt: string, options: ReadonlyArray<Choice<T>>, opts?: EscHint): Promise<Result<T, DomainError>> {
+    askChoice<T>(
+      prompt: string,
+      options: ReadonlyArray<Choice<T>>,
+      opts?: AskOptions
+    ): Promise<Result<T, DomainError>> {
       return runAskChoice(queue, prompt, options, opts);
     },
     askMultiChoice<T>(
       prompt: string,
       options: ReadonlyArray<Choice<T>>,
-      opts?: { readonly initial?: readonly T[] }
+      opts?: AskOptions & { readonly initial?: readonly T[] }
     ): Promise<Result<readonly T[], DomainError>> {
       return runAskMultiChoice(queue, prompt, options, opts);
     },

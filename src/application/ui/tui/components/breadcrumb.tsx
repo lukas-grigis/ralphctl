@@ -17,7 +17,8 @@ import { useFocusedRun } from '@src/application/ui/tui/runtime/ui-state-context.
 import { StatusChip, sprintStatusKind } from '@src/application/ui/tui/components/status-chip.tsx';
 import { useTerminalSize } from '@src/application/ui/tui/runtime/use-terminal-size.ts';
 import { chipCellsFor, fitBreadcrumbRight, type FitResult } from '@src/application/ui/tui/components/breadcrumb-fit.ts';
-import { ROUTE_LABELS, runLabel } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
+import { flowIdToTitle } from '@src/application/ui/shared/flow-title.ts';
+import { ROUTE_LABELS } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
 import { useOptionalSessionManager } from '@src/application/ui/tui/runtime/sessions-context.tsx';
 import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
 import { useBreakpoint } from '@src/application/ui/tui/runtime/use-breakpoint.ts';
@@ -91,7 +92,7 @@ export const Breadcrumb = (): React.JSX.Element => {
     if (entry.id === 'sprint-detail' && selection.sprintLabel !== undefined) return selection.sprintLabel;
     if (entry.id === 'execute') {
       const flowId = sessions?.get(String(entry.props?.['sessionId']))?.descriptor.flowId;
-      if (flowId !== undefined) return runLabel(flowId);
+      if (flowId !== undefined) return flowIdToTitle(flowId);
     }
     return ROUTE_LABELS[entry.id];
   };

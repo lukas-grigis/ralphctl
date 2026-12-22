@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { branchNameProblem, generateBranchName, isValidBranchName } from '@src/integration/io/branch-name.ts';
+import {
+  branchNameProblem,
+  generateBranchName,
+  isBaseBranch,
+  isValidBranchName,
+} from '@src/integration/io/branch-name.ts';
 
 const SPRINT_ID = '01928f64-7e9d-7c5d-9c11-0123cafef00d';
 
@@ -68,5 +73,18 @@ describe('branchNameProblem', () => {
     ['HEAD', 'HEAD'],
   ])('names what is wrong with %j', (name, reason) => {
     expect(branchNameProblem(name)).toContain(reason);
+  });
+});
+
+describe('isBaseBranch', () => {
+  it('knows main and master without being told, and the default branch when it is', () => {
+    expect(isBaseBranch('main')).toBe(true);
+    expect(isBaseBranch('master', 'develop')).toBe(true);
+    expect(isBaseBranch('develop', 'develop')).toBe(true);
+  });
+
+  it('leaves every other branch alone', () => {
+    expect(isBaseBranch('develop')).toBe(false);
+    expect(isBaseBranch('main-menu', 'main')).toBe(false);
   });
 });

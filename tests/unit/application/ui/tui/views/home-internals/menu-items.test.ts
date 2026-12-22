@@ -30,6 +30,7 @@ const NO_ATTENTION = {
   onOpenRun: vi.fn(),
   steps: [],
   liveRuns: [],
+  ownedElsewhere: false,
   onLaunchFlow: vi.fn(),
   onAction: vi.fn(),
 } as const;
@@ -192,6 +193,12 @@ describe('buildMenuItems — next step', () => {
     expect(items.some((i) => i.id === 'next-implement')).toBe(false);
   });
 
+  it('does not offer Implement while another process works the sprint, but keeps the other steps', () => {
+    const unblock: NextStep = { action: 'open-sprint', label: 'unblock 1 blocked task' };
+    const items = build({ steps: [unblock, implement], ownedElsewhere: true });
+    expect(items.filter((i) => i.section === 'next step').map((i) => i.id)).toEqual(['next-open-sprint']);
+  });
+
   it('offers the first sprint once, not as a next step and a create row', () => {
     const items = build({ steps: [{ key: 'c', action: 'create-sprint', label: 'create the first sprint' }] });
     expect(items.filter((i) => i.hotkey === '+').map((i) => i.id)).toEqual(['next-create-sprint']);
@@ -252,14 +259,14 @@ describe('buildMenuItems — needs attention', () => {
     expect(onResumeImplement).toHaveBeenCalledOnce();
   });
 
-  it('says the tree holds the only copy of restored rejected work, right before the resume hint', () => {
+  it('says the tree holds the only copy of earlier work, right before the resume hint', () => {
     const items = base({
       interruptedTasks: [task(1, 0)],
       interruptedFacts: new Map([['t1', { uncommitted: 3, resumable: true, restoredPriorWork: true }]]),
       now: 60_000,
     });
     expect(items[0]?.description).toBe(
-      '3 uncommitted changes · session resumable · holds restored rejected work — only copy is in the tree · ↵ resumes Implement'
+      '3 uncommitted changes · session resumable · holds earlier work — only copy is in the tree · ↵ resumes Implement'
     );
   });
 
@@ -269,7 +276,7 @@ describe('buildMenuItems — needs attention', () => {
       interruptedFacts: new Map([['t1', { restoredPriorWork: false }]]),
       now: 60_000,
     });
-    expect(items[0]?.description).not.toContain('restored rejected work');
+    expect(items[0]?.description).not.toContain('earlier work');
   });
 
   it('caps the rows and folds the rest into one that still resumes everything', () => {

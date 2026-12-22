@@ -369,6 +369,12 @@ describe('AddTicketView — failure steps always have an exit', () => {
     await waitForPredicate(() => routeIds().at(-1) === 'sprints');
   });
 
+  it('enter on "Add another ticket?" leaves, so the next step is one key away', async () => {
+    const { result, routeIds } = await reachCreateFailed(makeDraftSprint());
+    result.stdin.write(ENTER);
+    await waitForPredicate(() => routeIds().at(-1) === 'sprints');
+  });
+
   it('create-failed: yes starts a fresh ticket and counts the saved one', async () => {
     const { result } = await reachCreateFailed(makeDraftSprint());
     result.stdin.write('y');

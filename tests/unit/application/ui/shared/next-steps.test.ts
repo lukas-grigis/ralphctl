@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { buildNextSteps, nextStepsInputFromSnapshot } from '@src/application/ui/shared/next-steps.ts';
 import type { NextStepsInput } from '@src/application/ui/shared/next-steps.ts';
 import { visibleFlowsFor } from '@src/application/ui/tui/views/flows-visibility.ts';
-import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
+import { snapshotFromLoadedSprint, type AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import type { SprintStatus } from '@src/domain/entity/sprint.ts';
 import {
   makeActiveSprint,
@@ -36,6 +36,8 @@ const base: NextStepsInput = {
   blockedTaskCount: 0,
   upstreamBlockedTaskCount: 0,
 };
+
+const PR_URL = 'https://github.com/o/r/pull/7';
 
 const withSprint = (status: SprintStatus, over: Partial<NextStepsInput> = {}): NextStepsInput => ({
   ...base,
@@ -177,6 +179,18 @@ describe('buildNextSteps — sprint-state rows', () => {
     expect(steps[0]?.detail).toBe('open the sprint and press u — u reopens the sprint');
   });
 
+  it('done with an open pull request leads to the next sprint, not to a second pull request', () => {
+    const { steps } = buildNextSteps(withSprint('done', { pullRequestUrl: PR_URL }));
+    expect(steps).toEqual([
+      { action: 'create-sprint', label: 'create a new sprint', detail: 'this one already has its pull request' },
+    ]);
+  });
+
+  it('review with an open pull request keeps Review and Close sprint', () => {
+    const { steps } = buildNextSteps(withSprint('review', { pullRequestUrl: PR_URL }));
+    expect(steps.map((s) => s.flow)).toEqual(['review', 'close-sprint']);
+  });
+
   it.each<SprintStatus>(['draft', 'planned', 'active', 'review', 'done'])(
     'every flow recommended at %s is visible in the Flows menu at that status',
     (status) => {
@@ -309,6 +323,11 @@ describe('nextStepsInputFromSnapshot', () => {
       blockedTaskCount: 0,
       upstreamBlockedTaskCount: 0,
     });
+  });
+
+  it('carries the pull request of the loaded sprint', () => {
+    const snapshot = snapshotFromLoadedSprint({ sprint: makeActiveSprint(), tasks: [], pullRequestUrl: PR_URL });
+    expect(nextStepsInputFromSnapshot(snapshot).pullRequestUrl).toBe(PR_URL);
   });
 
   it('omits sprintStatus entirely when no sprint is loaded', () => {

@@ -103,6 +103,7 @@ export interface UseSettledNextStepsInput {
   readonly pinnedSprint: Sprint | undefined;
   readonly pinnedSprintId: SprintId | undefined;
   readonly taskState: readonly Task[] | undefined;
+  readonly pullRequestUrl: string | undefined;
   readonly sprintRepo: AppDeps['sprintRepo'] | undefined;
 }
 
@@ -111,6 +112,7 @@ export const useSettledNextSteps = ({
   pinnedSprint,
   pinnedSprintId,
   taskState,
+  pullRequestUrl,
   sprintRepo,
 }: UseSettledNextStepsInput): NextSteps => {
   // Read straight from context: this is the only consumer of the paths in the Execute tree, so
@@ -160,6 +162,7 @@ export const useSettledNextSteps = ({
         resumableTaskCount,
         blockedTaskCount,
         upstreamBlockedTaskCount,
+        ...(pullRequestUrl !== undefined ? { pullRequestUrl } : {}),
         forensics,
       }),
     [
@@ -173,6 +176,7 @@ export const useSettledNextSteps = ({
       resumableTaskCount,
       blockedTaskCount,
       upstreamBlockedTaskCount,
+      pullRequestUrl,
       forensics,
     ]
   );

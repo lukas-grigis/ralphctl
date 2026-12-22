@@ -266,6 +266,7 @@ const AddAnotherPrompt = ({ onChange, onCancel }: Pick<StepViewProps, 'onChange'
   <Box marginTop={spacing.section}>
     <ConfirmPrompt
       message="Add another ticket?"
+      defaultYes={false}
       escLabel="done"
       onSubmit={(value) => (value ? onChange(START) : onCancel())}
       onCancel={onCancel}

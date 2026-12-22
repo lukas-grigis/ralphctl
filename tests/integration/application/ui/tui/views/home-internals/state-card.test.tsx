@@ -9,6 +9,7 @@ import { StateCard } from '@src/application/ui/tui/views/home-internals/state-ca
 import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import {
   makeActiveSprint,
+  makeApprovedTicket,
   makeDoneSprint,
   makeDraftSprint,
   makePendingTicket,
@@ -38,6 +39,16 @@ const snapshot = (sprint: Sprint, triggers: Partial<AppStateSnapshot['triggerInp
 
 const frameOf = (state: AppStateSnapshot): string =>
   render(<StateCard state={state} loading={false} />).lastFrame() ?? '';
+
+describe('StateCard — stage line', () => {
+  it('moves a draft on to Plan once every ticket is approved', () => {
+    const pending = { ...makeDraftSprint(), tickets: [makePendingTicket()] } as unknown as Sprint;
+    expect(frameOf(snapshot(pending, { pendingTicketCount: 1 }))).toContain('◆ Refine');
+
+    const approved = makeDraftSprint({ tickets: [makeApprovedTicket()] });
+    expect(frameOf(snapshot(approved, { approvedTicketCount: 1 }))).toContain('◆ Plan');
+  });
+});
 
 describe('StateCard — sprint counts', () => {
   it('names what is left to refine', () => {

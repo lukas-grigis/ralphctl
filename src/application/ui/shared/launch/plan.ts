@@ -146,7 +146,7 @@ export const launchPlan = async (ctx: LaunchContext): Promise<LaunchResult> => {
       toPlanReviewTasks(proposedTasks, snapshot.project?.repositories ?? []),
       findings
     );
-    const answered = await deps.interactive.askConfirm({ message });
+    const answered = await deps.interactive.askConfirm({ message, escLabel: 'reject' });
     if (!answered.ok) return { accept: false };
     return { accept: answered.value };
   };

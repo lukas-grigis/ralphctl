@@ -30,7 +30,7 @@ describe('Sprint detail prior-work notice', () => {
     );
     const frame = r.lastFrame() ?? '';
     r.unmount();
-    expect(frame).toContain('rejected diff kept in git stash · 5 files +142 -38');
+    expect(frame).toContain('earlier work kept in git stash · 5 files +142 -38');
     expect(frame).toContain('u unblocks and decides');
   });
 });

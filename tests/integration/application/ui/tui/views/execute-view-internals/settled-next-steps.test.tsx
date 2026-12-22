@@ -117,6 +117,32 @@ describe('Execute view — settled-run next steps', () => {
     expect(frame).toContain('◆ Close sprint');
   });
 
+  it('drops Create PR once the sprint has a pull request', async () => {
+    const sessions = createSessionManager();
+    sessions.register({
+      runner: fakeRunner('r-settled-pr', 'completed'),
+      flowId: 'implement',
+      title: 'Implement — Has PR',
+      pinnedProjectId: PROJECT_ID,
+      pinnedSprintId: SPRINT_ID,
+    });
+    const execution = { setupRanAt: [], pullRequestUrl: 'https://github.com/o/r/pull/7' };
+    const deps = {
+      ...depsWithSprint(makeReviewSprint()),
+      sprintExecutionRepo: { findById: vi.fn().mockResolvedValue({ ok: true, value: execution }) },
+    } as unknown as AppDeps;
+
+    const { result } = renderView(<ExecuteView />, {
+      deps,
+      initial: { id: 'execute', props: { sessionId: 'r-settled-pr' } },
+      sessions,
+    });
+    await waitForPredicate(() => {
+      const frame = result.lastFrame() ?? '';
+      return frame.includes('◆ Close sprint') && !frame.includes('◆ Create PR');
+    });
+  });
+
   it('advertises flows and progress alongside home once the run completes', async () => {
     const sessions = createSessionManager();
     sessions.register({

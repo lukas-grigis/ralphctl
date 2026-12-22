@@ -19,6 +19,8 @@ export interface NextStepItemsInput {
   readonly liveRuns: readonly LiveRun[];
   /** The attention group already offers to resume Implement, so the plain row would be a duplicate. */
   readonly implementInterrupted: boolean;
+  /** Another process holds the sprint, so Implement would only wait and fail; Home says so above the menu. */
+  readonly ownedElsewhere: boolean;
   /** Epoch ms for the live run's elapsed time. */
   readonly now: number;
   readonly onLaunchFlow: (flowId: string) => void;
@@ -69,7 +71,7 @@ export const buildNextStepItems = (input: NextStepItemsInput): readonly MenuItem
   return input.steps.flatMap((step): readonly MenuItem[] => {
     const { flow, action } = step;
     if (flow !== undefined) {
-      if (flow === 'implement' && input.implementInterrupted) return [];
+      if (flow === 'implement' && (input.implementInterrupted || input.ownedElsewhere)) return [];
       const description = FLOW_EXPLAINERS[flow];
       return [
         {

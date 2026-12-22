@@ -157,6 +157,18 @@ describe('SprintDetailView — B jumps to the next blocked task', () => {
     });
   });
 
+  it('starts on the first blocked task when opened to unblock, and the arrows still move from there', async () => {
+    const entry = { ...initial, props: { ...initial.props, focusBlocked: true } };
+    const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(makeSprint(), tasks()), initial: entry });
+    await waitForViewReady(result, (f) => focusedCardLine(f).includes(FIRST_BLOCKED));
+    expect(result.lastFrame()).toContain('unblock');
+
+    result.stdin.write('j');
+    await waitForPredicate(() => focusedCardLine(result.lastFrame() ?? '').includes('filler one'), {
+      label: 'j steps off the blocked task',
+    });
+  });
+
   it('stays inert when nothing is blocked', async () => {
     const clean = [makeTodoTask({ name: BEFORE_FIRST }), makeTodoTask({ name: 'filler one' })];
     const deps = {

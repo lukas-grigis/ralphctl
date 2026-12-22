@@ -35,6 +35,7 @@ import { createFsTemplateLoader, defaultTemplatesDir } from '@src/integration/ai
 import type { AiSignalEvent } from '@src/business/observability/events.ts';
 import { emptySkillSource, noopSkillsAdapter } from '@tests/fixtures/skills-fakes.ts';
 import { inMemoryExecutionRepo } from '@tests/fixtures/in-memory-repos.ts';
+import { lsRemoteDefault } from '@tests/fixtures/git-result.ts';
 
 const fakeSprintRepo = (sprint: Sprint): SprintRepository =>
   ({
@@ -85,6 +86,7 @@ const recordingGitRunner = (branch: string): { runner: GitRunner; pushes: Array<
       if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
         return Result.ok({ stdout: `${branch}\n`, stderr: '', exitCode: 0 });
       }
+      if (args[0] === 'ls-remote') return lsRemoteDefault('main');
       if (args[0] === 'push') {
         pushes.push(args);
         return Result.ok({ stdout: '', stderr: '', exitCode: 0 });
@@ -180,7 +182,7 @@ describe('create-pr flow — happy path', () => {
     expect(execRepo.saves).toHaveLength(1);
     expect(String(execRepo.saves[0]?.pullRequestUrl)).toBe('https://github.com/o/r/pull/42');
     // Push leaf ran a `git push -u origin <branch>` and did so before the PR was opened.
-    expect(git.pushes).toEqual([['push', '-u', 'origin', 'feature/x']]);
+    expect(git.pushes).toEqual([['push', '-u', 'origin', 'refs/heads/feature/x:refs/heads/feature/x']]);
     expect(callOrder).toEqual(['push', 'pr']);
   });
 
@@ -214,7 +216,7 @@ describe('create-pr flow — happy path', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(git.pushes).toEqual([['push', '-u', 'origin', 'feature/mine']]);
+    expect(git.pushes).toEqual([['push', '-u', 'origin', 'refs/heads/feature/mine:refs/heads/feature/mine']]);
     expect(pr.calls[0]?.branch).toBe('feature/mine');
     // The stored answer stays "current branch"; only the URL is recorded.
     expect(execRepo.saves.map((e) => e.branch)).toEqual(['']);

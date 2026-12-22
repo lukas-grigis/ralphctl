@@ -11,7 +11,6 @@ import React, { useEffect, useState } from 'react';
 import { Box, Text } from 'ink';
 import { basename } from 'node:path';
 import { ViewShell } from '@src/application/ui/tui/components/view-shell.tsx';
-import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { TextPrompt } from '@src/application/ui/tui/prompts/text-prompt.tsx';
@@ -115,20 +114,7 @@ export const AddRepositoryView = (): React.JSX.Element => {
 
   return (
     <ViewShell title="Add repository" subtitle="Attach another checkout to this project.">
-      <Box flexDirection="column">
-        <Card title="What we'll collect" tone="rule">
-          <Box flexDirection="column" paddingX={spacing.indent}>
-            <Text dimColor>
-              {glyphs.bullet} the absolute path of the repository (~/ allowed)
-              {'\n'}
-              {glyphs.bullet} a short display name (defaults to basename(path))
-            </Text>
-          </Box>
-        </Card>
-        <Box marginTop={spacing.section} flexDirection="column">
-          <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
-        </Box>
-      </Box>
+      <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
     </ViewShell>
   );
 };

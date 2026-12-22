@@ -156,6 +156,102 @@ describe('CreateProjectView — one-key setup', () => {
   });
 });
 
+describe('CreateProjectView — going back keeps what you typed', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.mkdtemp(join(tmpdir(), 'ralphctl-cpback-'));
+    await fs.mkdir(join(root, 'plain-folder'));
+  });
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const openDetails = async () => {
+    const save = vi.fn<ProjectRepository['save']>(async () => Result.ok(undefined));
+    const projectRepo = { save, list: async () => Result.ok([]) } as unknown as ProjectRepository;
+    const deps = { projectRepo, logger: noopLogger } as unknown as AppDeps;
+    const { result } = renderView(<CreateProjectView />, { deps, initial: { id: 'create-project' } });
+    const frame = (): string => result.lastFrame() ?? '';
+    const press = async (key: string, next: string): Promise<void> => {
+      result.stdin.write(key);
+      await waitFor(() => expect(frame()).toContain(next));
+    };
+    const type = async (text: string): Promise<void> => {
+      result.stdin.write(CTRL_U);
+      result.stdin.write(text);
+      await waitFor(() => expect(frame()).toContain(text));
+    };
+    await waitForViewReady(result, (f) => f.includes('Work on this repository?'));
+    result.stdin.write(DOWN);
+    await press(DOWN, '▸ Change name and details');
+    await press(ENTER, 'Project display name');
+    return { result, save, frame, press, type };
+  };
+
+  it('keeps the slug and the unsubmitted description across esc, and says esc goes back', async () => {
+    const { save, frame, press, type, result } = await openDetails();
+    expect(frame()).toContain('esc back');
+    await press(ENTER, 'Project slug');
+    await type('my-slug');
+    await press(ENTER, 'Description');
+    await type('Payments API');
+    await press(ESC, 'Project slug');
+    expect(frame()).toContain('my-slug');
+    expect(frame()).toContain('esc back');
+    await press(ENTER, 'Payments API');
+    await press(ENTER, 'Repository directory');
+    await press(ENTER, 'Repository name');
+    await type('api');
+    await press(ESC, 'Repository directory');
+    await press(ENTER, 'Repository name');
+    expect(frame()).toContain('api');
+    await press(ENTER, 'Save this project?');
+    expect(frame()).toContain('esc back');
+    result.stdin.write(ENTER);
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const saved = save.mock.calls[0]?.[0];
+    expect(saved?.slug).toBe('my-slug');
+    expect(saved?.description).toBe('Payments API');
+    expect(saved?.repositories[0]?.name).toBe('api');
+  });
+
+  it('keeps a typed name through the offer, and derives the slug from the latest name', async () => {
+    const { frame, press, type, result } = await openDetails();
+    await type('Billing');
+    await press(ESC, 'Work on this repository?');
+    result.stdin.write(DOWN);
+    await press(DOWN, '▸ Change name and details');
+    await press(ENTER, 'Project display name');
+    expect(frame()).toContain('Billing');
+    await press(ENTER, 'billing');
+    await press(ESC, 'Project display name');
+    await type('Invoices');
+    await press(ENTER, 'invoices');
+  });
+
+  it('warns when the folder you change to has no git, on the confirm step and back on the offer', async () => {
+    const { frame, press, result } = await openDetails();
+    const plain = join(root, 'plain-folder');
+    await press(ENTER, 'Project slug');
+    await press(ENTER, 'Description');
+    await press(ENTER, 'Repository directory');
+    await press('t', 'Path');
+    result.stdin.write(CTRL_U);
+    result.stdin.write(plain);
+    await waitFor(() => expect(echoes(frame(), plain)).toBe(true));
+    await press(ENTER, 'Repository name');
+    await press(ENTER, 'Save this project?');
+    expect(frame()).toContain('Not a git repository yet');
+    await press(ESC, 'Repository name');
+    await press(ESC, 'Repository directory');
+    await press(ESC, 'Description');
+    await press(ESC, 'Project slug');
+    await press(ESC, 'Project display name');
+    await press(ESC, 'Yes, set up plain-folder');
+    expect(frame()).toContain('Not a git repository yet');
+  });
+});
+
 // Mounts the wizard the way App does: pushed over home, under the real global key handler.
 const PushedCreateProject = (): React.JSX.Element => {
   const router = useRouter();

@@ -77,6 +77,11 @@ describe('sprintNextSteps — done phase', () => {
     expect(notes.join(' ')).not.toContain('is closed');
   });
 
+  it('does not offer a second pull request, and says how to start the next sprint from here', () => {
+    const { steps } = sprintNextSteps(makeDoneSprint(), [], 'https://github.com/o/r/pull/7');
+    expect(steps).toEqual([{ label: 'create a new sprint', detail: 'press h for Home, then +' }]);
+  });
+
   it('says the sprint is closed when nothing is blocked', () => {
     const { notes } = sprintNextSteps(makeDoneSprint(), []);
     expect(notes).toEqual(['This sprint is closed. Press S to switch to another one.']);

@@ -7,7 +7,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { sprintStatusKind, StatusChip } from '@src/application/ui/tui/components/status-chip.tsx';
-import { PipelineMap } from '@src/application/ui/tui/components/pipeline-map.tsx';
+import { SprintPipeline } from '@src/application/ui/tui/components/sprint-pipeline.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
 import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
 import { plural } from '@src/application/ui/shared/plural.ts';
@@ -131,7 +131,7 @@ const ActiveSprintCard = ({ state }: { readonly state: AppStateSnapshot }): Reac
           <SprintCounts state={state} blocked={blockedTaskCount} />
         </Box>
         <Box marginTop={gap}>
-          <PipelineMap status={sprint.status} />
+          <SprintPipeline snapshot={state} />
         </Box>
       </Box>
     </Card>

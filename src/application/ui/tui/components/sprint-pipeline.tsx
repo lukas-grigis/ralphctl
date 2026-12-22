@@ -20,9 +20,9 @@ import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens
 import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 
 const STAGES = ['Refine', 'Plan', 'Implement', 'Review', 'Done'] as const;
-export type Stage = (typeof STAGES)[number];
+type Stage = (typeof STAGES)[number];
 
-export const resolveSprintStage = (snapshot: AppStateSnapshot): Stage | undefined => {
+const resolveSprintStage = (snapshot: AppStateSnapshot): Stage | undefined => {
   const sprint = snapshot.sprint;
   if (sprint === undefined) return undefined;
   switch (sprint.status) {
@@ -44,8 +44,7 @@ const PRESENTATION = {
   ahead: { glyph: glyphs.phasePending, color: inkColors.muted },
 } as const;
 
-/** The stage line itself, for a caller that already knows the current stage. */
-export const StageLine = ({ stage }: { readonly stage: Stage }): React.JSX.Element => {
+const StageLine = ({ stage }: { readonly stage: Stage }): React.JSX.Element => {
   const at = STAGES.indexOf(stage);
   return (
     <Box paddingX={spacing.indent}>

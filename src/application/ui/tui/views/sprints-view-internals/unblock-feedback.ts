@@ -39,9 +39,9 @@ export interface UnblockFeedbackInput {
    * started, and where the last unblock left it. Only the first unblock on a settled sprint
    * reopens it; later ones find it open already, so "first `from`, last status" is the whole hop.
    */
-  /** Tasks whose next attempt continues from the restored rejected diff. */
+  /** Tasks whose next attempt continues from the restored earlier work. */
   readonly continued?: number;
-  /** Tasks that start fresh with a rejected diff left in git stash. */
+  /** Tasks that start fresh with earlier work left in git stash. */
   readonly fresh?: number;
   /** Tasks whose stash couldn't be read; they were unblocked without a question. */
   readonly probeFailed?: number;
@@ -87,19 +87,19 @@ const reopenedClause = (
   return { text, notFullyActive };
 };
 
-/** ` — 1 continues from its rejected diff, 2 start fresh (diff kept in git stash)`, or '' with no stash to report. */
+/** ` — 1 continues from its earlier work, 2 start fresh (diff kept in git stash)`, or '' with no stash to report. */
 const priorWorkClause = (continued: number, fresh: number, probeFailed: number): string => {
   const parts: string[] = [];
   if (continued > 0) {
     parts.push(
-      continued === 1 ? '1 continues from its rejected diff' : `${String(continued)} continue from their rejected diffs`
+      continued === 1 ? '1 continues from its earlier work' : `${String(continued)} continue from their earlier work`
     );
   }
   if (fresh > 0) parts.push(fresh === 1 ? '1 starts fresh' : `${String(fresh)} start fresh`);
   let text = parts.length > 0 ? ` ${glyphs.emDash} ${parts.join(', ')}` : '';
   if (fresh > 0) text += ' (diff kept in git stash)';
   if (probeFailed > 0) {
-    text += ` ${glyphs.emDash} couldn't read git stash for ${String(probeFailed)} task${probeFailed === 1 ? '' : 's'}; a rejected diff there would be restored on the next attempt`;
+    text += ` ${glyphs.emDash} couldn't read git stash for ${String(probeFailed)} task${probeFailed === 1 ? '' : 's'}; earlier work there would be restored on the next attempt`;
   }
   return text;
 };
