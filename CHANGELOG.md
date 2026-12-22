@@ -7,18 +7,6 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.31.0] - 2026-12-22
-
-### Added
-
-- Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`. Both need Claude Code 2.1.354 or later and cost
-  the same per token as their 5.5 versions.
-- Codex gains `gpt-6.3-astra`. Its `persistent` effort level, a mode that can run for hours, isn't offered: it
-  would run into ralphctl's own turn and idle limits.
-- Copilot gains `gpt-6.3-astra`, `kimi-k3.1-pro`, `gemini-4-neon` and `gemini-helium`. None of the four was
-  available on the account used for checking, so their effort levels are unverified. The `gemini-helium` id is
-  derived from GitHub's model name and could be wrong.
-
 ### Changed
 
 - The first Implement run asks where the work should go and preselects a new `ralphctl/<sprint>-<id>` branch. You can
@@ -41,30 +29,6 @@ to [Semantic Versioning](https://semver.org/).
   that task is blocked and its changes stay in the git stash.
 - Sprint phases, next steps and page titles read the same on every screen, without raw ids. Harness settings are
   explained in plain words. `ralphctl --help` starts with where to begin.
-- Claude presets, the new-install defaults and the Claude escalation ladder now use Opus 5.6 and Sonnet 5.6.
-  Efforts are unchanged. Settings you already saved stay as they are until you apply a preset again.
-- Opus 5.6 requires 30-day data retention, and Enterprise organisations have to allow it first. If yours has zero data
-  retention, set the Opus rows to `claude-opus-5-5` and the generator to `claude-opus-5-5` or
-  `claude-sonnet-5-5` after applying a preset. Rows on an older Sonnet or Opus never escalate to Opus 5.6; they
-  stop at Opus 5.5.
-- `codex-frontier` and `mixed-frontier` move from `gpt-6.2-astra` to `gpt-6.3-astra`. If your Codex CLI doesn't
-  list it, applying the preset falls back to 6.2.
-- Codex tasks on any GPT-5.6 model now escalate straight to `gpt-6.2-sol`. Codex switches `gpt-5.6-sol` and
-  `gpt-5.6-terra` to newer models from 23 December 2026; until then you can still select both.
-- Older retired Copilot ids now land on current models too: `raptor-mini` and `mai-code-1-flash` on
-  `mai-code-2-flash`, `kimi-k2.7-code` on `kimi-k3.1-pro`, and `claude-opus-4.6-fast` on `claude-opus-5.5`.
-- OpenCode's free-tier list is refreshed against opencode-ai 1.19.6. It adds `flint-v1.1-free`,
-  `muse-ember-1.1-free` and `subq-savant-1.4-free`. Saved rows on `flint-40b-free` move to `flint-v1.1-free`.
-
-### Added
-
-- Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`. Both need Claude Code 2.1.354 or later and cost
-  the same per token as their 5.5 versions.
-- Codex gains `gpt-6.3-astra`. Its `persistent` effort level, a mode that can run for hours, isn't offered: it
-  would run into ralphctl's own turn and idle limits.
-- Copilot gains `gpt-6.3-astra`, `kimi-k3.1-pro`, `gemini-4-neon` and `gemini-helium`. None of the four was
-  available on the account used for checking, so their effort levels are unverified. The `gemini-helium` id is
-  derived from GitHub's model name and could be wrong.
 
 ### Fixed
 
@@ -101,6 +65,35 @@ to [Semantic Versioning](https://semver.org/).
 - A failed or interrupted `ralphctl demo` no longer blocks the next one, and `demo --script --no-launch` prints a
   command that stays scripted.
 - On first run, `doctor` no longer asks for CLIs you never chose, and a repository without a remote no longer warns.
+
+## [0.31.0] - 2026-12-22
+
+### Added
+
+- Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`. Both need Claude Code 2.1.354 or later and cost
+  the same per token as their 5.5 versions.
+- Codex gains `gpt-6.3-astra`. Its `persistent` effort level, a mode that can run for hours, isn't offered: it
+  would run into ralphctl's own turn and idle limits.
+- Copilot gains `gpt-6.3-astra`, `kimi-k3.1-pro`, `gemini-4-neon` and `gemini-helium`. None of the four was
+  available on the account used for checking, so their effort levels are unverified. The `gemini-helium` id is
+  derived from GitHub's model name and could be wrong.
+
+### Changed
+
+- Claude presets, the new-install defaults and the Claude escalation ladder now use Opus 5.6 and Sonnet 5.6.
+  Efforts are unchanged. Settings you already saved stay as they are until you apply a preset again.
+- Opus 5.6 requires 30-day data retention, and Enterprise organisations have to allow it first. If yours has zero data
+  retention, set the Opus rows to `claude-opus-5-5` and the generator to `claude-opus-5-5` or
+  `claude-sonnet-5-5` after applying a preset. Rows on an older Sonnet or Opus never escalate to Opus 5.6; they
+  stop at Opus 5.5.
+- `codex-frontier` and `mixed-frontier` move from `gpt-6.2-astra` to `gpt-6.3-astra`. If your Codex CLI doesn't
+  list it, applying the preset falls back to 6.2.
+- Codex tasks on any GPT-5.6 model now escalate straight to `gpt-6.2-sol`. Codex switches `gpt-5.6-sol` and
+  `gpt-5.6-terra` to newer models from 23 December 2026; until then you can still select both.
+- Older retired Copilot ids now land on current models too: `raptor-mini` and `mai-code-1-flash` on
+  `mai-code-2-flash`, `kimi-k2.7-code` on `kimi-k3.1-pro`, and `claude-opus-4.6-fast` on `claude-opus-5.5`.
+- OpenCode's free-tier list is refreshed against opencode-ai 1.19.6. It adds `flint-v1.1-free`,
+  `muse-ember-1.1-free` and `subq-savant-1.4-free`. Saved rows on `flint-40b-free` move to `flint-v1.1-free`.
 
 ### Removed
 
