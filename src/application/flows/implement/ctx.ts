@@ -17,10 +17,6 @@ import type { BestOfNCandidateRecord } from '@src/application/flows/implement/le
 
 export type { GenEvalExit, RunTaskVerdict };
 
-/**
- * Context flowing through the implement chain; optional fields fill in as leaves run. Each field's
- * merge / reset lifecycle is classified in `sprint-scoped-projection.ts`.
- */
 /** One post-task-verify result and the commit it proved. */
 export interface CarriedVerify {
   readonly cwd: AbsolutePath;
@@ -30,6 +26,10 @@ export interface CarriedVerify {
   readonly verifiedHead?: string;
 }
 
+/**
+ * Context flowing through the implement chain; optional fields fill in as leaves run. Each field's
+ * merge / reset lifecycle is classified in `sprint-scoped-projection.ts`.
+ */
 export interface ImplementCtx {
   readonly sprintId: SprintId;
   readonly sprint?: Sprint | undefined;

@@ -17,7 +17,9 @@ import {
 } from '@src/domain/entity/sprint-execution.ts';
 import type { VerifyGate } from '@src/domain/entity/repository.ts';
 import type { Task } from '@src/domain/entity/task.ts';
+import type { PriorWorkChoice } from '@src/domain/entity/task-prior-work.ts';
 import type { HarnessSignal } from '@src/domain/signal.ts';
+import { unblockTaskUseCase } from '@src/business/task/unblock-task.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import type { HeadlessAiProvider } from '@src/integration/ai/providers/_engine/headless-ai-provider.ts';
 import { createFsTemplateLoader, defaultTemplatesDir } from '@src/integration/ai/prompts/_engine/fs-template-loader.ts';
@@ -64,6 +66,7 @@ export const HOOK_REJECTS_BADSTYLE =
   '#!/bin/sh\ngrep -rq badstyle src && { echo "badstyle not allowed" >&2; exit 1; }\nexit 0\n';
 
 type Signals = readonly HarnessSignal[];
+type TaskRepo = ImplementDeps['taskRepo'];
 
 export const VERIFIED: Signals = [{ type: 'task-verified', output: 'done', timestamp: FIXED_NOW }];
 export const PASSED: Signals = [
@@ -116,6 +119,9 @@ interface HarnessOpts {
   readonly verifies?: (cwd: string, command: string) => Promise<boolean>;
   readonly seedTask?: (task: Task, message: string) => Task;
   readonly wrapGit?: (git: GitRunner) => GitRunner;
+  readonly wrapTaskRepo?: (repo: TaskRepo) => TaskRepo;
+  /** Candidates a task may sample once every other remedy failed. Off unless set. */
+  readonly bestOfNCandidates?: number;
 }
 
 export interface Harness {
@@ -126,6 +132,8 @@ export interface Harness {
   /** What the last launch failed with. */
   readonly failure: () => string | undefined;
   readonly abort: () => void;
+  /** Unblock the first task and answer the question about its earlier work. */
+  readonly unblock: (choice: PriorWorkChoice) => Promise<void>;
   readonly prompts: readonly string[];
   readonly reviewPrompts: readonly string[];
   /** Every verify command in order, as `<command>:<green|red>`. */
@@ -204,11 +212,12 @@ export const buildHarness = async (o: HarnessOpts): Promise<Harness> => {
     },
   };
   const git = createGitRunner();
+  const sprintRepo = inMemorySprintRepo(sprint).repo;
   const eventBus = createInMemoryEventBus();
   const deps = {
-    sprintRepo: inMemorySprintRepo(sprint).repo,
+    sprintRepo,
     sprintExecutionRepo: inMemoryExecutionRepo(execution).repo,
-    taskRepo: store.repo,
+    taskRepo: o.wrapTaskRepo?.(store.repo) ?? store.repo,
     generatorProvider: provider,
     evaluatorProvider: provider,
     templateLoader: createFsTemplateLoader(defaultTemplatesDir()),
@@ -226,6 +235,7 @@ export const buildHarness = async (o: HarnessOpts): Promise<Harness> => {
         escalateOnPlateau: true,
         escalationMap: {},
         skipPreVerifyOnFreshSetup: false,
+        ...(o.bestOfNCandidates !== undefined ? { bestOfNCandidates: o.bestOfNCandidates } : {}),
       },
     },
     gitRunner: o.wrapGit?.(git) ?? git,
@@ -315,6 +325,20 @@ export const buildHarness = async (o: HarnessOpts): Promise<Harness> => {
       return runner.status;
     },
     abort: () => current?.abort(),
+    unblock: async (choice) => {
+      const pointer = task().quarantinedDiff;
+      if (pointer === undefined) throw new Error('test setup: the task points at no earlier work');
+      const revived = await unblockTaskUseCase({
+        task: task(),
+        sprintId: sprint.id,
+        taskRepo: store.repo,
+        sprintRepo,
+        clock: () => FIXED_NOW,
+        logger: noopLogger,
+        priorWork: { choice, stashMessage: pointer.stashMessage },
+      });
+      if (!revived.ok) throw revived.error;
+    },
     prompts,
     reviewPrompts,
     turns,

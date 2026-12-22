@@ -312,6 +312,15 @@ describe('restoredWorkContext', () => {
     expect(restoredWorkContext(committed)).toBeUndefined();
   });
 
+  it('stops at an attempt that found the draft in the stash and could not restore it', () => {
+    const interrupted = unwrap(
+      failCurrentAttempt(revivedAndRestored(), FIXED_LATER, 'aborted', { abortCause: 'harness-interrupted' })
+    );
+    const next = unwrap(startNextAttempt(interrupted, FIXED_LATEST, 'session-3'));
+    const left = unwrap(stampPriorWorkOutcome(next, { kind: 'not-restored', stashMessage: MSG, reason: 'dirty-tree' }));
+    expect(restoredWorkContext(left)).toBeUndefined();
+  });
+
   it('is undefined when nothing was restored', () => {
     const task: Task = unwrap(
       stampPriorWorkOutcome(makeInProgressTaskWithRunningAttempt(), { kind: 'kept-by-choice', stashMessage: MSG })

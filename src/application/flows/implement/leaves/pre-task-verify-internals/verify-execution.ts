@@ -16,7 +16,7 @@ import { StorageError } from '@src/domain/value/error/storage-error.ts';
 import { ErrorCode } from '@src/domain/value/error/error-code.ts';
 import type { ShellRunOptions, ShellScriptResult, ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
 import { gitHasUncommittedChanges, gitRevParseHead } from '@src/integration/io/git-operations.ts';
-import { gitStashPop } from '@src/integration/io/git-stash.ts';
+import { gitStashPop, gitStashPushPath } from '@src/integration/io/git-stash.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { InteractivePrompt } from '@src/business/interactive/prompt.ts';
 import type {
@@ -183,22 +183,10 @@ export const reproductionExcludeStashMessage = (sprintId: SprintId, taskId: Task
   `ralphctl/${String(sprintId)}/${String(taskId)}/reproduction-baseline-exclude`;
 
 /**
- * True iff `path` itself carries uncommitted changes (modified OR untracked) — a porcelain probe
- * scoped to that ONE path so {@link withReproductionTestExcluded} only stashes when there is
- * something to exclude: never on a path that is already committed-and-clean, and never on one an
- * earlier quarantine already swept out of the tree. A probe failure demotes to "nothing to
- * exclude" so the caller always falls through to running the gate on the untouched tree.
- */
-const isPathDirty = async (runner: GitRunner, cwd: AbsolutePath, path: string): Promise<boolean> => {
-  const status = await runner.run(cwd, ['status', '--porcelain', '--', path]);
-  return status.ok && status.value.exitCode === 0 && status.value.stdout.trim().length > 0;
-};
-
-/**
  * Exclude the harness-authored reproduction test from the pre-verify BASELINE by stashing exactly
  * that one path around the gate run, then restoring it — every time this leaf runs the real gate,
- * not just on the task's first attempt. `quarantine-retry-diff` wraps its set-aside in the same way,
- * so the test survives a retry.
+ * not just on the task's first attempt. `quarantine-retry-diff` and the best-of-N candidates wrap their
+ * set-aside in the same way, so the test survives both.
  *
  * The problem this closes (confirmed[9]): `reproduceLeaf` (see `reproduce.ts`) deliberately leaves
  * a FAILING test uncommitted in the working tree before the attempt loop starts. `runPreVerifyGate`
@@ -236,18 +224,17 @@ export const withReproductionTestExcluded = async <T>(
   if (testPath === undefined) return run();
 
   const log = deps.logger.named('implement.pre-task-verify');
-  const dirty = await isPathDirty(deps.gitRunner, cwd, testPath);
-  if (!dirty) return run();
-
   const message = reproductionExcludeStashMessage(sprintId, taskId);
-  const pushed = await deps.gitRunner.run(cwd, ['stash', 'push', '-u', '-m', message, '--', testPath]);
-  if (!pushed.ok || pushed.value.exitCode !== 0) {
+  const pushed = await gitStashPushPath(deps.gitRunner, cwd, message, testPath);
+  if (!pushed.ok) {
     log.warn('reproduction-test exclude stash failed — carrying on with the test in the tree', {
       taskId: String(taskId),
       testPath,
+      error: pushed.error.message,
     });
     return run();
   }
+  if (!pushed.value.stashed) return run();
 
   try {
     return await run();

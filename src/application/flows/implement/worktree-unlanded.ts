@@ -34,27 +34,21 @@ const forkPoint = async (
  * Turn the task's commits the sprint branch lacks back into uncommitted changes, so one stash entry
  * holds all of its work. Only the worktree's HEAD moves: files, index and the branch ref stay.
  *
- * `undefined` when there are none, or when git couldn't tell: the caller then saves the uncommitted
- * part alone and keeps the ref, which still holds the commits.
+ * `undefined` when there are none. An error when git couldn't tell or couldn't move HEAD: the worktree
+ * is untouched, and saving its uncommitted part alone would pass for all of the work.
  */
 export const reopenUnlandedCommits = async (
   runner: GitRunner,
   target: UnlandedTarget,
   logger: Logger
-): Promise<ReopenedCommits | undefined> => {
+): Promise<Result<ReopenedCommits | undefined, StorageError>> => {
   const { taskId, branchRef } = target;
   const base = await forkPoint(runner, target);
-  if (base.ok && base.value === undefined) return undefined;
-  const moved = base.ok && base.value !== undefined ? await gitMoveHead(runner, target.worktreePath, base.value) : base;
-  if (!moved.ok) {
-    logger.warn('could not add the task’s commits to its saved work — they stay on the worktree branch', {
-      taskId,
-      branchRef,
-      error: moved.error.message,
-    });
-    return undefined;
-  }
-  return {
+  if (!base.ok) return Result.error(base.error);
+  if (base.value === undefined) return Result.ok(undefined);
+  const moved = await gitMoveHead(runner, target.worktreePath, base.value);
+  if (!moved.ok) return Result.error(moved.error);
+  return Result.ok({
     undo: async () => {
       const attached = await gitAttachHead(runner, target.worktreePath, branchRef);
       if (attached.ok) return;
@@ -64,5 +58,5 @@ export const reopenUnlandedCommits = async (
         error: attached.error.message,
       });
     },
-  };
+  });
 };

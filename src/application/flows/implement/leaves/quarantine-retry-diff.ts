@@ -4,8 +4,12 @@ import type { TaskId } from '@src/domain/value/id/task-id.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
-import type { Task } from '@src/domain/entity/task.ts';
+import type { InProgressTask, Task } from '@src/domain/entity/task.ts';
 import { budgetedAttemptCount } from '@src/domain/entity/task-attempts.ts';
+import { restoredWorkContext, withQuarantinedDiff } from '@src/domain/entity/task-prior-work.ts';
+import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
+import type { UpdateTask } from '@src/domain/repository/task/update-task.ts';
+import { recordInterruptedWorkUseCase } from '@src/business/task/record-interrupted-work.ts';
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
@@ -20,6 +24,7 @@ import {
   type ReproductionArtifact,
   reproductionTestTampered,
 } from '@src/application/flows/implement/leaves/reproduce.ts';
+import { measureQuarantine } from '@src/application/flows/implement/leaves/quarantine-blocked-diff.ts';
 import { withReproductionTestExcluded } from '@src/application/flows/implement/leaves/pre-task-verify-internals/verify-execution.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 
@@ -45,6 +50,10 @@ import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
  * part of what was rejected. If the attempt rewrote it, the rewrite is set aside with the rest and the
  * reproduction leaves ctx, so the retry's reviewer isn't told of an edit the retry never made.
  *
+ * Work restored from an earlier launch is the exception: it can hold commits the sprint branch lacks,
+ * reopened when their worktree was removed. It goes back to the stash under the task's own pointer,
+ * test included, and the next attempt's restore puts all of it back.
+ *
  * Guarded at the call site by {@link setsAsideRetryDiff}, and placed BEFORE settle-attempt because
  * settle's output projection clears the flags it reads. On the
  * ordinary retry path (green verify → work committed) the tree is already clean and
@@ -56,6 +65,7 @@ export interface QuarantineRetryDiffLeafDeps {
   readonly gitRunner: GitRunner;
   readonly logger: Logger;
   readonly writeFile: WriteFile;
+  readonly taskRepo: UpdateTask;
 }
 
 export interface QuarantineRetryDiffLeafOpts {
@@ -71,11 +81,15 @@ interface RetryQuarantineInput {
   /** Names the patch file, the same way the retry's reader does. */
   readonly task: Pick<Task, 'id' | 'retiredAttempts'>;
   readonly reproduction: ReproductionArtifact | undefined;
+  /** The task, when its tree holds work an earlier launch left; see {@link returnRestoredWork}. */
+  readonly restoredInto: InProgressTask | undefined;
 }
 
 interface RetryQuarantineOutput {
   /** Clear `ctx.reproductionArtifact` — the validated test is no longer in the tree. */
   readonly dropReproduction: boolean;
+  /** The task pointing at the restored work again. */
+  readonly task?: InProgressTask;
 }
 
 /**
@@ -152,6 +166,40 @@ const setAside = async (
   return true;
 };
 
+/** Stash the whole tree under the task's own pointer, so the next attempt's restore brings it back. */
+const returnRestoredWork = async (
+  deps: QuarantineRetryDiffLeafDeps,
+  opts: QuarantineRetryDiffLeafOpts,
+  sprintId: SprintId,
+  task: InProgressTask,
+  log: Logger
+): Promise<RetryQuarantineOutput> => {
+  const stashMessage = quarantineStashMessage(sprintId, task.id);
+  const context = { taskId: String(task.id), stashMessage };
+  const stashed = await gitStashPush(deps.gitRunner, opts.cwd, stashMessage);
+  if (!stashed.ok) {
+    log.warn('could not stash the restored work — the retried attempt will find it in the tree', {
+      ...context,
+      error: stashed.error.message,
+    });
+    return { dropReproduction: false };
+  }
+  if (!stashed.value.stashed) return { dropReproduction: false };
+  log.info('restored work set aside — the next attempt continues from it', context);
+  const measured = await measureQuarantine(deps.gitRunner, opts.cwd, stashMessage, log);
+  // A failed write is logged there; settle-attempt persists the same pointer off ctx right after.
+  await recordInterruptedWorkUseCase({
+    task,
+    sprintId,
+    stashMessage,
+    ...measured,
+    taskRepo: deps.taskRepo,
+    logger: deps.logger,
+  });
+  const { stat, entries, entry } = measured;
+  return { dropReproduction: false, task: withQuarantinedDiff(task, stashMessage, stat, entries, entry) };
+};
+
 const setAsideKeepingReproduction = async (
   deps: QuarantineRetryDiffLeafDeps,
   opts: QuarantineRetryDiffLeafOpts,
@@ -193,6 +241,10 @@ const setAsideKeepingReproduction = async (
   return { dropReproduction };
 };
 
+/** The tree holds work an earlier launch left, which may be the only copy of commits the sprint branch lacks. */
+export const holdsRestoredWork = (ctx: ImplementCtx): boolean =>
+  ctx.currentTask !== undefined && restoredWorkContext(ctx.currentTask) !== undefined;
+
 export const quarantineRetryDiffLeaf = (
   deps: QuarantineRetryDiffLeafDeps,
   opts: QuarantineRetryDiffLeafOpts,
@@ -200,18 +252,28 @@ export const quarantineRetryDiffLeaf = (
 ): Element<ImplementCtx> =>
   leaf<ImplementCtx, RetryQuarantineInput, RetryQuarantineOutput>(`quarantine-retry-diff-${String(taskId)}`, {
     useCase: {
-      execute: async (input): Promise<Result<RetryQuarantineOutput, DomainError>> =>
-        Result.ok(
-          await setAsideKeepingReproduction(deps, opts, input, deps.logger.named('task.quarantine-retry-diff'))
-        ),
+      execute: async (input): Promise<Result<RetryQuarantineOutput, DomainError>> => {
+        const log = deps.logger.named('task.quarantine-retry-diff');
+        return Result.ok(
+          input.restoredInto !== undefined
+            ? await returnRestoredWork(deps, opts, input.sprintId, input.restoredInto, log)
+            : await setAsideKeepingReproduction(deps, opts, input, log)
+        );
+      },
     },
     input: (ctx): RetryQuarantineInput => ({
       sprintId: ctx.sprintId,
       attemptN: ctx.currentTask?.attempts.length ?? 0,
       task: ctx.currentTask ?? { id: taskId },
       reproduction: ctx.reproductionArtifact,
+      restoredInto: ctx.currentTask?.status === 'in_progress' && holdsRestoredWork(ctx) ? ctx.currentTask : undefined,
     }),
-    output: (ctx, out) => (out.dropReproduction ? { ...ctx, reproductionArtifact: undefined } : ctx),
+    output: (ctx, out) => {
+      if (out.dropReproduction) return { ...ctx, reproductionArtifact: undefined };
+      const { task } = out;
+      if (task === undefined) return ctx;
+      return { ...ctx, currentTask: task, tasks: (ctx.tasks ?? []).map((t) => (t.id === task.id ? task : t)) };
+    },
     label: 'Stash retry diff',
     internal: true,
   });

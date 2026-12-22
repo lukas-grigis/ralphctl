@@ -223,8 +223,8 @@ const attemptWorkLeaves = (
     taskId
   ),
   // Restore a blocked diff an earlier launch quarantined, on a relaunch after an operator unblock,
-  // unless the operator chose a fresh start; same-run retries stash under `attempt-<N>-rejected-diff`,
-  // which is never restored. AFTER pre-task-verify, so the
+  // unless the operator chose a fresh start. A same-run retry gets such work back too; anything else it
+  // set aside sits under `attempt-<N>-rejected-diff`, which is never restored. AFTER pre-task-verify, so the
   // baseline measures HEAD rather than previously rejected work, and guarded so the stash is only
   // popped when a generator turn is guaranteed to follow: a pre-verify block leaves the diff where
   // it is (see `restoreBeforeFirstTurn`). A no-op when no matching stash exists (the common case);
@@ -361,7 +361,7 @@ const attemptSettleLeaves = (
     `quarantine-retry-diff-guard-${String(taskId)}`,
     setsAsideRetryDiff(effectiveMaxAttempts),
     quarantineRetryDiffLeaf(
-      { gitRunner: deps.gitRunner, logger: deps.logger, writeFile: deps.writeFile },
+      { gitRunner: deps.gitRunner, logger: deps.logger, writeFile: deps.writeFile, taskRepo: deps.taskRepo },
       { cwd: repo.path, sprintDir: opts.sprintDir },
       taskId
     )

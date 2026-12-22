@@ -566,7 +566,7 @@ describe('restoreBlockedDiffLeaf — the operator decision and its recorded outc
     ]);
   });
 
-  it('continue: persists the restored stamp BEFORE the pop, and the consumed fact is gone', async () => {
+  it('continue: persists the restored stamp BEFORE the pop, and drops the fact only once the pop consumed it', async () => {
     let savedAtPop: readonly Task[] = [];
     const ref: { harness?: LeafHarness } = {};
     const git = fakeGit({
@@ -583,8 +583,9 @@ describe('restoreBlockedDiffLeaf — the operator decision and its recorded outc
 
     const expected = { kind: 'restored', stashMessage: message, stat: STAT };
     expect(savedAtPop.map(priorWorkOf)).toStrictEqual([expected]);
-    expect(harness.saved).toHaveLength(1);
-    expect(harness.saved[0]?.quarantinedDiff).toBeUndefined();
+    expect(savedAtPop[0]?.quarantinedDiff).toMatchObject({ stashMessage: message, nextAttempt: 'continue' });
+    expect(harness.saved.map(priorWorkOf)).toStrictEqual([expected, expected]);
+    expect(harness.saved[1]?.quarantinedDiff).toBeUndefined();
     expect(priorWorkOf(out.value.ctx.currentTask)).toStrictEqual(expected);
     expect(out.value.ctx.tasks?.[0]?.quarantinedDiff).toBeUndefined();
     expect(harness.journal[0]).toContain('quarantined diff restored into attempt 1 — the stash entry is consumed');

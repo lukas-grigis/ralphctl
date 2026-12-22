@@ -85,8 +85,9 @@ import {
  * stamped on the running attempt as a typed `priorWork` outcome, persisted, journaled to
  * `progress.md` and projected onto `ctx.currentTask` and `ctx.tasks` (the serial epilogue's
  * whole-list save would otherwise write the unstamped copy back). A successful pop drops the entry,
- * so `restored` is persisted BEFORE the pop and re-stamped `not-restored` if the pop fails: a crash
- * in between then over-reports restored work in the tree, never under-reports it.
+ * so `restored` is persisted BEFORE the pop and re-stamped `not-restored` if the pop fails. The
+ * pointer goes only AFTER the pop: a crash in between leaves it naming an entry that is still there
+ * (the next launch restores it) or already gone (the next launch clears it).
  * `AbortError` stays the one exception: the leaf framework checks `signal?.aborted` around the use
  * case, so a mid-run cancel surfaces as an `aborted` trace entry verbatim — this best-effort swallow
  * only ever catches the `StorageError` a git call returns.
@@ -462,11 +463,12 @@ const restoreOntoCleanTree = async (
   };
   const preStamped = stamp(env, task, restoredOutcome);
   const popped = await popOntoCleanTree(env.deps.gitRunner, env.opts.cwd, env.log, env.taskId, saved, async () => {
-    if (preStamped !== undefined) await persistTask(env, preStamped);
+    if (preStamped !== undefined) await persistTask(env, { ...preStamped, quarantinedDiff: saved });
   });
   switch (popped.kind) {
     case 'restored':
       if (preStamped === undefined) return { restored: true, task };
+      await persistTask(env, preStamped);
       await appendBreadcrumb(env, preStamped, restoredOutcome);
       return { restored: true, task: preStamped };
     case 'vanished': {

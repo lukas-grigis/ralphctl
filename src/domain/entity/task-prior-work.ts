@@ -1,5 +1,5 @@
 import { Result } from '@src/domain/result.ts';
-import type { PriorWorkNotRestoredReason, PriorWorkOutcome } from '@src/domain/entity/attempt.ts';
+import type { Attempt, PriorWorkNotRestoredReason, PriorWorkOutcome } from '@src/domain/entity/attempt.ts';
 import type {
   BlockCause,
   BlockedTask,
@@ -92,17 +92,17 @@ const sameFact = (a: QuarantinedDiff | undefined, b: QuarantinedDiff): boolean =
   sameStat(a.stat, b.stat);
 
 /**
- * Record a fresh quarantine on a blocked task. The stat describes the entry just pushed (the newest
- * under the key), so it replaces any earlier one, and a decision from a previous unblock is dropped —
+ * Point a task at the stash entry just pushed for it. The stat describes that entry (the newest under
+ * the key), so it replaces any earlier one, and a decision from a previous unblock is dropped —
  * the next unblock decides about the new diff. Returns the same object when nothing changed.
  */
-export const withQuarantinedDiff = (
-  task: BlockedTask,
+export const withQuarantinedDiff = <T extends BlockedTask | InProgressTask>(
+  task: T,
   stashMessage: string,
   stat?: DiffStat,
   entries?: number,
   entry?: string
-): BlockedTask => {
+): T => {
   const next: QuarantinedDiff = {
     stashMessage,
     ...(entry !== undefined ? { entry } : {}),
@@ -213,22 +213,23 @@ const retiredVerdict = (task: Task): string | undefined => {
  * answers on a `restored` stamp — the attempt that just popped, or an interrupted earlier one on a cold
  * restart. Only `running` and `aborted` attempts leave the tree as they found it; any other settled
  * attempt committed the draft, stashed it for a retry, or quarantined it on a block, so the walk stops.
+ * It stops at any other stamp too: that attempt found the draft in the stash and left it there.
  * A blocked task's draft was quarantined whatever its last attempt's status.
  */
 export const restoredWorkContext = (task: Task): RestoredWorkContext | undefined => {
   if (task.status === 'blocked') return undefined;
-  for (let i = task.attempts.length - 1; i >= 0; i--) {
-    const att = task.attempts[i];
-    if (att === undefined || att.commitSha !== undefined) return undefined;
-    if (att.status !== 'running' && att.status !== 'aborted') return undefined;
-    if (att.priorWork?.kind === 'restored') {
-      const { stat } = att.priorWork;
-      const critique = retiredVerdict(task);
-      return {
-        ...(stat !== undefined ? { stat } : {}),
-        ...(critique !== undefined ? { critique } : {}),
-      };
-    }
+  const cutShort = (a: Attempt): boolean =>
+    a.commitSha === undefined && (a.status === 'running' || a.status === 'aborted');
+  for (const attempt of [...task.attempts].reverse()) {
+    if (!cutShort(attempt)) return undefined;
+    if (attempt.priorWork === undefined) continue;
+    if (attempt.priorWork.kind !== 'restored') return undefined;
+    const { stat } = attempt.priorWork;
+    const critique = retiredVerdict(task);
+    return {
+      ...(stat !== undefined ? { stat } : {}),
+      ...(critique !== undefined ? { critique } : {}),
+    };
   }
   return undefined;
 };
