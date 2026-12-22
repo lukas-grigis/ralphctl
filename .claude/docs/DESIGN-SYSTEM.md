@@ -166,28 +166,33 @@ Every non-Home view mounts through `<ViewShell>`:
 ```
 
 **Views never render their own header, hint strip, or status bar.** `ViewShell` + router own all three.
-Home is the single exception — it renders the Banner + pipeline map instead of a SectionStamp.
+Home is the single exception — it renders the Banner + status card (with the `SprintPipeline` line) instead of a
+SectionStamp.
 
 **Height regimes.** The boxed 12-row banner needs both width (≥ 100) and height (≥ 56 rows — what Home's whole menu
 needs beside it); below either, every view gets the compact strip. Under 40 rows (`useShortTerminal`) the chrome also
-drops its blank spacer rows (breadcrumb margins, section-stamp gap, Home card inner gaps) so the WORK group stays
-above the fold at 80x24. Nothing else moves and no key changes.
+drops its blank spacer rows (breadcrumb margins, section-stamp gap, Home card inner gaps) to keep the menu's first
+groups above the fold at 80x24. Nothing else moves and no key changes.
 
 **Two chrome lines never wrap.** The breadcrumb / header line and the footer hint line are each exactly one terminal
 row at any width. Each side of the header is one truncating `Text`. The path keeps its start; the right side is
 fitted to what is left (`fitBreadcrumbRight`): project / sprint names clip with `…` first, the `[P]` / `[S]` hints
 stay whole, and the status badge goes only when names would drop below six cells; the footer drops whole hints before clipping one mid-word
 (`fitHints` in `keyboard-hints.tsx`: the view's own hints and `? help` / `q quit` are pinned, the global tail goes
-right to left). A row of shrinking `Box`es is the failure mode — Yoga squeezes each child until its text wraps into
-one-letter columns — so never build either line out of sibling Boxes.
+right to left; while a prompt owns the keyboard the footer is only `ctrl+c quit`). A row of shrinking `Box`es is
+the failure mode — Yoga squeezes each child until its text wraps into one-letter columns — so never build either
+line out of sibling Boxes.
 
 **The Execute header card carries one more row**: the main-step strip (`FlowProgressStrip`), between the model lines
 and the task locator, at every width and for every flow (§ 7.8). The locator reads `step <label>` while running and
 `failed at <label>` once settled failed — never a raw element name.
 
 **Home menu groups**, top to bottom: `NEEDS ATTENTION` (only while something needs the operator — § 5.0, § 5.1a),
-`SWITCH SPRINT` (digit quick-switch + `+`), `WORK`, `OBSERVE`, `SYSTEM` (Settings, Skills, Doctor, Housekeeping `H`).
-Every row shows its `[hotkey]`; an attention row seeds the cursor so `↵` acts on it.
+`NEXT STEP`, `SWITCH SPRINT` (digit quick-switch + `+`), `WORK`, `OBSERVE`, `SYSTEM` (Settings, Skills, Doctor,
+Housekeeping `H`). The cursor starts on the first row, so `↵` does the most urgent thing. `NEXT STEP`
+(`home-internals/next-step-items.ts`) turns the `buildNextSteps` rows into menu rows `↵` can act on, each explained on
+focus; while a run is live on the current sprint it offers `Watch <run>` instead. An interrupted task replaces the plain
+Implement row, and `+ Create new sprint` is left out while `NEXT STEP` already offers it. Rows with a hotkey show it.
 
 ## 4. Component inventory
 
@@ -201,11 +206,11 @@ the same job.
 | `ViewShell`              | Frame for every view. Owns header + body + hints spacing.                                                           |
 | `SectionStamp`           | `▣ VIEW TITLE ━━━…` header. Brand-mustard accent.                                                                   |
 | `Breadcrumb`             | Header line under the banner: route path left, `project: … [P] · sprint: … [S]` right. One clipped line.            |
-| `StatusBar`              | Breadcrumb + global hotkey hints. Owned by router. Never from a view.                                               |
+| `StatusBar`              | Breadcrumb + global hotkey hints; only `ctrl+c quit` while a prompt is up. Owned by router, never a view.           |
 | `KeyboardHints`          | One truncating `Text` of `key label` hints; `fitHints` drops whole hints to fit. Published via `useViewHints([…])`. |
 | `QuitConfirmOverlay`     | Quit with live runs: `[y/N]`, default No (§ 6.5). Mounted in `Layout`.                                              |
-| `HelpOverlay`            | Modal `?`-key overlay. Driven by the centralised keyboard map.                                                      |
-| `Banner`                 | Home-only Ralph banner + pipeline map. Do not reuse elsewhere.                                                      |
+| `HelpOverlay`            | Modal `?`-key overlay from the keyboard map. Sized to the scroll viewport's rows, opens at the top.                 |
+| `Banner`                 | Home-only Ralph banner. Do not reuse elsewhere.                                                                     |
 | `MemoryPressureBanner`   | Heap-pressure strip mounted at App root. Subscribes to the EventBus.                                                |
 | `ChainLogDegradedBanner` | Latched warning when the on-disk `chain.log` sink can't keep up. Mounted at App root.                               |
 
@@ -214,8 +219,8 @@ the same job.
 | Component        | Purpose                                                                                                                                                                                                                                                                                                       |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Card`           | Bordered content box. Base for ResultCard.                                                                                                                                                                                                                                                                    |
-| `ResultCard`     | Chain-settlement outcome card for the Execute-view footer: `kind` is `success` / `failed` / `aborted`. Carries `title`, `summary`, `fields`, `nextSteps`, `forensics`. For info / warning / precondition surfaces in other views, use `Card` (tone `info` / `warning` / `error` / `success`) or `EmptyState`. |
-| `NextStepList`   | Renders "what to do next" rows (`<key> → <label> (<detail>)`) from `buildNextSteps` (`ui/shared/next-steps.ts`). One renderer for all three surfaces — the settled `ResultCard`, Home's sprint card, the Flows orientation card. Never re-derive the wording in a view.                                       |
+| `ResultCard`     | Outcome card at the top of a settled Execute run: `kind` is `success` / `attention` (finished, tasks blocked) / `failed` / `aborted`. Carries `title`, `outcome`, `summary`, `nextSteps`, `nextStepsHint`, `forensics`. Elsewhere use `Card` (tone `info` / `warning` / `error` / `success`) or `EmptyState`. |
+| `NextStepList`   | Renders "what to do next" rows (`<key> → <label> (<detail>)`) from `buildNextSteps` (`ui/shared/next-steps.ts`): the settled `ResultCard`, the Flows orientation card, Sprint detail's `NextStepCard`. Home shows the same rows as menu items (§ 3). Never re-derive the wording in a view.                   |
 | `WindowedList`   | Universal windowed-list primitive (`windowed-list.tsx`). Id-based cursor, arrows-primary navigation, `▴/▾` overflow cues. **Use this for every long, scrollable, homogeneous list** — replaces the deleted `CardList` and `ListView`.                                                                         |
 | `ListCard`       | Shared frame for cards in a vertical list (tickets, tasks); thin wrapper over `Card`.                                                                                                                                                                                                                         |
 | `FieldList`      | Aligned `[label, value]` rows. Used inside cards and detail views.                                                                                                                                                                                                                                            |
@@ -225,10 +230,9 @@ the same job.
 | `OverflowRow`    | `▴ N more` / `▾ N more` cue row emitted by `WindowedList` when items are clipped above or below the visible window. Optional `label` overrides the trailing word (default `more`) for a caller with its own copy.                                                                                             |
 | `AsyncListFrame` | Owns the `overlay → loading → error → empty → children` ladder for a `useAsyncLoad`-backed view (`async-list-frame.tsx`). Reuses `LoadingRow` / `LoadErrorRow`; pass an `EmptyState` as `empty`. First consumer: the sprint picker's `PickerBody`.                                                            |
 | `Divider`        | Horizontal rule.                                                                                                                                                                                                                                                                                              |
-| `ScrollRegion`   | Scrollable viewport with PgUp/PgDn.                                                                                                                                                                                                                                                                           |
-| `PipelineMap`    | Home phase map (refine → plan → implement → close).                                                                                                                                                                                                                                                           |
-| `SprintPipeline` | Sprint-detail kanban-style summary.                                                                                                                                                                                                                                                                           |
-| `ActionMenu`     | Home action menu + submenus. Items built by `home-internals/menu-items.ts` (`buildMenuItems`).                                                                                                                                                                                                                |
+| `ScrollRegion`   | Scrollable viewport with PgUp/PgDn. Keeps the focused row visible; on menu pages prints `▴/▾ N more` cues (§ 6.4).                                                                                                                                                                                            |
+| `SprintPipeline` | One-line `Refine → Plan → Implement → Review → Done` tracker shared by Home, Flows and Sprint detail.                                                                                                                                                                                                         |
+| `ActionMenu`     | Menu for Home and Flows. Home's items come from `home-internals/menu-items.ts` (`buildMenuItems`).                                                                                                                                                                                                            |
 
 ### 4.3 Execute-view family
 
@@ -239,7 +243,8 @@ Specialised components owned by `ExecuteView`. Don't import them from other view
 | `FlowProgressStrip`     | One-line main-step strip in the header (`steps ■ Prepare → ◆ Run tasks 0/1 → ◇ Finish`, position or `failed at …` right-aligned). One truncating `Text`; `fitStepStrip` degrades full labels → glyph-only except the active step → active step alone.                                                                         |
 | `FlowStepsTree`         | Read-only step tree over the flow-progress projection (sidebar Steps, full-width Steps, or the main column of a flow without task work items). Windowed (`computeListWindow` + `OverflowRow`), anchored on the running row, or the failed row once settled failed. A failed step's message sits on its own row, never inline. |
 | `TaskStepTree`          | The same rows inside an expanded task card: Prepare / Attempt n/N / Round n/N / Verify / Commit / Finish. A short round renders inline (`◆ Round 2/5 · ⠼ Generate · ◇ Evaluate`); a finished round ends in a `✓` / `✗ dimensions` / `?` verdict chip.                                                                         |
-| `TasksPanel`            | Dependency-aware per-task card list. Status pill + activity. Cards collapsed by default; `j`/`k` nav, `Enter`/`Space` expand.                                                                                                                                                                                                 |
+| `TasksPanel`            | Dependency-aware per-task card list of a live run. Status pill + activity. `j`/`k` nav, `Enter`/`Space` expand. On a settled run it shows only the card opened from `SettledTaskList`.                                                                                                                                        |
+| `SettledTaskList`       | Settled run: one row per task plus its blocked / warning / prior-work line. `space` opens the card.                                                                                                                                                                                                                           |
 | `RecentEventsTail`      | Rolling log-tail panel. Receives pre-filtered `LogEvent[]` as a prop.                                                                                                                                                                                                                                                         |
 | `TokenBudgetCard`       | Subscribes to `TokenUsageEvent`; renders `(input + output) / contextWindow` progress bar.                                                                                                                                                                                                                                     |
 | `BaselineHealthCard`    | Renders `SprintExecution.setupRanAt` history in the context column.                                                                                                                                                                                                                                                           |
@@ -279,7 +284,9 @@ There is no file-browser or single-`editor` method on the port; the path-picker 
 renderer components selected by prompt `kind` (`text` / `textarea` / `confirm` / `choice` / `multi-choice`).
 
 `askTextArea` is the Claude-style multi-line inline editor (↵ submits; `\↵` or ctrl+j inserts a newline; Esc
-cancels). No external editor spawn.
+cancels). No external editor spawn. Its hint line reads `↵ submit · \↵ newline · ←/→/↑/↓ cursor · home/end edge ·
+esc <escLabel> · ctrl+w word · ctrl+u clear`. `escLabel` is the caller's wording; without one `PromptHost` says
+`cancel run` for a run's question and `cancel` otherwise.
 
 `<MultiSelectPrompt>` (used both by `askMultiChoice`'s queue path and view-local mounts) supports
 `Choice.disabled` (dims the row, skips it on cursor movement and `a` select-all, rejects a direct
@@ -291,14 +298,14 @@ list) instead of forcing every choice from scratch.
 
 Pick the right surface for the state. Don't mix raw `<Text color={inkColors.error}>…</Text>` with `ResultCard`.
 
-| State                   | Surface                                                                             | Notes                                                 |
-| ----------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Loading / running       | `<Spinner label="…" />`                                                             | Info color default. Never bare text.                  |
-| Empty (no data)         | `<EmptyState>` or `<Card tone="info" />`                                            | "No X yet" + next-step pointer.                       |
-| Precondition failed     | `<Card tone="warning" />`                                                           | "Needs Y first" + next-step pointer.                  |
-| Error                   | `<Card tone="error" />`                                                             | One-line message. No stack dumps in user-facing copy. |
-| Success / terminal done | `<Card tone="success" />` (or the Execute footer's `<ResultCard kind="success" />`) | fields + next steps.                                  |
-| Idle (waiting on input) | the prompt itself                                                                   | Don't render a spinner while a prompt is up.          |
+| State                   | Surface                                                                | Notes                                                 |
+| ----------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------- |
+| Loading / running       | `<Spinner label="…" />`                                                | Info color default. Never bare text.                  |
+| Empty (no data)         | `<EmptyState>` or `<Card tone="info" />`                               | "No X yet" + next-step pointer.                       |
+| Precondition failed     | `<Card tone="warning" />`                                              | "Needs Y first" + next-step pointer.                  |
+| Error                   | `<Card tone="error" />`                                                | One-line message. No stack dumps in user-facing copy. |
+| Success / terminal done | `<Card tone="success" />` (on a settled Execute run, `<ResultCard />`) | fields + next steps.                                  |
+| Idle (waiting on input) | the prompt itself                                                      | Don't render a spinner while a prompt is up.          |
 
 ### 5.0 Waiting on the operator
 
@@ -325,13 +332,11 @@ yet". Every surface that renders a task's own status agrees on `inkColors.error`
 signal kind, reused verbatim on the status card and the sidebar minimap so a blocked row never
 reads as an ordinary skip (`phaseDisabled ◌`) or pending (`phasePending ◇`) row.
 
-Rollup counts (Home's hero card, the Sprints-list row) render as a trailing `N blocked` — a bold
-`inkColors.error` count + a dim label, appended after the existing `pending` / `approved` sub-counts
-with the same bullet-separated, iconless shape those already use. Don't prefix it with
-`glyphs.warningGlyph` or any other icon — the count + color carries the state on its own, matching how
-`pending` / `approved` render right next to it. Sprint-detail's own `Tasks` field is the one exception:
-it's a plain `FieldList` value (`N  (M done · K blocked)`, default weight, no color) rather than a
-rollup badge.
+Rollup counts render as the last bullet-separated, iconless part: `N tasks blocked` in `inkColors.error` on Home's
+card, `N blocked` (bold error count + dim label) on the Sprints-list row. Don't prefix it with
+`glyphs.warningGlyph` or any other icon — the count + color carries the state on its own. Sprint-detail's own
+`Tasks` field is the one exception: it's a plain `FieldList` value (`N (M done · K blocked)`, default weight, no
+color) rather than a rollup badge.
 
 The card's `blockedReason` (first line, `⚠` icon, warning tone) renders whether the card is collapsed
 or expanded — it's the headline fact. When the block came from a generator `task-blocked` signal that
@@ -381,12 +386,10 @@ Toast copy for the unblock outcomes (`✓ unblocked "<name>" — next attempt co
 still blocked`, and the bulk summary) lives in `prior-work.ts` / `unblock-feedback.ts`; the bulk question's rows read
 `<name> — <stat> · <why it stopped>`.
 
-**Anchoring.** Once a run settles (no task left in flight), the Tasks panel's card cursor — and with
-it the windowed list's visible slice — anchors on the FIRST `blocked` task instead of unconditionally
-the last one. Without this, a task blocked early in a long list would fall behind a dim "N more above"
-cue the instant the run finished, exactly the failure mode a blocked task's added attention-color exists
-to prevent. The same fallback seeds which card auto-expands as the settled summary. Only when nothing
-is blocked does the cursor fall through to the last card (unchanged pre-existing behaviour).
+**Anchoring.** Once a run settles, the Tasks panel collapses to `SettledTaskList`; no card opens by itself. The cursor,
+and with it the visible window, starts on the task the run stopped in, else the first `blocked` one, else the last, so
+a task blocked early in a long list is never hidden behind an "N more above" cue. Closing an opened card returns the
+cursor to it.
 
 **Reconciling a live trace against the polled entity.** The Execute view's bucketed trace and the polled
 task list can disagree for two reasons, both corrected wherever a bucket drives a status-sensitive
@@ -449,22 +452,24 @@ only and are suspended while a prompt or overlay is mounted.
 
 ### 6.2 Execute-view keys — active when Execute view owns the focus
 
-| Key               | Action                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| `j` / `↓`         | Next task card / row                                                                   |
-| `k` / `↑`         | Previous task card / row                                                               |
-| `Enter` / `Space` | Expand / collapse card or commit row                                                   |
-| `Esc`             | Collapse expanded card                                                                 |
-| `e`               | Expand done-criteria for the active card                                               |
-| `v`               | Open the focused card's evaluation verdict (`evaluation.md`)                           |
-| `c`               | Open cancel-scope picker (attempt vs flow)                                             |
-| `D`               | Detach (background the flow)                                                           |
-| `r`               | Settled run only — reset to Flows so the launch triggers are re-evaluated              |
-| `u`               | Settled run only, with a blocked task focused — unblock it ([§5.1](#51-blocked-tasks)) |
+| Key       | Action                                                                                 |
+| --------- | -------------------------------------------------------------------------------------- |
+| `j` / `↓` | Next task card / row                                                                   |
+| `k` / `↑` | Previous task card / row                                                               |
+| `Enter`   | Live: expand / collapse card or commit row. Settled: Home                              |
+| `Space`   | Live: same as `Enter`. Settled: open the focused task's card                           |
+| `Esc`     | Collapse / close the expanded card; on a settled run with none open, Home              |
+| `e`       | Expand done-criteria for the active card                                               |
+| `v`       | Open the focused card's evaluation verdict (`evaluation.md`)                           |
+| `c`       | Open cancel-scope picker (attempt vs flow)                                             |
+| `D`       | Detach (background the flow)                                                           |
+| `r`       | Settled run only — Flows on top of Home, so launch triggers are re-evaluated           |
+| `u`       | Settled run only, with a blocked task focused — unblock it ([§5.1](#51-blocked-tasks)) |
 
 `c` / `D` are live only while the chain runs; `r` only once it has settled, so the two sets never
-contend. A settled run's hint strip reads `↵ home · r re-run · g progress · v evaluation` (`g` is the
-global progress-overlay chord — hinted here, handled globally, never bound twice), plus a trailing
+contend. A settled run's hint strip reads `↵ home · r flows · space open task · g progress · v evaluation`
+(`r re-run` after a failed or stopped run, `space close task` while a card is open; `g` is the global
+progress-overlay chord — hinted here, handled globally, never bound twice), plus a trailing
 `u unblock` once the run left a task blocked. `u` is advertised ONLY in the settled set: the Tasks
 panel's own `u` chord is a no-op while a run is live (blocked-task ids are forced empty mid-run — a
 polled entity can flip `blocked` while the in-memory run still thinks it owns the task, and honouring
@@ -512,7 +517,8 @@ useViewKeys(
 - `hidden: true` drops the hint but keeps the handler — for a key that IS inert but whose handler
   exists to say why (a silent swallow reads as a bug to anyone who found the key in `?`).
 - `active: false` mutes the whole dispatcher while a modal / confirm overlay owns the keyboard;
-  hints are unaffected, so the strip keeps describing the screen underneath.
+  hints are unaffected, so the strip keeps describing the screen underneath. The exception is a prompt,
+  which reduces the footer to `ctrl+c quit`.
 
 A view that publishes hints without owning any local keys can still call `useViewHints` directly.
 
@@ -533,7 +539,7 @@ Rules:
 - **Any undocumented key is a bug.** If a view responds to it, hint for it — with `useViewKeys`
   the two come from the same entry, so the only way to break this is `hidden: true`, which owes a
   comment naming the reason.
-- `Enter` on a terminal/result state pops the view.
+- `Enter` on a terminal/result state pops the view (a settled Execute run goes Home).
 - `Esc` inside a submode returns to the parent mode before being claimed by the router.
 
 ### 6.4 Windowed-list navigation contract
@@ -559,7 +565,7 @@ the view shows a nav hint. **Do not list `j`/`k` (or `PgUp`/`PgDn` / `Home`/`End
 — they apply to every list and are documented once in the help overlay's `Lists` section (generated
 from `listKeys`). A per-view hint strip names only the view's own keys plus the primary `↑/↓` move.
 
-**Canonical `useViewHints` spellings.** Reuse the [§6.3](#63-view-local-keys--published-via-useviewhints)
+**Canonical `useViewHints` spellings.** Reuse the [§6.3](#63-view-local-keys--declared-once-via-useviewkeys)
 vocabulary: `↑/↓` → `move`, `Enter` → `open` / `confirm` / `run`. Inline-detail lists use
 `Enter` → `expand/collapse` ([§7.2](#72-list-views)).
 
@@ -576,7 +582,9 @@ old index. Always pass a stable id; never re-key a windowed list by array index.
 **`suppressScrollArrows` rule.** A view that owns a list cursor AND whose content can exceed the
 viewport must pass `suppressScrollArrows` to its `ViewShell` so the page-level `ScrollRegion` does
 not double-handle `↑/↓` / `PgUp`/`PgDn`. The list cursor wins; the page scroll yields. Views without
-a list cursor leave `ScrollRegion` to handle arrows normally.
+a list cursor leave `ScrollRegion` to handle arrows normally. Two exceptions: a page holding an `ActionMenu` yields the
+arrow and page keys without the prop (its rows register with the region, which prints the overflow cues), and a settled
+Execute run with a task card open gets the scroll keys back, since the card has no cursor.
 
 ### 6.5 Keyboard ownership — one owner per keystroke
 
@@ -614,8 +622,8 @@ Each view type has one shape. Don't invent a new one.
 </ViewShell>
 ```
 
-Reserve `<ResultCard kind="success|failed|aborted" />` for chain-settlement footers; ordinary views terminate
-with `Card`.
+Reserve `<ResultCard kind="success|attention|failed|aborted" />` for the card at the top of a settled run; ordinary
+views terminate with `Card`.
 
 - Drive phase state from local React state or `useReducer`.
 - `phase.step` drives the spinner label — set it before each prompt.
@@ -650,6 +658,8 @@ pushes a dedicated `*-detail-view.tsx`).
 ### 7.4 Phase views (refine / plan / implement / review)
 
 - Behave like a workflow view: `SectionStamp`, phase state, an outcome card for the terminal state.
+- A settled Execute run leads with that card, then the collapsed tasks, then the header card as run details.
+  A create-sprint run that completes on screen goes straight to Home instead.
 - No bespoke input handlers — everything goes through the injected `InteractivePrompt` port.
 
 ### 7.5 Settings view — section tabs
@@ -657,7 +667,11 @@ pushes a dedicated `*-detail-view.tsx`).
 `SettingsView` is the only configuration surface dense enough to need an in-view nav primitive.
 It uses a **segmented section strip** (text tabs, no chrome) along the top: `← / →` cycle
 sections; `↑ / ↓` navigate fields inside the active section; `↵ / e` opens the editor for the
-focused field. Only one section's fields render at a time.
+focused field. Only one section's fields render at a time. The view lands on **Overview** (read-only: tool and model
+per step, tools found on this machine). The page scrolls to keep the focused row visible, and sections with more than
+six fields show a `3/10` position cue. **Presets** are grouped by family with a one-line explanation each, name the one
+in use (or `custom`), dim those whose tool is missing, and list what will change before applying. The escalation ladder
+under Harness shows the generator's tool and your own overrides only.
 
 **Why tabs over collapsible cards or a two-pane split.** A flat scroll listed ~30 editable rows
 in one column; the cursor path from the first preset button to the last harness budget was a
@@ -672,16 +686,16 @@ keypress-counting exercise. Three candidate fixes:
 - **Section tabs** — one horizontal strip, one body card below it. Discoverable (every section
   label is always on screen), bounded (the per-section row count is the per-section keypress
   budget), and the `←/→` idiom matches the canonical "prev/next page" vocabulary in
-  [§6.3](#63-view-local-keys--published-via-useviewhints).
+  [§6.3](#63-view-local-keys--declared-once-via-useviewkeys).
 
-Per-section row counts: `Presets 22`, `Global 1`, `Refine 3`, `Plan 3`,
+Per-section row counts: `Overview 0`, `Presets 26`, `Global 1`, `Refine 3`, `Plan 3`,
 `Implement 6` (generator triple + evaluator triple), `Readiness 3`, `Ideate 3`, `Create-PR 3`,
-`Harness 8` (seven scalar/select rows + one `map-add` action row; grows by one `map-entry` row per
+`Harness 10` (nine scalar/select rows + one `map-add` action row; grows by one `map-entry` row per
 user-defined escalation-map override), `Other 2`, `Storage 0` (read-only). Presets is the largest
-section; among the rest, Implement is the largest at 6 rows.
+section; among the rest, Harness is the largest.
 
 **Responsive fallback.** The section strip uses `flexWrap="wrap"`, so on terminals narrower
-than the strip's natural width (the default 11 labels) the strip wraps onto a
+than the strip's natural width (the default 12 labels) the strip wraps onto a
 second row. The body card below the strip is a stock `<Card>` — it follows the same
 single-column layout at every breakpoint, since the per-section field lists are short enough
 that wrapping was never the bottleneck. No special handling at `sm` is needed beyond the strip
@@ -843,7 +857,7 @@ Run this before opening a PR on a new TUI surface:
 - [ ] Every color / glyph / spacing value comes from `tokens.ts`.
 - [ ] All interaction is an `InteractivePrompt` call.
 - [ ] `useViewHints([…])` lists every key the view responds to.
-- [ ] Loading state uses `<Spinner>`; terminal states use a `Card` (or the Execute footer's `<ResultCard>`).
+- [ ] Loading state uses `<Spinner>`; terminal states use a `Card` (on a settled Execute run, `<ResultCard>`).
 - [ ] No use-case or adapter imported directly — flow factory or injected port only.
 - [ ] A test asserts the happy path renders the terminal outcome card (a `Card tone="success"`, or a chain-settlement
       `ResultCard kind="success"`).

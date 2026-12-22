@@ -18,42 +18,39 @@ silently surfacing as an empty "No tasks to implement" queue. When `settings.con
 When `maxParallelTasks > 1` (range 1–5, Zod-clamped), the above-the-chain orchestrator `runWaves`
 (`src/application/chain/run/wave-scheduler.ts`) runs each dependency wave's tasks concurrently up to
 that cap; waves stay strictly sequential (wave k+1 starts only after every branch of wave k settled and
-merged). Each task runs in its own isolated git worktree at `<sprintDir>/worktrees/wt-<taskId>`,
-forked from the sprint-branch tip; the repo's `setupScript` runs inside each fresh worktree (a
-worktree has none of the main repo's build artefacts), bracketed by a working-tree check
-(`worktree-setup-tree.ts`, a status snapshot before + after, plus a discard-and-reread only when the
-script actually introduced something): what the script changes there is matched against the main
-checkout's own recorded post-setup answer, never by re-reading the main checkout (sibling folds change it
-mid-wave). A path the main checkout already saw is discarded before the task's commit; an unseen path
-(or a status that can't be read) blocks only that task — it never hard-aborts the wave. Each worktree's
-commit is folded onto the single shared sprint branch
-(`git merge --ff-only`, else `cherry-pick`) through one serialised in-process fold queue, so a
-multi-task parallel sprint lands as one PR. When two same-wave tasks touch the same file the first
-folds cleanly; the second's cherry-pick conflicts → that task transitions to `blocked` (`cherry-pick
---abort`, siblings stay `done`); a relaunch re-forks from the advanced tip and usually succeeds.
-Waves partition on dependency edges, not file overlap — conflict is resolved at fold time, not
-scheduling time. The sprint lock (`repoLockFile(locksRoot, sprintDir)`) spans prologue + waves +
-epilogue using the same lock key as the serial path, so a serial and a parallel run of the same
-sprint mutually exclude. The wave fan-in updates only the one task each branch actually settled, so a
-branch that fails or aborts mid-wave can neither revert itself nor an already-`done` sibling the same
-wave already completed; a block or attempt that branch had already saved to disk right before failing is
-picked back up by the epilogue's `adopt-persisted-blocks` step ahead of its task-list write. A task is
-recorded `done` only once its fold landed the commit, so commits durably folded before an abort (or a
-crash) are never re-executed on relaunch, and an unfolded one is never recorded as done. Concurrent appends
-to `progress.md` and the learnings ledger are serialised through one in-process mutex (no torn lines
-under fan-out). Launch then applies a
-status-only stable override: `in_progress` tasks first (so a resumed sprint picks up the previously
-aborted task before any fresh work), then `todo`; V8's stable sort preserves dependency order within
-each status group. A `dependency-gate` leaf at the head of every per-task subchain enforces the
-prerequisite contract at run time: if a `dependsOn` task is `blocked`, the dependent transitions to
-`blocked` with `blockKind: 'upstream'` and the subchain body is skipped — no AI spawn wasted. A prerequisite
-that is merely unsettled (a parallel branch that failed before settling) leaves the dependent `todo` for a
-later launch instead, since no unblock would ever re-arm that block. `BlockedTask.blockKind: 'upstream' |
-'own'` is the structural discriminant; `isUpstreamBlocked` reads it — never the reason-string prefix. Legacy `tasks.json` entries without `blockKind` are migrated at
-read time. The gate is status-only and works in both the serial and parallel paths. Block is transitive by
-construction (A → B → C cascades automatically). Unblocking the root prerequisite cascade-unblocks the
-entire upstream-blocked subtree in one action (`unblockTaskUseCase` calls `upstreamBlockedDependents` and
-rewrites the list atomically); own-failure blocks are never auto-cleared.
+merged). A run in which a branch errored still runs the later waves and the epilogue, then ends failed naming the
+task. Each task runs in its own isolated git worktree at `<sprintDir>/worktrees/wt-<taskId>`, forked from the
+sprint-branch tip; the repo's `setupScript` runs inside each fresh worktree (a worktree has none of the main repo's
+build artefacts), bracketed by a working-tree check (`worktree-setup-tree.ts`, a status snapshot before + after,
+plus a discard-and-reread only when the script actually introduced something): what the script changes there is
+matched against the main checkout's own recorded post-setup answer, never by re-reading the main checkout (sibling
+folds change it mid-wave). A path the main checkout already saw is discarded before the task's commit; an unseen
+path (or a status that can't be read) blocks only that task — it never hard-aborts the wave. Each worktree's commit
+is folded onto the single shared sprint branch (`git merge --ff-only`, else `cherry-pick`) through one serialised
+in-process fold queue, so a multi-task parallel sprint lands as one PR. When two same-wave tasks touch the same
+file the first folds cleanly; the second's cherry-pick conflicts → that task transitions to `blocked` (`cherry-pick
+--abort`, siblings stay `done`); a relaunch re-forks from the advanced tip and usually succeeds. Waves partition on
+dependency edges, not file overlap — conflict is resolved at fold time, not scheduling time. The sprint lock
+(`repoLockFile(locksRoot, sprintDir)`) spans prologue + waves + epilogue using the same lock key as the serial
+path, so a serial and a parallel run of the same sprint mutually exclude. The wave fan-in updates only the one task
+each branch actually settled, so a branch that fails or aborts mid-wave can neither revert itself nor an
+already-`done` sibling the same wave already completed; a block or attempt that branch had already saved to disk
+right before failing is picked back up by the epilogue's `adopt-persisted-blocks` step ahead of its task-list
+write. A task is recorded `done` only once its fold landed the commit, so commits durably folded before an abort
+(or a crash) are never re-executed on relaunch, and an unfolded one is never recorded as done. Concurrent appends
+to `progress.md` and the learnings ledger are serialised through one in-process mutex (no torn lines under
+fan-out). Launch then applies a status-only stable override: `in_progress` tasks first (so a resumed sprint picks
+up the previously aborted task before any fresh work), then `todo`; V8's stable sort preserves dependency order
+within each status group. A `dependency-gate` leaf at the head of every per-task subchain enforces the prerequisite
+contract at run time: if a `dependsOn` task is `blocked`, the dependent transitions to `blocked` with `blockKind:
+'upstream'` and the subchain body is skipped — no AI spawn wasted. A prerequisite that is merely unsettled (a
+parallel branch that failed before settling) leaves the dependent `todo` for a later launch instead, since no
+unblock would ever re-arm that block. `BlockedTask.blockKind: 'upstream' | 'own'` is the structural discriminant;
+`isUpstreamBlocked` reads it — never the reason-string prefix. Legacy `tasks.json` entries without `blockKind` are
+migrated at read time. The gate is status-only and works in both the serial and parallel paths. Block is transitive
+by construction (A → B → C cascades automatically). Unblocking the root prerequisite cascade-unblocks the entire
+upstream-blocked subtree in one action (`unblockTaskUseCase` calls `upstreamBlockedDependents` and rewrites the
+list atomically); own-failure blocks are never auto-cleared.
 
 **Rate-limit retry is adapter-side.** The headless provider wrapper at
 `src/integration/ai/providers/_engine/rate-limit-backoff.ts` sleeps with exponential delay between 429
@@ -111,7 +108,8 @@ cold fallback is what makes that safe.
   generator or evaluator spawn exits without a valid `signals.json` (signals-missing / invalid-json /
   schema-mismatch) before the task self-blocks. Each nudge is a full resumed spawn; capped tighter
   than `maxTurns`/`maxAttempts` because it multiplies spawn cost INSIDE one round. Consumes no turn or
-  attempt budget — nudges happen before the turn is recorded. See `contract/_engine/corrective-retry.ts`.
+  attempt budget — nudges happen before the turn is recorded. Each rejected file is kept as
+  `signals.rejected-<n>.json`. See `contract/_engine/corrective-retry.ts`.
 - `plateauThreshold` (2–5, default 3) — consecutive evaluator rounds flagging the same failed-dimension
   set before the loop exits with a plateau warning; score improvement, commit-progress, or
   critique-Jaccard shift can exempt a round from counting. The default (3) is the smallest value that gives
@@ -257,14 +255,16 @@ times per task (harness pre + post + generator in-turn + evaluator in-turn). The
   the generator review the pre-task baseline rather than re-running it.
 - **`Repository.verifyGates`** (`VerifyGate[]` — `{ pathPrefix, command, timeoutMs? }`) enables per-module gate
   scoping: pre-task verify runs ALL gates (complete attribution baseline); post-task verify runs only the gates
-  whose `pathPrefix` matches the attempt's diff footprint (`git diff --name-only HEAD` + untracked), fail-fast.
-  A leading `./` or `/` on a prefix is ignored (`/`, `./` and `.` mean the repo root). A footprint probe failure or an empty footprint falls back to running all gates — a gate is never silently
-  skipped. A monorepo task touching one module no longer pays every other module's suite on every verify pass.
-  The legacy single `verifyScript` normalises to one catch-all `pathPrefix: ''` gate — non-gated repos are
-  byte-for-byte the prior behaviour. A diff-scoped green post does NOT license the next task's carry-baseline
-  pre-verify skip (`ctx.priorPostVerifyOutcome.coveredAllGates`): its `success` only covers the gates that
-  ran, so a gate already red outside that footprint would otherwise mis-attribute as `regressed` on the next
-  task. Only an unscoped run — legacy script or the run-ALL fallback — carries as a whole-tree baseline.
+  whose `pathPrefix` matches the attempt's diff footprint (`git diff --name-only HEAD` + untracked). It runs past a
+  gate that was already red and stops at the first gate that rejects the work. A leading `./` or `/` on a prefix is
+  ignored (`/`, `./` and `.` mean the repo root). A footprint probe failure or an empty footprint falls back to
+  running all gates — a gate is never silently skipped. A monorepo task touching one module no longer pays every
+  other module's suite on every verify pass. The legacy single `verifyScript` normalises to one catch-all
+  `pathPrefix: ''` gate — non-gated repos are byte-for-byte the prior behaviour. A diff-scoped green post does NOT
+  license the next task's carry-baseline pre-verify skip (`ctx.priorPostVerifyOutcome.coveredAllGates`): its
+  `success` only covers the gates that ran, so a gate already red outside that footprint would otherwise
+  mis-attribute as `regressed` on the next task. Only an unscoped run — legacy script or the run-ALL fallback —
+  carries as a whole-tree baseline.
 - **`settings.harness.skipPreVerifyOnFreshSetup`** (default `false`) — skip the FIRST pre-task verify of a run
   when this launch's own setup script already proved the tree green. The skip synthesizes the same green
   `VerifyRun` shape the carry-baseline path produces, so the `PRE_VERIFY_RESULTS` block and attribution fold
@@ -335,16 +335,16 @@ mirror self-heals on the next render. A one-syscall byte-ceiling guard (`LEDGER_
 `rotateIfOverCeiling` in `read-ledger.ts`) prevents loading a pathologically large ledger — an over-ceiling
 file is rotated to `.bak` and the mirror render is skipped rather than overwriting a real `learnings.md` with
 an empty view. At sprint close — BOTH the explicit `close-sprint` flow and the `review` flow's auto-done path —
-an opt-in, human-gated **distill** step (defaults to No) promotes curated, not-yet-promoted learnings into each
-provider's native context file via the same per-distinct-provider fan-out as `readiness` (one file
-per provider, no symlinks). The AI writes only the reconciled `## Learnings (ralphctl)` section body; the leaf
-splices it into the existing file in code (`business/context-file/splice-section.ts`), so everything outside the
-owned section stays byte-for-byte and the confirm gate shows the full spliced diff. `readiness` works the same
-way: with an existing context file the `agents-md-proposal` `content` carries only the new H2 sections, which
-the propose leaf appends (`appendSections`). The accepted ids are then stamped `promotedAt` so they are never re-proposed.
-The self-contained distill sub-chain runs while the sprint is still `review`, so a mid-distill abort
-leaves it un-closed and re-runnable. Prompt: `src/integration/ai/prompts/distill-learnings/`;
-implementation: `src/application/flows/_shared/memory/`.
+an opt-in, human-gated **distill** step (asked only when there are unpromoted learnings, defaults to No) promotes
+curated, not-yet-promoted learnings into each provider's native context file via the same per-distinct-provider
+fan-out as `readiness` (one file per provider, no symlinks). The AI writes only the reconciled `## Learnings
+(ralphctl)` section body; the leaf splices it into the existing file in code
+(`business/context-file/splice-section.ts`), so everything outside the owned section stays byte-for-byte and the
+confirm gate shows the full spliced diff. `readiness` works the same way: with an existing context file the
+`agents-md-proposal` `content` carries only the new H2 sections, which the propose leaf appends (`appendSections`).
+The accepted ids are then stamped `promotedAt` so they are never re-proposed. The self-contained distill sub-chain
+runs while the sprint is still `review`, so a mid-distill abort leaves it un-closed and re-runnable. Prompt:
+`src/integration/ai/prompts/distill-learnings/`; implementation: `src/application/flows/_shared/memory/`.
 
 **Skill suggestions.** The `readiness` flow acts on `SkillSuggestionsSignal`: after `write` and
 before `install-readiness-skills`, `offerSkillSuggestionsLeaf` surfaces each suggested skill —

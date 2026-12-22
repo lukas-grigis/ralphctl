@@ -41,7 +41,7 @@ its alt-screen behaviour differs.
 8. **Expected:** prompt shows the AI's suggestion as the default. Type `c` somewhere in the field — confirm
    it does NOT trigger a global hotkey on the underlying execute view.
 9. Submit each confirm prompt
-10. **Expected:** session ends with a result card showing `✓ Readiness — <project-name> — completed`. The breadcrumb shows the path.
+10. **Expected:** the settled page opens on a result card reading `✓ Readiness finished`. The breadcrumb shows the path.
 11. Press Esc back to Home
 
 ---
@@ -50,7 +50,7 @@ its alt-screen behaviour differs.
 
 **Setup:** a draft sprint with at least 2 tickets, all `pending`.
 
-1. From Home pipeline-map (or the flows view), select the **Refine** flow
+1. From Home (or the flows view), select the **Refine** flow
 2. **Expected:** routed to Execute view, `refine <sprint-id>` in breadcrumb. Per-ticket "Start refinement
    session for this ticket?" confirm appears (each ticket asks individually)
 3. Press Enter to accept first ticket
@@ -65,7 +65,7 @@ its alt-screen behaviour differs.
 8. **Expected:** ticket 1 transitions to `approved`, sprint saved, chain moves to ticket 2
 9. Repeat for ticket 2
 10. **Expected:** session completes once all tickets done. Press Enter — lands on Home with the same
-    project/sprint still selected. Pipeline-map's Refine phase is now ✓ done.
+    project/sprint still selected. the stage line's Refine is now ■ done.
 
 **Negative tests:**
 
@@ -80,7 +80,7 @@ its alt-screen behaviour differs.
 
 **Setup:** a draft sprint with all tickets `approved`.
 
-1. From Home pipeline-map, select the **Plan** flow
+1. From Home, select the **Plan** flow
 2. **Expected:** routed to Execute view, `plan <sprint-id>` in breadcrumb
 3. **Expected:** repo selection prompt appears (which repos to explore)
 4. Pick repos → confirm
@@ -94,7 +94,7 @@ its alt-screen behaviour differs.
    decide:" block renders above the task list, error findings before warnings
 9. **Expected:** "Confirm ready to execute?" prompt regardless of findings — the critic never blocks
 10. Press Enter
-11. **Expected:** tasks saved, session completes. Pipeline-map now shows Implement as `◆ ready` with the next
+11. **Expected:** tasks saved, session completes. the stage line now marks Implement `◆` with the next
     task count.
 
 ---
@@ -197,14 +197,16 @@ For every prompt context (an editor, a select, an input):
 
 **Setup:** clean data dir (`RALPHCTL_HOME=/tmp/ralphctl-fresh pnpm dev`).
 
-1. **Expected:** lands on the `WelcomeView` (above home in the stack) — first-run guidance
-2. Drill into Projects → Create project
-3. Fill in project name + repo path
-4. **Expected:** project saved, returns to Home with the pipeline-map ready for sprint creation
+Launch from inside a git repository.
+
+1. **Expected:** `WelcomeView` picks a preset for the AI CLIs found, then routes to Create project
+2. **Expected:** the repository you launched from is offered: `Work on this repository?` with `Yes, set up <folder>`
+   focused
+3. Press `↵` — **expected:** project saved, lands on Home with `Create the first sprint` under the cursor
 
 **8a — zero-CLI keypress gate.** Repeat with no AI CLI on `PATH` (e.g. a scrubbed `PATH` env var).
 
-1. **Expected:** lands on `WelcomeView` showing "No AI CLIs detected — install one …" plus "Press ↵ to
+1. **Expected:** lands on `WelcomeView` showing "No AI coding tool found. Install one of …" plus "Press ↵ to
    continue" — the view holds here instead of auto-routing away
 2. Press `↵` (or space) — **expected:** routes to create-project (or Home if a project already exists)
 3. Repeat, press `Esc` instead — **expected:** same route; the global back-navigation handler does NOT
@@ -229,8 +231,7 @@ For every prompt context (an editor, a select, an input):
 **Setup:** a sprint in `review` status (every task `done`).
 
 1. From Home, select the **Review** flow
-2. **Expected:** the "Distill … [y/N]" confirm opens with **No** focused; `↵` keeps it off. Then the Execute view
-   opens and the multi-line editor prompt asks for feedback
+2. **Expected:** the Execute view opens with no launch question and the multi-line editor prompt asks for feedback
 3. Type a short feedback message; `↵` to submit
 4. **Expected:** AI CLI takes over; resumes the relevant tasks via session-id resume to apply the feedback
 5. AI exits; verify scripts re-run; evaluator re-runs
@@ -239,7 +240,8 @@ For every prompt context (an editor, a select, an input):
 7. From the same flow, submit an EMPTY input (just `↵`)
 8. **Expected:** the loop exits and the sprint moves to `done` — an empty round is the end-of-review decision
    (WORKFLOWS.md, sprint lifecycle †). With a `blocked` task, a confirm naming it comes first; declining leaves
-   the sprint in `review`
+   the sprint in `review`. With unpromoted learnings, a `Save what the AI learned to <file> …?` confirm (default
+   **No**) follows
 9. To leave a sprint in `review` instead, cancel the feedback prompt with `esc`
 
 The explicit close is the other door: `ralphctl sprint close <sprint-id>`, or the Close sprint flow in the TUI.
@@ -362,7 +364,7 @@ ralphctl settings apply-preset opencode-only
 **15a — interactive flow (refine):**
 
 1. Register a project with at least one draft-sprint ticket in `pending`
-2. From Home pipeline-map, select the **Refine** flow
+2. From Home, select the **Refine** flow
 3. Accept the per-ticket confirm prompt
 4. **Expected:** `opencode` takes over the full terminal (alt-screen exits, OpenCode's own UI appears);
    converse briefly, then exit
@@ -458,9 +460,9 @@ ralphctl settings set harness.plateauThreshold 3
 
 **18c — next steps / post-mortem:**
 
-1. Let a flow run to completion — **expected:** the settled result card ends with a `Next steps` block naming
-   the recommended flow and the key that launches it; the settled hint row reads
-   `↵ home · r re-run · g progress` (plus `v evaluation` when the focused task has a verdict)
+1. Let a flow run to completion — **expected:** the result card at the top of the page holds a `Next steps` block naming
+   the recommended flow; the settled hint row starts `↵ home · r flows` (`r re-run` after a failed or stopped run),
+   with `g progress` (plus `v evaluation` when the focused task has a verdict)
 2. Press `r` — **expected:** it returns to Flows, which re-checks triggers against the sprint's status **now**
    (a sprint that advanced during the run offers the next flow, not a stale repeat)
 3. Cancel a run with `Ctrl+C` — **expected:** a `Post-mortem` block lists only artifacts that actually exist on
@@ -512,7 +514,7 @@ applied. If Grok is not yet configured, apply the preset first, then re-run doct
 **20a — interactive flow (refine):**
 
 1. Register a project with at least one draft-sprint ticket in `pending`
-2. From Home pipeline-map, select the **Refine** flow
+2. From Home, select the **Refine** flow
 3. Accept the per-ticket confirm prompt
 4. **Expected:** `grok` takes over the full terminal (alt-screen exits, Grok's own UI appears);
    converse briefly, then exit. ralphctl restores its TUI afterwards.
@@ -587,23 +589,23 @@ Confirm OS notifications are on (default): `ralphctl settings show | grep -A1 no
 7. **Expected:** once Task B settles and nothing is left `todo` / `in_progress`, the whole run settles.
    Task A's card is STILL visible on screen (not hidden behind a dim "N more above" cue) even though it
    sits earlier in the list than Task B
-8. **Expected:** the settled hint strip reads `↵ home · r re-run · g progress · v evaluation · u unblock`
+8. **Expected:** the settled hint strip reads
+   `↵ home · r flows · space open task · g progress · v evaluation · u unblock`
 
 **21b — finding it again from a cold TUI launch:**
 
 1. Force-quit ralphctl (`Ctrl+C`)
 2. Re-launch `pnpm dev` — **Expected:** lands on Home
-3. **Expected:** the sprint's hero card's ticket/task line ends with `· 1 blocked` in red, right after the
-   `tasks pending` count
+3. **Expected:** the sprint's hero card's counts line ends with `1 task blocked` in red
 4. Press `r` to open the Sprints list — **Expected:** the sprint's card shows `· 1 blocked` in red, after
    its ticket / pending / approved counts
 5. Press `Esc`, then `S` to open the cross-project sprint picker; move the cursor onto the sprint —
    **Expected:** its expanded detail line shows `1 blocked` in red
 6. Press `Esc` to close the picker (back to Home), press `r`, then `Enter` on the sprint's row to open
    its detail view —
-   **Expected:** the `Tasks` field reads `2  (1 done · 1 blocked)`; below it, a "Next phase" panel reads
-   `1 task(s) blocked` with hint `Press B to jump to one, u to retry it, or n → close-sprint to accept
-as-is …`
+   **Expected:** the `Tasks` field reads `2  (1 done · 1 blocked)`; below the outcome report, a "Next step" panel lists
+   `B → unblock 1 blocked task` with `Press B to jump to a blocked task, then u to retry it. Closing the sprint asks
+you first while tasks are blocked.`
 7. Press `B` — **Expected:** the cursor jumps straight to Task A's row without arrow-keying past Task B
 
 **21c — closing a sprint with a blocked task:**
@@ -623,14 +625,14 @@ and retry it.`
 **Negative / CLI equivalent:** `ralphctl sprint close <id>` on a still-`review` sprint with a blocked
 task prints the same "task(s) are blocked" wording as a `[y/N]` prompt; answering `N` (or piping no input)
 leaves the sprint in `review`. Answering `y` (or passing `-y`) prints `closed sprint '<slug>' (<id>)`
-followed by `note: 1 task(s) stayed blocked: Task A` and `recover with: ralphctl task unblock <id>
-(reopens this sprint automatically)`.
+followed by `note: 1 task(s) stayed blocked: Task A` and
+`recover with: ralphctl task unblock --sprint <sprint-id> <task-id> (reopens this sprint automatically)`.
 
 **21d — reopening a closed sprint:**
 
 1. `ralphctl sprint reopen <id>` on the sprint closed in 21c
 2. **Expected:** stdout prints `reopened sprint '<slug>' (<id>) done → review` plus a line naming
-   `ralphctl task unblock <id>` as the next step
+   `ralphctl task unblock --sprint <sprint-id> <task-id>` as the next step
 3. `ralphctl sprint list` — **Expected:** the sprint's status is `review`, not `active` — reopening alone
    does not resume runnable work, only makes the blocked task reachable again
 4. Re-run `ralphctl sprint reopen <id>` — **Expected:** idempotent: prints "already in review — nothing
@@ -664,10 +666,10 @@ followed by `note: 1 task(s) stayed blocked: Task A` and `recover with: ralphctl
 
 ## Scenario 22 — Home groups, accelerators and the SYSTEM entries
 
-1. On Home, check the groups — **expected:** SWITCH SPRINT (recent sprints on `1`–`5`, `+` Create new sprint), WORK
-   (`n` Start a flow, `r` Sprints, `S` Switch sprint, `a` Add ticket, `P` Switch project, `p` Projects), OBSERVE
-   (`x` Active sessions) and SYSTEM (`s` Settings, `K` Skills catalog, `!` Doctor, `H` Housekeeping), each with its
-   `[hotkey]` beside the label
+1. On Home, check the groups — **expected:** NEXT STEP (with the cursor on it), SWITCH SPRINT (recent sprints on
+   `1`–`5`, `+` Create new sprint), WORK (`n` Start a flow, `r` Sprints, `S` Switch sprint, `a` Add ticket, `P`
+   Switch project, `p` Projects), OBSERVE (`x` Active sessions) and SYSTEM (`s` Settings, `K` Skills catalog, `!`
+   Doctor, `H` Housekeeping), each with its `[hotkey]` beside the label
 2. Press `S` — **expected:** the full-screen Switch sprint view; `Esc` returns to Home with the selection unchanged
 3. From any view press `h`, `p`, `x`, `s`, `!`, `n` — **expected:** Home, Projects, Active sessions, Settings,
    Doctor, Flows

@@ -329,7 +329,8 @@ tracker issues. Neither path rewrites the issue body; older comments stay in pla
 
 Create is opt-in from the TUI add-ticket wizard (default No; offered when the new ticket has no link
 and the first configured repository resolves to GitHub or GitLab). `ralphctl ticket add` does not
-ask. `ralphctl ticket publish <ticketId>` and sprint-detail `p` retry create with no second prompt.
+ask. `ralphctl ticket publish <ticketId>` and sprint-detail `p` retry create. `p` first names the target and asks
+(default No); the CLI does not ask.
 Create uses that first repository origin and stores the returned URL as the ticket's link.
 Publish refuses a done sprint before any tracker call. If create succeeds but saving the link fails,
 the error names the created URL so it can be linked by hand — re-publishing would open a duplicate.

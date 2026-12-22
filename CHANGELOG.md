@@ -21,6 +21,24 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The first Implement run asks where the work should go and preselects a new `ralphctl/<sprint>-<id>` branch. You can
+  still stay on your current branch or type a name.
+- `ralphctl doctor` now exits 1 when no AI CLI is installed, and ends with a Ready or Not ready line.
+- Pressing `p` on a ticket asks before it creates an issue or posts a comment, and names the target.
+- A new sprint takes you straight back to Home, ready for its first ticket.
+- Home opens with your next step under the cursor, and `↵` does it. On first run, one key sets up the repository you
+  started ralphctl in.
+- A finished run opens on its result and next steps, with the tasks collapsed below: `space` opens one, `↵` goes
+  Home. Blocked tasks show a warning instead of a green check.
+- Add ticket opens with one field: type what you want built, or paste an issue link. The description is optional.
+- Settings opens on an overview of the tool and model per step. Presets explain themselves, mark the one in use and
+  list what will change.
+- Review and Close sprint ask about saving what the AI learned at the end, and only when there's something to save.
+- In project detail, detect skills moved from `S` to `t`. Detecting scripts or skills asks before it starts.
+- When a commit hook refuses a task's work, the next attempt is told what the hook said. If the attempts run out, only
+  that task is blocked and its changes stay in the git stash.
+- Sprint phases, next steps and page titles read the same on every screen, without raw ids. Harness settings are
+  explained in plain words. `ralphctl --help` starts with where to begin.
 - Claude presets, the new-install defaults and the Claude escalation ladder now use Opus 5.6 and Sonnet 5.6.
   Efforts are unchanged. Settings you already saved stay as they are until you apply a preset again.
 - Opus 5.6 requires 30-day data retention, and Enterprise organisations have to allow it first. If yours has zero data
@@ -35,6 +53,39 @@ to [Semantic Versioning](https://semver.org/).
   `mai-code-2-flash`, `kimi-k2.7-code` on `kimi-k3.1-pro`, and `claude-opus-4.6-fast` on `claude-opus-5.5`.
 - OpenCode's free-tier list is refreshed against opencode-ai 1.19.6. It adds `flint-v1.1-free`,
   `muse-ember-1.1-free` and `subq-savant-1.4-free`. Saved rows on `flint-40b-free` move to `flint-v1.1-free`.
+
+### Added
+
+- Claude Code gains `claude-opus-5-6` and `claude-sonnet-5-6`. Both need Claude Code 2.1.354 or later and cost
+  the same per token as their 5.5 versions.
+- Codex gains `gpt-6.3-astra`. Its `persistent` effort level, a mode that can run for hours, isn't offered: it
+  would run into ralphctl's own turn and idle limits.
+- Copilot gains `gpt-6.3-astra`, `kimi-k3.1-pro`, `gemini-4-neon` and `gemini-helium`. None of the four was
+  available on the account used for checking, so their effort levels are unverified. The `gemini-helium` id is
+  derived from GitHub's model name and could be wrong.
+
+### Fixed
+
+- A parallel run that stops early (a rejected commit, a usage limit, a cancel) no longer deletes uncommitted work. It's
+  kept in the git stash for the next launch.
+- Unfinished edits from an AI process that died are no longer committed. The retry starts clean.
+- A retried task's reviewer also checks what earlier attempts committed.
+- With several verify gates, a gate your task breaks is caught even when another one was already failing, and work
+  elsewhere isn't credited with repairing it.
+- A parallel run with a failed task now ends as failed and names the task.
+- A question from the AI reaches you even if its half-done edits fail verify, and the task waits for your answer.
+- A usage limit or crash while the AI repairs a broken `signals.json` is reported as that.
+- Create PR works when the sprint stayed on your current branch. On the base branch it tells you which command to run.
+- A branch name that can't be used shows the reason, and one git refuses isn't saved with the sprint.
+- Add ticket keeps what you typed when a fetch or a save fails or you press `esc`, and a double `↵` adds it once.
+- `esc` works in the first-run wizard and in runs started from Home.
+- On small terminals the selected row stays visible and help fits the window. While a prompt is open, the footer only
+  shows keys that work.
+- `ralphctl help` works, mistyped commands get a suggestion and errors show their hint. Sprint commands accept a slug or
+  a unique id prefix, and printed unblock commands include `--sprint`.
+- A failed or interrupted `ralphctl demo` no longer blocks the next one, and `demo --script --no-launch` prints a
+  command that stays scripted.
+- On first run, `doctor` no longer asks for CLIs you never chose, and a repository without a remote no longer warns.
 
 ### Removed
 

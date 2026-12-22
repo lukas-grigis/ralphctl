@@ -154,7 +154,7 @@ and `done → review` — that keep `done` from being a genuine dead end for the
       `satisfiedDependencyIds`, so a dependent whose prerequisite already settled `done` (or `blocked`)
       doesn't misreport as a dangling edge; a genuinely unschedulable graph (cycle / self-edge / a
       truly unknown dependency) is a reported launch failure, never a silently empty (zero-wave)
-      parallel plan.
+      parallel plan. A run in which a task's branch errored finishes its other work, then ends failed naming the task.
 - [x] **Blocked-task recovery is never silent** — settling a task `blocked` publishes a
       `TaskBlockedEvent` that raises the operator banner / OS notification; a generator self-block's
       own structured triage (`blockerClass` / `question` / `whatUnblocksMe`, from an optional
@@ -174,10 +174,9 @@ and `done → review` — that keep `done` from being a genuine dead end for the
       summary, next-steps) and cannot be windowed off-screen in the Tasks panel. On the parallel path, a
       block or an opened attempt a task already persisted to disk survives even when its own branch then
       errors or aborts (`adopt-persisted-blocks` re-reads it ahead of the run's task-list write, and the fan-in itself only
-      ever updates the one task each branch settled, never a sibling's), and a diff `restore-blocked-diff`
-      had already popped back into a worktree is re-quarantined if that branch is interrupted before it
-      commits — even when an older, already-quarantined entry for that same task is still sitting in the
-      stash from an earlier failed restore. See `WORKFLOWS.md` for the end-to-end walk-through.
+      ever updates the one task each branch settled, never a sibling's), and whatever a branch left uncommitted
+      when it stopped before committing is stashed under the same key (the worktree is kept when that fails). See
+      `WORKFLOWS.md` for the end-to-end walk-through.
 - [x] **Per-task generator-evaluator loop** — the attempt body is
       `start-attempt → pre-task-verify → restore-blocked-diff (guarded) → gen-eval inner loop (generator/evaluator per turn) → finalize → post-task-verify → commit (guarded) → quarantine-retry-diff (guarded) → settle-attempt → append-learnings → progress-journal`,
       wrapped in an outer `loop` over attempts. The restore is guarded on no terminal exit being set yet, so
@@ -185,7 +184,8 @@ and `done → review` — that keep `done` from being a genuine dead end for the
       never includes previously rejected work.
       Exits when the evaluator passes, `maxAttempts` is hit (transition to `blocked`), or a red post-verify
       with attribution `regressed` exhausts the attempt budget (also `blocked`; within budget it retries with
-      the failing evidence in the generator prompt via `RETRY_FEEDBACK_SECTION`).
+      the failing evidence in the generator prompt via `RETRY_FEEDBACK_SECTION`, unless the turn already blocked
+      itself). A commit hook refusal retries the same way; a crashed generator's work is never committed.
       A single launch runs the outer attempt loop up to `maxAttempts` times per task (`maxAttempts === 1`
       preserves the prior single-attempt-per-launch behaviour).
 - [x] **Per-flow model selection** — `settings.ai.implement` is a nested `{ generator, evaluator }` pair; each
@@ -206,14 +206,16 @@ and `done → review` — that keep `done` from being a genuine dead end for the
       that task (kept with a warning under dirty-tree policy `continue`); no recorded answer for the repo
       blocks the task outright.
 - [x] **`verifyScript` / `verifyGates` gates per-task settlement with pre/post attribution** — runs before the
-      AI (pre-task) and after commit (post-task). Attribution: `clean` / `regressed` / `baseline-broken` /
-      `fixed-baseline`. A `baseline-broken` result does not block the AI; a `regressed` result triggers a
-      retry within the attempt budget (failing verify evidence injected via `RETRY_FEEDBACK_SECTION`); budget
-      exhaustion transitions task to `blocked`. When `Repository.verifyGates` is present and non-empty,
-      post-task verify runs only diff-scoped gates (pre-task always runs all gates). `Repository.verifyTimeout`
-      is forwarded as `timeoutMs` to both calls; absent → 5-min runner default.
-- [x] **Branch management** — `resolveBranchLeaf` prompts on first run; persists on `SprintExecution.branch`;
-      per-task preflight verifies the right branch is checked out.
+      AI (pre-task) and before the commit (post-task), compared gate by gate. Attribution: `clean` / `regressed` /
+      `baseline-broken` / `fixed-baseline`. A `baseline-broken` result does not block the AI; a `regressed` result
+      triggers a retry within the attempt budget unless the turn already blocked itself (failing verify evidence
+      injected via `RETRY_FEEDBACK_SECTION`); budget exhaustion transitions task to `blocked`. When
+      `Repository.verifyGates` is present and non-empty, post-task verify runs only diff-scoped gates (pre-task
+      always runs all gates). `Repository.verifyTimeout` is forwarded as `timeoutMs` to both calls; absent → 5-min
+      runner default.
+- [x] **Branch management** — `resolveBranchLeaf` asks on first run (new `ralphctl/<sprint-slug>-<short id>` branch
+      preselected, stay on the current one, or a typed name); persists on `SprintExecution.branch`; per-task preflight
+      verifies the right branch is checked out. A stayed sprint's PR opens from the checked-out branch.
 - [x] **Resume of aborted runs** — tasks left in `in_progress` from a prior crash stay `in_progress` and
       are queued FIRST on relaunch; `start-attempt` settles the leftover `running` attempt as `aborted`
       (cause `harness-interrupted`, free against `maxAttempts`; kept in `attempts[]`) then opens a fresh attempt,
@@ -345,8 +347,9 @@ and `done → review` — that keep `done` from being a genuine dead end for the
 
 ## Doctor
 
-- [x] **`ralphctl doctor`** runs every check; per-check rows with status (`pass` / `warn` / `fail`); an
-      aggregate result card at the bottom.
+- [x] **`ralphctl doctor`** runs every check; per-check rows with status (`pass` / `warn` / `fail`); an aggregate
+      result card at the bottom in the TUI, a Ready / Not ready line from the CLI. No AI CLI on `PATH` is a
+      failure.
 - [x] **TUI doctor hotkey** (`!`) opens the same view from anywhere.
 
 ## Settings
@@ -407,7 +410,8 @@ See [DESIGN-SYSTEM.md](./DESIGN-SYSTEM.md) for tokens, components, view patterns
 - [x] **Live execute view** — `ExecuteView` subscribes to the EventBus; renders the header step strip,
       `FlowStepsTree`, `TasksPanel` (per-task `TaskStepTree`) and `RecentEventsTail`. Late attach is lossless (synthetic replay).
 - [x] **Form retry loop** — create-project / add-ticket / add-repository views retry on validation
-      errors (an `error` step with esc-to-go-back) instead of popping back to home.
+      errors instead of popping back to home: an `error` step with esc-to-go-back, or in add-ticket a return to the
+      review with everything kept.
 - [x] **Windowed-list primitive** — all long, scrollable, homogeneous lists mount through
       `windowed-list.tsx` (`computeListWindow` / `useListWindow` / `WindowedList` / `OverflowRow`). Id-based
       cursor survives reorder/eviction. `↑/↓` primary, `j`/`k` alias, `PgUp`/`PgDn` page, `Home`/`End` jump.
@@ -437,14 +441,13 @@ See [DESIGN-SYSTEM.md](./DESIGN-SYSTEM.md) for tokens, components, view patterns
 - [x] **ETA estimate** — attempt header shows a median-round-duration ETA derived from past settled
       attempts for the same task.
 - [x] **Blocked-task visibility** — a `blocked` task is counted on every orientation surface: the Home
-      active-sprint card and the settled-run summary add a `· N blocked` count beside the pending
-      count, the Sprints list and cross-project sprint picker carry a `N blocked` badge per sprint
-      (`loadTaskHealthBySprintId`), and sprint-detail's header / `NextPhaseCard` name the blocked tasks
-      in a warning presentation even once the sprint is `done`. The Tasks panel anchors its post-run
-      card cursor and auto-expanded card on the first `blocked` task (never the last) so a blocked card
-      cannot be windowed off-screen behind an overflow cue. `u` unblocks the focused card (Tasks panel,
-      sprint-detail) or bulk-unblocks every stuck task in the focused sprint (Sprints list);
-      sprint-detail's `B` jumps the cursor to the next blocked task, wrapping.
+      active-sprint card and the settled-run summary count blocked tasks beside the rest, the Sprints list and
+      cross-project sprint picker carry a `N blocked` badge per sprint (`loadTaskHealthBySprintId`), and
+      sprint-detail's header / `NextStepCard` name the blocked tasks in a warning presentation even once the sprint
+      is `done`. On a settled run the Tasks panel collapses to one row per task, with the cursor on the task the
+      run stopped in, else the first `blocked` one. `u` unblocks the focused card (Tasks panel, sprint-detail) or
+      bulk-unblocks every stuck task in the focused sprint (Sprints list); sprint-detail's `B` jumps the cursor to
+      the next blocked task, wrapping.
 - [x] **Skills catalog view (#216)** — `SkillsView` (Home menu, hotkey `K`) lists every bundled skill
       with its per-flow install status; `e`/`d`/`u`/`U`/`r` enable / disable / update / update-all /
       reload. A destructive `update` on a `locally-modified` install confirms first via `ConfirmCard`;
