@@ -34,7 +34,7 @@ export interface InterruptedFacts {
   readonly resumable?: boolean;
   /** When the dead run last wrote its record, epoch ms — closer to the interruption than the attempt's start. */
   readonly since?: number;
-  /** The attempt had popped its quarantined rejected diff, so the tree holds the only copy. Read off the task. */
+  /** The attempt had restored the task's earlier work, so the tree holds the only copy. Read off the task. */
   readonly restoredPriorWork?: boolean;
 }
 

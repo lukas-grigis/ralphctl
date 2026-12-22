@@ -200,6 +200,7 @@ describe('CreateProjectView — going back keeps what you typed', () => {
     expect(frame()).toContain('esc back');
     await press(ENTER, 'Payments API');
     await press(ENTER, 'Repository directory');
+    expect(frame()).toContain('esc back');
     await press(ENTER, 'Repository name');
     await type('api');
     await press(ESC, 'Repository directory');

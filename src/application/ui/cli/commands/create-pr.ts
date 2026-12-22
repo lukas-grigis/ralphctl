@@ -8,6 +8,7 @@ import { createAiProvider } from '@src/application/bootstrap/provider-factory.ts
 import { createSkillsAdapter } from '@src/integration/ai/skills/adapter-factory.ts';
 import { buildComposedSkillSource } from '@src/application/ui/shared/launcher.ts';
 import { checkCli } from '@src/application/ui/shared/launch/check-cli.ts';
+import { refuseUntouchedRepository } from '@src/application/ui/shared/launch/create-pr-prep.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
 import { resolveSprintForCli } from '@src/application/ui/cli/resolve-sprint-selection.ts';
@@ -18,7 +19,7 @@ import type { Element } from '@src/application/chain/element.ts';
 interface Opts {
   readonly sprint?: string;
   readonly cwd?: string;
-  readonly base: string;
+  readonly base?: string;
   readonly draft: boolean;
   readonly title?: string;
   readonly body?: string;
@@ -72,13 +73,13 @@ const buildCreatePrFlow = (deps: AppDeps, storage: StoragePaths, useAi: boolean)
 /**
  * Register the `create-pr` CLI command.
  *
- *   ralphctl create-pr [--sprint <id>] [--cwd <path>] [--base main]
+ *   ralphctl create-pr [--sprint <id>] [--cwd <path>] [--base <branch>]
  *                      [--draft] [--title T] [--body B] [--no-ai]
  *
  * Opens a PR via `gh` / `glab` for the sprint's branch and persists the
  * URL on the sprint execution. `--sprint` defaults to the pinned current
  * sprint; `--cwd` defaults to the current working directory; the PR
- * creator runs the platform CLI from there.
+ * creator runs the platform CLI from there. `--base` defaults to origin's default branch.
  *
  * `--no-ai` skips the optional AI authoring step (default-on) and falls back to the
  * template-derived title + body. The AI step is best-effort — any failure also falls back
@@ -111,13 +112,18 @@ const createPrAction = async (opts: Opts): Promise<void> => {
   }
   const sprintDir = AbsolutePath.parse(resolvedDir);
   if (!okOrFail(sprintDir, 'sprint dir: ')) return;
+  const untouched = await refuseUntouchedRepository(deps, sprintId, cwd.value);
+  if (untouched !== undefined) {
+    fail(untouched);
+    return;
+  }
   const flow = buildCreatePrFlow(deps, storage, opts.ai);
   const result = await flow.execute({
     input: {
       sprintId,
       cwd: cwd.value,
       sprintDir: sprintDir.value,
-      base: opts.base,
+      ...(opts.base !== undefined ? { base: opts.base } : {}),
       draft: opts.draft,
       ...(opts.title !== undefined ? { title: opts.title } : {}),
       ...(opts.body !== undefined ? { body: opts.body } : {}),
@@ -137,7 +143,7 @@ export const registerCreatePrCommand = (program: Command): void => {
     .description("open a PR for the sprint's branch and persist the URL")
     .option('-s, --sprint <id>', 'sprint id (defaults to the current sprint)')
     .option('--cwd <path>', 'repository root (defaults to process.cwd())')
-    .option('-b, --base <branch>', 'target branch', 'main')
+    .option('-b, --base <branch>', "target branch (defaults to origin's default branch)")
     .option('--draft', 'open as draft', false)
     .option('-t, --title <title>', 'override the derived PR title')
     .option('--body <body>', 'override the derived PR body')

@@ -205,6 +205,15 @@ export const askBulkPriorWork = async (
   );
 };
 
+/** An unreadable stash still says what comes next: only recorded work nobody declined is restored. */
+export const restoresUnread = (fact: QuarantinedDiff | undefined): boolean =>
+  fact !== undefined && fact.nextAttempt !== 'fresh';
+
+export const unreadStashOutcome = (restores: boolean): string =>
+  restores
+    ? 'earlier work there would be restored on the next attempt'
+    : 'next attempt starts fresh and any earlier work stays there';
+
 /**
  * The toast clause saying what the next attempt does with the earlier work, or `undefined` when
  * there was no stash to speak of. `warn` marks the probe-failed case, which must not read as a clean success.
@@ -215,7 +224,7 @@ export const priorWorkClause = (
 ): { readonly text: string; readonly warn: boolean } | undefined => {
   if (probe.kind === 'unknown') {
     return {
-      text: `couldn't read git stash (${probe.error}); earlier work there would be restored on the next attempt`,
+      text: `couldn't read git stash (${probe.error}); ${unreadStashOutcome(restoresUnread(fact))}`,
       warn: true,
     };
   }

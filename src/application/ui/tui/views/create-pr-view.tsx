@@ -98,11 +98,12 @@ export const CreatePrView = (): React.JSX.Element => {
   const [run, setRun] = useState<RunState>({ kind: 'idle' });
   const [useAi, setUseAi] = useState<boolean>(true);
   const canOpen = prep.kind === 'ready' && run.kind === 'idle';
+  const hasPullRequest = prep.kind === 'ready' && prep.pullRequestUrl !== undefined;
   const choosing = prep.kind === 'choose-repository';
   useViewHints([
     { keys: '↑/↓', label: 'move', enabledWhen: choosing },
     { keys: '↵', label: 'choose', enabledWhen: choosing },
-    { keys: '↵', label: 'open PR', enabledWhen: canOpen },
+    { keys: '↵', label: hasPullRequest ? 'open another PR' : 'open PR', enabledWhen: canOpen },
     { keys: 'a', label: 'toggle AI', enabledWhen: canOpen },
     { keys: 'r', label: 'retry', enabledWhen: prep.kind === 'error' || run.kind === 'error' },
   ]);
@@ -345,6 +346,7 @@ const renderBody = ({ prep, run, useAi, listActive, onChooseRepository }: BodyPr
     );
   }
   if (run.kind === 'idle') {
+    const hasPullRequest = prep.pullRequestUrl !== undefined;
     return (
       <Card title="Confirm" tone="rule">
         <Text>
@@ -357,9 +359,20 @@ const renderBody = ({ prep, run, useAi, listActive, onChooseRepository }: BodyPr
         <Text>
           AI-authored: <Text bold>{useAi ? 'yes' : 'no'}</Text> {glyphs.bullet} press <Text bold>a</Text> to toggle
         </Text>
+        {hasPullRequest && (
+          <Box flexDirection="column" marginY={spacing.section}>
+            <Text>
+              This sprint already has a pull request: <Text bold>{prep.pullRequestUrl}</Text>
+            </Text>
+            <Text dimColor>
+              A new push to its branch updates it. Open another one only for a different repository, or once it is
+              closed.
+            </Text>
+          </Box>
+        )}
         <Text dimColor>
-          press <Text bold>enter</Text> to open the PR · esc to back out · use the CLI for another base / draft / title
-          / body
+          press <Text bold>enter</Text> to open {hasPullRequest ? 'another PR' : 'the PR'} · esc to back out · use the
+          CLI for another base / draft / title / body
         </Text>
       </Card>
     );

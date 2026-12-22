@@ -41,6 +41,7 @@ describe('ralphctl task unblock --prior-work', () => {
       cause?: 'budget-exhausted' | 'generator-self-block' | 'commit-rejected';
       stash?: boolean;
       repoPath?: string;
+      pointer?: boolean;
     } = {}
   ) => {
     const project = makeProject({
@@ -54,7 +55,10 @@ describe('ralphctl task unblock --prior-work', () => {
     });
     if (!marked.ok) throw new Error(marked.error.message);
     const message = quarantineStashMessage(sprint.id, marked.value.id);
-    const task: BlockedTask = withQuarantinedDiff(marked.value, message, { files: 1, insertions: 1, deletions: 0 });
+    const task: BlockedTask =
+      opts.pointer === false
+        ? marked.value
+        : withQuarantinedDiff(marked.value, message, { files: 1, insertions: 1, deletions: 0 });
     await taskRepo().saveAll(sprint.id, [task]);
     if (opts.stash !== false && opts.repoPath === undefined) {
       await repo.writeFile('a.txt', 'one\ntwo\n');
@@ -178,6 +182,15 @@ describe('ralphctl task unblock --prior-work', () => {
         /note: couldn't read git stash \(.+\); earlier work there would be restored on the next attempt\n/
       );
       expect((await stored(sprint.id)).status).toBe('todo');
+    });
+
+    it('promises no restore for a task that has no earlier work on record', async () => {
+      const { sprint, task } = await seed({ repoPath: notARepo, pointer: false });
+      const r = await runCliCaptured(cli, ['task', 'unblock', '--sprint', String(sprint.id), String(task.id)]);
+
+      expect(r.stderr).toMatch(
+        /note: couldn't read git stash \(.+\); next attempt starts fresh and any earlier work stays there\n/
+      );
     });
 
     it('still records an explicit choice, because the stash key is deterministic', async () => {

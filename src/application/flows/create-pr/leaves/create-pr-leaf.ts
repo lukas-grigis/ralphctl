@@ -17,6 +17,7 @@ import { assertSprintEligible } from '@src/application/flows/create-pr/eligibili
 interface CreatePrLeafInput extends CreatePrInput {
   /** Branch `push-branch` resolved and pushed; absent when the leaf runs on its own. */
   readonly headBranch?: string;
+  readonly baseBranch?: string;
 }
 
 /** Honour the caller-supplied tasks override (ctx-input seam); otherwise load from the repo. */
@@ -126,6 +127,18 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
           );
         }
 
+        const base = input.baseBranch ?? input.base;
+        if (base === undefined) {
+          return Result.error(
+            new InvalidStateError({
+              entity: 'sprint-execution',
+              currentState: 'no-base-branch',
+              attemptedAction: 'create-pr',
+              message: 'create-pr: no base branch to open against — name one with --base',
+            })
+          );
+        }
+
         const tasksLoaded = await resolveTasks(deps, input);
         if (!tasksLoaded.ok) return Result.error(tasksLoaded.error);
         const tasks = tasksLoaded.value;
@@ -135,15 +148,15 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
         deps.eventBus.publish({
           type: 'log',
           level: 'info',
-          message: `create-pr: opening ${input.draft ? 'draft ' : ''}PR ${branch} → ${input.base}`,
-          meta: { sprintId: String(execution.sprintId), branch, base: input.base },
+          message: `create-pr: opening ${input.draft ? 'draft ' : ''}PR ${branch} → ${base}`,
+          meta: { sprintId: String(execution.sprintId), branch, base },
           at: deps.clock(),
         });
 
         const created = await deps.pullRequestCreator({
           cwd: input.cwd,
           branch,
-          base: input.base,
+          base,
           title,
           body,
           draft: input.draft,
@@ -172,6 +185,7 @@ export const createCreatePrLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
       ...c.input,
       ...(c.aiContent !== undefined ? { aiContent: c.aiContent } : {}),
       ...(c.headBranch !== undefined ? { headBranch: c.headBranch } : {}),
+      ...(c.baseBranch !== undefined ? { baseBranch: c.baseBranch } : {}),
     }),
     output: (c, o) => ({ ...c, output: o }),
     label: 'Open pull request',

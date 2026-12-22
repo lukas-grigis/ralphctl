@@ -25,7 +25,7 @@ interface Outcome {
 
 const createPr = async (
   repo: OriginRepo,
-  opts: { readonly stored: string; readonly base?: string }
+  opts: { readonly stored: string; readonly base?: string | undefined }
 ): Promise<Outcome> => {
   const opened: PullRequestCreatorInput[] = [];
   const pullRequestCreator: PullRequestCreator = async (input) => {
@@ -50,7 +50,7 @@ const createPr = async (
       sprintId: sprint.id,
       cwd: repo.cwd,
       sprintDir: absolutePath('/tmp/sprint-dir'),
-      base: opts.base ?? 'main',
+      ...('base' in opts ? (opts.base !== undefined ? { base: opts.base } : {}) : { base: 'main' }),
       draft: false,
     },
   });
@@ -85,6 +85,29 @@ describe('create-pr against a real origin', () => {
     expect(repo.originLog(trunk)).toEqual(['seed']);
     expect(opened).toHaveLength(0);
     expect(refusal).toContain(`git switch -c ${OWN_BRANCH}`);
+  });
+
+  it.each(['main', 'develop'])(
+    'opens against the default branch "%s" of origin when no base is named',
+    async (trunk) => {
+      repo = await createOriginRepo(trunk);
+      repo.git('switch', '-q', '-c', 'feature/x');
+      repo.commit('ai work');
+
+      const { refusal, opened } = await createPr(repo, { stored: 'feature/x', base: undefined });
+
+      expect(refusal).toBe('');
+      expect(opened.map((o) => o.base)).toEqual([trunk]);
+    }
+  );
+
+  it('lets a named base win over the default branch', async () => {
+    repo = await createOriginRepo('develop');
+    repo.git('switch', '-q', '-c', 'feature/x');
+
+    const { opened } = await createPr(repo, { stored: 'feature/x', base: 'release/2' });
+
+    expect(opened.map((o) => o.base)).toEqual(['release/2']);
   });
 
   it('refuses main and master even when the default branch is another one', async () => {

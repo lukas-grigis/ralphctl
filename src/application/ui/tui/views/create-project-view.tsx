@@ -198,6 +198,7 @@ const RepoPathStep = ({ draft, onChange, onBack }: DetailStepProps): React.JSX.E
   <PathPickerPrompt
     message="Repository directory"
     initial={draft.repoPath}
+    escLabel="back"
     onSubmit={(value) => {
       void isGitRoot(expandHome(value.trim())).then((isGitRepo) =>
         onChange({ kind: 'repo-name', draft: withRepoPath(draft, value, isGitRepo) })

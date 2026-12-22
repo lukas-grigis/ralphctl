@@ -34,6 +34,15 @@ describe('the default branch of origin', () => {
     repo.git('remote', 'remove', 'origin');
 
     const asked = await fetchDefaultBranch(git, repo.cwd);
+    expect(!asked.ok && asked.error.message).toBe(
+      'This repository has no remote named origin, so there is nowhere to open a pull request. Add one with `git remote add origin <url>`, or close the sprint without one.'
+    );
+  });
+
+  it('keeps what git said when origin exists but cannot be reached', async () => {
+    repo.git('remote', 'set-url', 'origin', `${String(repo.cwd)}/gone`);
+
+    const asked = await fetchDefaultBranch(git, repo.cwd);
     expect(!asked.ok && asked.error.message).toContain('Could not ask origin');
   });
 });

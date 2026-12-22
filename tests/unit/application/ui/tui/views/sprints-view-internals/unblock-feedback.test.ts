@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatUnblockFeedback,
+  tallyUnblockResults,
   type UnblockFeedbackInput,
 } from '@src/application/ui/tui/views/sprints-view-internals/unblock-feedback.ts';
+import type { UnblockOneResult } from '@src/application/ui/tui/runtime/use-unblock-task.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 
 const SPRINT_ID = 'sprint-closed-fixture' as unknown as SprintId;
@@ -79,8 +81,28 @@ describe('formatUnblockFeedback', () => {
   });
 
   it('warns when a stash could not be read', () => {
-    expect(formatUnblockFeedback({ ...base, probeFailed: 1 })).toBe(
+    expect(formatUnblockFeedback({ ...base, unreadRestores: 1 })).toBe(
       '⚠ unblocked 2 tasks in "Closed Sprint" — couldn\'t read git stash for 1 task; earlier work there would be restored on the next attempt'
     );
+  });
+
+  it('promises a restore only for the unreadable tasks that would get one', () => {
+    expect(formatUnblockFeedback({ ...base, unreadFresh: 2 })).toBe(
+      '⚠ unblocked 2 tasks in "Closed Sprint" — couldn\'t read git stash for 2 tasks; next attempt starts fresh and any earlier work stays there'
+    );
+    expect(formatUnblockFeedback({ ...base, unreadFresh: 1, unreadRestores: 1 })).toBe(
+      '⚠ unblocked 2 tasks in "Closed Sprint" — couldn\'t read git stash for 1 task; earlier work there would be restored on the next attempt — couldn\'t read git stash for 1 task; next attempt starts fresh and any earlier work stays there'
+    );
+  });
+
+  it('counts an unreadable stash by what the next attempt does', () => {
+    const unblocked = (quarantinedDiff: unknown): UnblockOneResult =>
+      ({ kind: 'unblocked', probe: { kind: 'unknown', error: 'e' }, output: { quarantinedDiff } }) as UnblockOneResult;
+    const tally = tallyUnblockResults([
+      unblocked({ stashMessage: 'm' }),
+      unblocked({ stashMessage: 'm', nextAttempt: 'fresh' }),
+      unblocked(undefined),
+    ]);
+    expect(tally).toMatchObject({ succeeded: 3, unreadRestores: 1, unreadFresh: 2 });
   });
 });

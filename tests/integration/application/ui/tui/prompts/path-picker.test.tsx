@@ -42,6 +42,25 @@ describe('PathPickerPrompt', () => {
     expect(frame).not.toContain('note.txt');
   });
 
+  it('says what esc does in the words of its caller, and cancel by default', async () => {
+    const plain = render(
+      <PathPickerPrompt message="Pick" initial={root} onSubmit={() => undefined} onCancel={() => undefined} />
+    );
+    const inWizard = render(
+      <PathPickerPrompt
+        message="Pick"
+        initial={root}
+        escLabel="back"
+        onSubmit={() => undefined}
+        onCancel={() => undefined}
+      />
+    );
+    await tick();
+    expect(plain.lastFrame()).toContain('esc cancel');
+    expect(inWizard.lastFrame()).toContain('esc back');
+    expect(inWizard.lastFrame()).not.toContain('esc cancel');
+  });
+
   it('[Select this directory] commits the current cwd on Enter (cursor defaults here)', async () => {
     const onSubmit = vi.fn();
     const { stdin } = render(

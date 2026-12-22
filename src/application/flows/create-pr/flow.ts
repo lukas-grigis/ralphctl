@@ -88,7 +88,7 @@ export const createCreatePrFlow = (deps: CreatePrDeps, opts: CreateCreatePrFlowO
         return buildCreatePrPromptFromCtx(deps.templateLoader, {
           sprint,
           tasks: ctx.tasks ?? [],
-          baseBranch: ctx.input.base,
+          baseBranch: ctx.baseBranch ?? ctx.input.base ?? '',
           headBranch: ctx.headBranch ?? '',
           unitRoot: currentUnitRoot,
           repoPath: ctx.input.cwd,

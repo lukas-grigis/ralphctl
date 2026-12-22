@@ -9,12 +9,12 @@ import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { CreatePrCtx } from '@src/application/flows/create-pr/ctx.ts';
 import type { CreatePrDeps } from '@src/application/flows/create-pr/deps.ts';
 import { assertSprintEligible } from '@src/application/flows/create-pr/eligibility.ts';
-import { resolvePrBranches } from '@src/application/flows/create-pr/head-branch.ts';
+import { type PrBranches, resolvePrBranches } from '@src/application/flows/create-pr/head-branch.ts';
 
 interface PushBranchInput {
   readonly sprintId: CreatePrCtx['input']['sprintId'];
   readonly cwd: AbsolutePath;
-  readonly base: string;
+  readonly base?: string;
 }
 
 /**
@@ -28,7 +28,7 @@ interface PushBranchInput {
  * Guard ({@link resolvePrBranches}): refuses to push when the working tree is sitting on something
  * other than the sprint's recorded branch, and refuses every base branch, however it was reached. A
  * sprint that stayed on the current branch (stored `''`) pins nothing, so the checked-out branch is
- * pushed. The resolved name rides `ctx.headBranch` so the PR opens from exactly the branch that was
+ * pushed. The resolved names ride `ctx.headBranch` and `ctx.baseBranch` so the PR opens from exactly the branch that was
  * pushed.
  *
  * Plain push — no `--force`, no `--force-with-lease`. If the
@@ -36,7 +36,7 @@ interface PushBranchInput {
  * failure rather than overwrite remote history.
  */
 export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
-  leaf<CreatePrCtx, PushBranchInput, string | undefined>('push-branch', {
+  leaf<CreatePrCtx, PushBranchInput, PrBranches | undefined>('push-branch', {
     useCase: {
       async execute(input, signal) {
         // Gate before any remote side effect or AI spend.
@@ -57,7 +57,12 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
 
         const branches = await resolvePrBranches(
           deps.gitRunner,
-          { cwd: input.cwd, base: input.base, sprint: sprint.value, stored },
+          {
+            cwd: input.cwd,
+            sprint: sprint.value,
+            stored,
+            ...(input.base !== undefined ? { base: input.base } : {}),
+          },
           signal
         );
         if (!branches.ok) return Result.error(branches.error);
@@ -95,10 +100,15 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
           at: deps.clock(),
         });
 
-        return Result.ok(branch);
+        return Result.ok(branches.value);
       },
     },
-    input: (c) => ({ sprintId: c.input.sprintId, cwd: c.input.cwd, base: c.input.base }),
-    output: (c, headBranch) => (headBranch !== undefined ? { ...c, headBranch } : c),
+    input: (c) => ({
+      sprintId: c.input.sprintId,
+      cwd: c.input.cwd,
+      ...(c.input.base !== undefined ? { base: c.input.base } : {}),
+    }),
+    output: (c, branches) =>
+      branches !== undefined ? { ...c, headBranch: branches.head, baseBranch: branches.base } : c,
     label: 'Push branch',
   });

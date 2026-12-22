@@ -30,6 +30,12 @@ export const fetchDefaultBranch = async (
   const asked = await gitRunner.run(cwd, ['ls-remote', '--symref', 'origin', 'HEAD'], { signal });
   if (!asked.ok) return Result.error(asked.error);
   if (asked.value.exitCode !== 0) {
+    const origin = await gitRunner.run(cwd, ['remote', 'get-url', 'origin'], { signal });
+    if (origin.ok && origin.value.exitCode !== 0) {
+      return failure(
+        'This repository has no remote named origin, so there is nowhere to open a pull request. Add one with `git remote add origin <url>`, or close the sprint without one.'
+      );
+    }
     const output = (asked.value.stderr || asked.value.stdout).trim();
     return failure(`Could not ask origin for its default branch, so nothing was pushed: ${withAuthHint(output)}`);
   }

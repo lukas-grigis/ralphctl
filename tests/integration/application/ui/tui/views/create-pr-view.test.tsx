@@ -18,7 +18,11 @@ import type { AiProvider } from '@src/domain/entity/settings.ts';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import type { Project } from '@src/domain/entity/project.ts';
 import type { SprintExecution } from '@src/domain/entity/sprint-execution.ts';
-import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
+import {
+  createSprintExecution,
+  recordExecutionPullRequestUrl,
+  setExecutionBranch,
+} from '@src/domain/entity/sprint-execution.ts';
 import type { HeadlessAiProvider } from '@src/integration/ai/providers/_engine/headless-ai-provider.ts';
 import { DEFAULT_SETTINGS, defaultAiSettingsForProvider } from '@src/business/settings/defaults.ts';
 import { NotFoundError } from '@src/domain/value/error/not-found-error.ts';
@@ -435,6 +439,31 @@ describe('CreatePrView — which repository and which base', () => {
     await waitForPredicate(() => (result.lastFrame() ?? '').includes('Confirm'));
     expect(result.lastFrame() ?? '').toContain('/tmp/repos/web');
     expect(seen.pushedFrom).toHaveLength(0);
+  });
+
+  it('shows the pull request the sprint already has and says a push updates it', async () => {
+    const { deps } = twoRepos([WEB]);
+    const url = 'https://github.com/o/r/pull/7';
+    const recorded = recordExecutionPullRequestUrl(makeExecution(''), url);
+    if (!recorded.ok) throw recorded.error;
+    const result = mount({
+      ...deps,
+      sprintExecutionRepo: { ...deps.sprintExecutionRepo, findById: async () => Result.ok(recorded.value) },
+    });
+    await waitForViewReady(result, (f) => f.includes('Confirm'));
+
+    const card = result.lastFrame() ?? '';
+    expect(card).toContain(url);
+    expect(card).toContain('A new push to its branch updates it');
+    expect(card).toContain('open another PR');
+  });
+
+  it('says nothing about an existing pull request when there is none', async () => {
+    const result = mount(twoRepos([WEB]).deps);
+    await waitForViewReady(result, (f) => f.includes('Confirm'));
+
+    expect(result.lastFrame() ?? '').not.toContain('already has');
+    expect(result.lastFrame() ?? '').not.toContain('another PR');
   });
 
   it('asks again after r, so a refused repository is no dead end', async () => {

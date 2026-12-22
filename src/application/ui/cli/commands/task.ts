@@ -9,7 +9,12 @@ import {
 } from '@src/domain/entity/task-prior-work.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import { formatDiffStat } from '@src/domain/value/diff-stat.ts';
-import { probeTaskQuarantine, type QuarantineProbe } from '@src/application/ui/shared/prior-work.ts';
+import {
+  probeTaskQuarantine,
+  type QuarantineProbe,
+  restoresUnread,
+  unreadStashOutcome,
+} from '@src/application/ui/shared/prior-work.ts';
 import { TaskId } from '@src/domain/value/id/task-id.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
@@ -200,7 +205,7 @@ const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<
     `unblocked task '${sanitizeDisplayText(result.value.task.name, DISPLAY_TEXT_MAX_CHARS)}' (${taskRef})\n`
   );
   const sprintRef = String(sprintId);
-  writePriorWorkReport(plan, loaded.value, opts.priorWork, sprintRef, taskRef);
+  writePriorWorkReport(plan, loaded.value, result.value.quarantinedDiff, opts.priorWork, sprintRef, taskRef);
   const retry = unblockCommand(sprintRef, taskRef);
   // A settled sprint coming back open changes what the operator can do with it (a closed one holds the project
   // again), so it is reported, never left to a log line the CLI doesn't render.
@@ -234,6 +239,7 @@ const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<
 const writePriorWorkReport = (
   plan: PriorWorkPlan,
   before: Task,
+  after: QuarantinedDiff | undefined,
   flag: PriorWorkChoice | undefined,
   sprintRef: string,
   taskRef: string
@@ -243,7 +249,7 @@ const writePriorWorkReport = (
     process.stderr.write(
       flag !== undefined
         ? `note: couldn't read git stash (${probe.error}) — recorded --prior-work ${flag} anyway\n`
-        : `note: couldn't read git stash (${probe.error}); earlier work there would be restored on the next attempt\n`
+        : `note: couldn't read git stash (${probe.error}); ${unreadStashOutcome(restoresUnread(after))}\n`
     );
     return;
   }

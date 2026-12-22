@@ -8,20 +8,9 @@ import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import type { Repository } from '@src/domain/entity/repository.ts';
 import type { LaunchContext } from '@src/application/ui/shared/launch/context.ts';
 import type { LaunchResult } from '@src/application/ui/shared/launcher.ts';
+import { affectedRepositories } from '@src/application/ui/shared/launch/affected-repositories.ts';
 import { resolveDistillComposition } from '@src/application/ui/shared/launch/distill.ts';
 import { checkCli } from '@src/application/ui/shared/launch/check-cli.ts';
-
-/**
- * Derive the set of repositories the sprint actually touches — `Project.repositories` filtered down to the ones
- * referenced by `Task.repositoryId`.
- */
-const sprintAffectedRepositories = (
-  repositories: readonly Repository[],
-  taskRepositoryIds: ReadonlySet<string>
-): readonly Repository[] => {
-  if (taskRepositoryIds.size === 0) return repositories;
-  return repositories.filter((r) => taskRepositoryIds.has(String(r.id)));
-};
 
 /**
  * Render the `{{REPOSITORIES}}` block fed to apply-feedback. Mirrors plan / ideate format: `` - `<absolute-path>`
@@ -53,8 +42,7 @@ export const launchReview = async (ctx: LaunchContext): Promise<LaunchResult> =>
   if (!reviewRoot.ok) return { ok: false, reason: reviewRoot.error.message };
 
   // Sprint-affected repos: intersect `task.repositoryId` with `project.repositories`.
-  const taskRepoIds = new Set<string>(snapshot.tasks.map((t) => String(t.repositoryId)));
-  const affected = sprintAffectedRepositories(snapshot.project.repositories, taskRepoIds);
+  const affected = affectedRepositories(snapshot.project.repositories, snapshot.tasks);
   if (affected.length === 0) {
     return {
       ok: false,

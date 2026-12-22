@@ -13,7 +13,8 @@ export interface CreatePrInput {
    * so the user's repo working tree stays untouched.
    */
   readonly sprintDir: AbsolutePath;
-  readonly base: string;
+  /** Branch to open against; origin's default branch when omitted. */
+  readonly base?: string;
   readonly draft: boolean;
   /** Pre-loaded tasks to feed the body deriver. Empty omits the `## Tasks` section. */
   readonly tasks?: readonly Task[];
@@ -35,7 +36,7 @@ export interface CreatePrOutput {
 }
 
 /**
- * Chain context. `headBranch` is set by push-branch in every shape. The other optional fields are
+ * Chain context. `headBranch` and `baseBranch` are set by push-branch in every shape. The other optional fields are
  * populated by upstream leaves of the AI sub-chain:
  *   `sprint`, `tasks` — set by the load-create-pr-context leaf.
  *   `currentUnitRoot`, `currentPromptFile` — set by build-create-pr-unit / render-prompt-to-file.
@@ -53,6 +54,8 @@ export interface CreatePrCtx {
   readonly tasks?: readonly Task[];
   /** Branch the PR opens from, as resolved and pushed by the push-branch leaf. */
   readonly headBranch?: string;
+  /** Branch the PR opens against, resolved alongside `headBranch`. */
+  readonly baseBranch?: string;
   /** Per-flow sandbox folder under `<sprintDir>/create-pr/<run-slug>/`. */
   readonly currentUnitRoot?: AbsolutePath;
   /** `<unitRoot>/prompt.md` — written by render-prompt-to-file. */

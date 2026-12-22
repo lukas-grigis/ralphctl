@@ -218,8 +218,26 @@ describe('priorWorkClause', () => {
     expect(priorWorkClause(present(), { stashMessage: 'm', nextAttempt: 'fresh' })?.text).toBe(
       'next attempt starts fresh; its earlier work stays in git stash'
     );
-    expect(priorWorkClause({ kind: 'unknown', error: 'e' }, undefined)).toEqual({
+  });
+
+  const unread: QuarantineProbe = { kind: 'unknown', error: 'e' };
+
+  it.each([
+    ['no choice was recorded', { stashMessage: 'm' }],
+    ['continue was chosen', { stashMessage: 'm', nextAttempt: 'continue' as const }],
+  ])('promises a restore after an unreadable stash when %s', (_when, fact) => {
+    expect(priorWorkClause(unread, fact)).toEqual({
       text: "couldn't read git stash (e); earlier work there would be restored on the next attempt",
+      warn: true,
+    });
+  });
+
+  it.each([
+    ['the task has no earlier work on record', undefined],
+    ['the earlier work was declined', { stashMessage: 'm', nextAttempt: 'fresh' as const }],
+  ])('promises no restore after an unreadable stash when %s', (_when, fact) => {
+    expect(priorWorkClause(unread, fact)).toEqual({
+      text: "couldn't read git stash (e); next attempt starts fresh and any earlier work stays there",
       warn: true,
     });
   });
