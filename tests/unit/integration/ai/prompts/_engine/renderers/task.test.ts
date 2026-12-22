@@ -134,14 +134,17 @@ describe('renderRestoredWorkSection', () => {
     expect(renderRestoredWorkSection(undefined)).toBe('');
   });
 
-  it('states the size and carries the rejecting critique verbatim', () => {
+  it('states the size and carries the latest feedback verbatim, without claiming a rejection', () => {
     const out = renderRestoredWorkSection({
       stat: { files: 5, insertions: 142, deletions: 38 },
       critique: '  - [correctness] missing null check at src/a.ts:4  ',
     }).replace(/\s+/g, ' ');
     expect(out).toContain('5 files, +142 -38 lines');
     expect(out).toContain('a draft to check against the contract');
-    expect(out).toContain('The critique that rejected them: - [correctness] missing null check at src/a.ts:4');
+    expect(out).toContain('some changes may be newer than it: - [correctness] missing null check at src/a.ts:4');
+    expect(out).toContain('ended before its changes were committed');
+    expect(out).toContain('may be unfinished or unreviewed');
+    expect(out).not.toContain('rejected');
   });
 
   it('wraps the body in its own tag so an absent block leaves no orphan wrapper', () => {
@@ -154,7 +157,7 @@ describe('renderRestoredWorkSection', () => {
     const out = renderRestoredWorkSection({ stat: { files: 1, insertions: 2, deletions: 0 } });
     expect(out).toContain('1 file, +2 -0 lines');
     expect(out).toContain('No critique of them was recorded');
-    expect(out).not.toContain('The critique that rejected them');
+    expect(out).not.toContain('The latest feedback');
   });
 });
 

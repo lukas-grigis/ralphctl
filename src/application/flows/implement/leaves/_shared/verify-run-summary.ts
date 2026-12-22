@@ -118,11 +118,11 @@ export const formatPreVerifyResults = (task: InProgressTask, logTail: string | u
   return formatVerifyRun(run, logTail);
 };
 
-/** The hook's words, and that verify was not the problem: the block's own headline says it was. */
+/** The hook's words, and what they mean for the retry. */
 const formatCommitRejection = (output: string): string => {
   const clamped = clampCommandOutput(output);
   return [
-    "This time it was not the verify script: the repository's commit hook refused the previous attempt's commit, so nothing was committed. The hook will run again on your work, so fix what it reports first. If it objects to the commit message, propose one that fits. The work was otherwise ready to commit, so build on it when a patch of it is offered below.",
+    "The repository's commit hook refused the previous attempt's commit, so nothing was committed. The hook will run again on your work, so fix what it reports first. If it objects to the commit message, propose one that fits. The work was otherwise ready to commit, so build on it when a patch of it is offered below.",
     ...(clamped.length > 0 ? ['', 'hook output:', '```', clamped, '```'] : []),
   ].join('\n');
 };

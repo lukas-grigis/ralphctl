@@ -171,7 +171,7 @@ export interface RestoredWorkContext {
   readonly critique?: string;
 }
 
-/** An earlier, rejected attempt's uncommitted changes the harness put back into the working tree. */
+/** An earlier attempt's uncommitted changes the harness put back into the working tree. */
 export const renderRestoredWorkSection = (restored: RestoredWorkContext | undefined): string => {
   if (restored === undefined) return '';
   const stat = restored.stat;
@@ -181,10 +181,10 @@ export const renderRestoredWorkSection = (restored: RestoredWorkContext | undefi
       : ` — ${String(stat.files)} ${stat.files === 1 ? 'file' : 'files'}, +${String(stat.insertions)} -${String(stat.deletions)} lines`;
   const critique = restored.critique?.trim() ?? '';
   const intro = [
-    'An earlier attempt at this task was rejected before it was committed. The harness set its uncommitted',
-    `changes aside and has restored them into the working tree${size} — so those are the uncommitted changes`,
-    'you will find. Treat them as a draft to check against the contract, not as accepted work: keep what',
-    'serves the task, and rewrite or revert what does not.',
+    'An earlier attempt at this task ended before its changes were committed. The harness set them aside',
+    `and has restored them into the working tree${size} — so those are the uncommitted changes you will`,
+    'find. They may be unfinished or unreviewed. Treat them as a draft to check against the contract, not',
+    'as accepted work: keep what serves the task, and rewrite or revert what does not.',
   ];
   if (critique.length === 0) {
     return renderTaggedBlock(
@@ -192,7 +192,10 @@ export const renderRestoredWorkSection = (restored: RestoredWorkContext | undefi
       [...intro, 'No critique of them was recorded — judge them against the contract alone.'].join('\n')
     );
   }
-  return renderTaggedBlock('restored_work', [...intro, 'The critique that rejected them:', '', critique].join('\n'));
+  return renderTaggedBlock(
+    'restored_work',
+    [...intro, 'The latest feedback on that work — some changes may be newer than it:', '', critique].join('\n')
+  );
 };
 
 /** The pre-task verify output, so the generator sees the baseline without re-running the script. */
@@ -206,10 +209,10 @@ export const renderPreVerifyResultsSection = (preVerifyOutput: string | undefine
 export const renderPriorLearningsSection = (priorLearnings: string | undefined): string =>
   renderHeadedSection('## From prior sprints', priorLearnings);
 
-/** A previous attempt's failing post-verify command and the tail of its output. */
+/** What stopped a previous attempt: a failing post-verify run, or a commit hook's refusal. */
 export const renderRetryFeedbackSection = (retryFeedback: string | undefined): string =>
   renderTaggedBlock('retry_feedback', retryFeedback, [
-    "A previous attempt's post-task verify failed — resolve this regression before any other work.",
+    'A previous attempt ended with the problem below — resolve it before any other work.',
   ]);
 
 /** The pre-composed per-criterion checklist (`composeCriteriaHistory`). */

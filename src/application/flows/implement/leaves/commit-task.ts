@@ -86,6 +86,12 @@ const rejectionFlags = (
         lastShouldFailAttempt: budgetedAttemptCount(out.task) < maxAttempts,
       };
 
+/** A verify result proves a baseline only once its tree is a commit; a refused or empty commit proves nothing. */
+const provenVerify = (ctx: ImplementCtx, sha: string): Pick<ImplementCtx, 'priorPostVerifyOutcome'> =>
+  ctx.priorPostVerifyOutcome === undefined
+    ? {}
+    : { priorPostVerifyOutcome: { ...ctx.priorPostVerifyOutcome, verifiedHead: sha } };
+
 interface CommitInput {
   readonly task: InProgressTask;
   readonly sprintId: SprintId;
@@ -157,7 +163,7 @@ export const commitTaskLeaf = (
       ...ctx,
       currentTask: out.task,
       tasks: replaceTask(ctx.tasks, out.task),
-      ...(out.sha !== undefined ? { lastCommitSha: out.sha } : {}),
+      ...(out.sha !== undefined ? { lastCommitSha: out.sha, ...provenVerify(ctx, out.sha) } : {}),
       ...rejectionFlags(out, opts.maxAttempts),
     }),
     label: 'Commit',

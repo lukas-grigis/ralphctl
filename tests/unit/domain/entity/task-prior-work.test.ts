@@ -74,6 +74,26 @@ describe('recommendedPriorWork', () => {
     expect(recommendedPriorWork(makeInProgressTaskWithRunningAttempt())).toBe('continue');
   });
 
+  it('keeps work the operator declined declined, whatever stopped the task since', () => {
+    const declined = { stashMessage: MSG, nextAttempt: 'fresh' as const };
+    expect(recommendedPriorWork({ ...blockedWith('operator-cancelled'), quarantinedDiff: declined })).toBe('fresh');
+    expect(recommendedPriorWork({ ...makeInProgressTaskWithRunningAttempt(), quarantinedDiff: declined })).toBe(
+      'fresh'
+    );
+  });
+
+  it('still suggests fresh when only declined work can be left in the stash', () => {
+    const declined = unwrap(
+      stampPriorWorkOutcome(makeInProgressTaskWithRunningAttempt(), { kind: 'kept-by-choice', stashMessage: MSG })
+    );
+    const { quarantinedDiff: _consumed, ...pointerGone } = declined;
+    void _consumed;
+    expect(recommendedPriorWork(pointerGone)).toBe('fresh');
+    const { attempts } = pointerGone;
+    const later = { ...makeInProgressTaskWithRunningAttempt(), retiredAttempts: [{ attempts }] };
+    expect(recommendedPriorWork(later)).toBe('fresh');
+  });
+
   it('starts fresh when the block was never classified', () => {
     const { blockCause: _c, ...unclassified } = blockedWith('generator-self-block');
     void _c;
@@ -143,6 +163,28 @@ describe('decidePriorWork', () => {
       nextAttempt: 'continue',
       decidedAt: FIXED_LATER,
     });
+  });
+
+  it('keeps the recorded entry while the stash still holds as many', () => {
+    const entry = 'a'.repeat(40);
+    const todo = { ...makeTodoTask(), quarantinedDiff: { stashMessage: MSG, entry, entries: 1 } };
+    const decide = (entries?: number) =>
+      decidePriorWork(
+        todo,
+        { choice: 'continue', stashMessage: MSG, ...(entries !== undefined ? { entries } : {}) },
+        FIXED_LATER
+      ).quarantinedDiff?.entry;
+    expect(decide()).toBe(entry);
+    expect(decide(1)).toBe(entry);
+    // A newer entry nobody recorded: the operator was shown that one, so the old id must not win.
+    expect(decide(2)).toBeUndefined();
+  });
+
+  it('takes the entry the operator was asked about over the recorded one', () => {
+    const shown = 'b'.repeat(40);
+    const todo = { ...makeTodoTask(), quarantinedDiff: { stashMessage: MSG, entry: 'a'.repeat(40) } };
+    const decided = decidePriorWork(todo, { choice: 'continue', stashMessage: MSG, entry: shown }, FIXED_LATER);
+    expect(decided.quarantinedDiff?.entry).toBe(shown);
   });
 
   it('a change of mind overwrites the earlier choice', () => {

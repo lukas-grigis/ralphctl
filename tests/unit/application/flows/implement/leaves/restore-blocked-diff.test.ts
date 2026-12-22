@@ -35,9 +35,13 @@ const unwrapOk = <T, E>(r: Result<T, E>): T => {
 };
 
 const SPRINT_ID = 'sprint-x' as SprintId;
-// A legacy relaunch: the running task carries no recorded decision, so a listed stash is popped.
-const RUNNING = makeInProgressTaskWithRunningAttempt();
-const TASK_ID: TaskId = RUNNING.id;
+const NEVER_SAVED = makeInProgressTaskWithRunningAttempt();
+const TASK_ID: TaskId = NEVER_SAVED.id;
+// As older versions wrote it: the pointer names the message only, and no decision is recorded.
+const RUNNING: InProgressTask = {
+  ...NEVER_SAVED,
+  quarantinedDiff: { stashMessage: quarantineStashMessage(SPRINT_ID, TASK_ID) },
+};
 const PROGRESS = absolutePath('/sprints/s/progress.md');
 
 /**
@@ -289,8 +293,7 @@ describe('restoreBlockedDiffLeaf', () => {
     expect(didReset(calls)).toBe(false);
   });
 
-  it('never probes the tree when there is nothing to restore', async () => {
-    // The common case stays at one git call — the e2e scripted runners count `status` calls.
+  it('never probes the tree when the saved work is gone from the stash', async () => {
     const { runner, calls } = fakeGit({ stashed: [] });
     const el = restoreLeaf(runner).el;
 
@@ -298,6 +301,19 @@ describe('restoreBlockedDiffLeaf', () => {
 
     expect(out.ok).toBe(true);
     expect(calls).toStrictEqual([['stash', 'list', '--format=%s']]);
+  });
+
+  it('never touches git when the task points at no saved work, even with an entry under its message', async () => {
+    const { runner, calls } = fakeGit({ stashed: [`On main: ${quarantineStashMessage(SPRINT_ID, TASK_ID)}`] });
+    const { el, saved, journal } = restoreLeaf(runner);
+
+    const out = await el.execute(runningCtx(NEVER_SAVED));
+
+    if (!out.ok) throw new Error('restore failed');
+    expect(calls).toStrictEqual([]);
+    expect(out.value.ctx).toStrictEqual(runningCtx(NEVER_SAVED));
+    expect(saved).toStrictEqual([]);
+    expect(journal).toStrictEqual([]);
   });
 
   it('a CLEAN pop never resets — the restored diff is exactly what the retry is meant to build on', async () => {
@@ -348,6 +364,7 @@ describe('restoreBlockedDiffLeaf — the reproduction reused from an earlier lau
   };
 
   const withArtifact: ImplementCtx = { ...runningCtx(), reproductionArtifact: artifact };
+  const nothingSaved: ImplementCtx = { ...runningCtx(NEVER_SAVED), reproductionArtifact: artifact };
 
   beforeEach(async () => {
     root = await makeTmpRoot();
@@ -478,17 +495,17 @@ describe('restoreBlockedDiffLeaf — the reproduction reused from an earlier lau
     // tree. Clearing the reproduction here would hide that from the evaluator's tamper check.
     const git = fakeGit({ stashed: [] });
 
-    const after = await run(git);
+    const after = await run(git, nothingSaved);
 
-    expect(after).toStrictEqual(withArtifact);
+    expect(after).toStrictEqual(nothingSaved);
   });
 
-  it('leaves ctx alone when the stash cannot be listed', async () => {
+  it('keeps the reproduction when the stash cannot be listed', async () => {
     const git = fakeGit({ listFails: true });
 
     const after = await run(git);
 
-    expect(after).toStrictEqual(withArtifact);
+    expect(after.reproductionArtifact).toStrictEqual(artifact);
   });
 
   it('a restore without a reproduction on ctx writes only the stamped task to ctx', async () => {
@@ -652,20 +669,61 @@ describe('restoreBlockedDiffLeaf — the operator decision and its recorded outc
   it('a stash-list failure writes nothing when there is no fact — most tasks never blocked', async () => {
     const git = fakeGit({ listFails: true });
 
-    const { after, saved, journal } = await runLeaf(git, RUNNING);
+    const { after, saved, journal } = await runLeaf(git, NEVER_SAVED);
 
     expect(saved).toStrictEqual([]);
     expect(journal).toStrictEqual([]);
-    expect(after).toStrictEqual(runningCtx());
+    expect(after).toStrictEqual(runningCtx(NEVER_SAVED));
   });
 
-  it('a legacy listed stash with no fact stamps the outcome and records the pointer it found', async () => {
+  it('a pointer from an older task file keeps its shape when the restore could not run', async () => {
     const git = fakeGit({ stashed: listed, dirtyBefore: [' M a.ts'] });
 
     const { saved } = await runLeaf(git, RUNNING);
 
     expect(saved[0]?.quarantinedDiff).toStrictEqual({ stashMessage: message });
     expect(priorWorkOf(saved[0])).toMatchObject({ kind: 'not-restored', reason: 'dirty-tree' });
+  });
+
+  describe('a pointer that names its stash entry', () => {
+    const DECLINED = 'd'.repeat(40);
+    const SAVED = 'a'.repeat(40);
+    const pointingAt = (entry: string): InProgressTask => ({
+      ...NEVER_SAVED,
+      quarantinedDiff: { stashMessage: message, entry },
+    });
+    /** Real git's view: ids and subjects of one stack, newest first. */
+    const stackGit = (ids: readonly string[]): ReturnType<typeof fakeGit> => {
+      const base = fakeGit({});
+      return {
+        calls: base.calls,
+        runner: {
+          async run(cwd, args, opts) {
+            const answer = await base.runner.run(cwd, args, opts);
+            if (args[0] !== 'stash' || args[1] !== 'list') return answer;
+            const lines = args.includes('--format=%H') ? ids : ids.map(() => `On main: ${message}`);
+            return Result.ok({ stdout: lines.join('\n'), stderr: '', exitCode: 0 });
+          },
+        },
+      };
+    };
+
+    it('pops that entry, not the newest one under the same message', async () => {
+      const git = stackGit([DECLINED, SAVED]);
+
+      await runLeaf(git, pointingAt(SAVED));
+
+      expect(git.calls.filter((c) => c[1] === 'pop')).toStrictEqual([['stash', 'pop', 'stash@{1}']]);
+    });
+
+    it('pops nothing when that entry is gone, and drops the pointer', async () => {
+      const git = stackGit([DECLINED]);
+
+      const { after } = await runLeaf(git, pointingAt(SAVED));
+
+      expect(didPop(git.calls)).toBe(false);
+      expect(after.currentTask?.quarantinedDiff).toBeUndefined();
+    });
   });
 
   it('clears a stale fact when the stash no longer lists its key — no stamp, no journal line', async () => {

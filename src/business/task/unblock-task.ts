@@ -61,7 +61,7 @@ export interface UnblockTaskProps {
   /** Wall-clock for the reopen's lifecycle re-stamps and the prior-work decision stamp. */
   readonly clock: () => IsoTimestamp;
   readonly logger: Logger;
-  /** What the next attempt does with the quarantined rejected diff. Absent leaves any fact as it is. */
+  /** What the next attempt does with the earlier work in the stash. Absent leaves any fact as it is. */
   readonly priorWork?: PriorWorkDecision;
 }
 
@@ -101,8 +101,8 @@ const nextAttemptClause = (task: TodoTask): string => {
   const fact = task.quarantinedDiff;
   if (fact === undefined) return '';
   if (fact.nextAttempt === 'fresh') return ' — next attempt: starts fresh';
-  if (fact.nextAttempt === 'continue') return ' — next attempt: continues from the rejected diff';
-  return ' — next attempt: continues from the rejected diff (no choice recorded)';
+  if (fact.nextAttempt === 'continue') return ' — next attempt: continues from the earlier work';
+  return ' — next attempt: continues from the earlier work (no choice recorded)';
 };
 
 /**

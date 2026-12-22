@@ -175,7 +175,7 @@ create files under the project path.
 
 ### Phase 1 — Reconnaissance
 
-When earlier work exists, take it in this order: the `<retry_feedback>` regression first, then the
+When earlier work exists, take it in this order: the problem in `<retry_feedback>` first, then the
 `<prior_critique>` dimensions, then the remaining unmet criteria.
 
 Perform these checks before writing any code. The goal is to steer the implementation correctly
@@ -194,9 +194,10 @@ on the first attempt, not to discover problems after the fact.
 4. **Working tree state** — inspect the working tree for uncommitted changes before writing anything.
    Two kinds are expected: the reproduction test named in `<reproduction>`, and earlier work on this
    task (signalled by a non-empty `<prior_critique>`, `<retry_feedback>`, `<prior_attempts>` or
-   `<restored_work>` — except that a `<retry_feedback>` saying its changes were set aside means the
-   tree holds none of them until you apply the saved patch). Build on those. Any other uncommitted change is unknown state — emit
-   `task-blocked` naming the files rather than building on it.
+   `<restored_work>` — except that a `<retry_feedback>` or `<prior_attempts>` saying an attempt's
+   changes were set aside means the tree holds none of them until you apply the saved patch). Build on
+   those. Any other uncommitted change is unknown state — emit `task-blocked` naming the files rather
+   than building on it.
 5. **Git log orientation** — run `git log --oneline -20` to see what prior tasks on this branch have
    committed. Cross-reference with `<prior_progress>` to avoid re-implementing or conflicting with
    their work. Changes already committed by a prior task are done — do not redo them.

@@ -189,7 +189,7 @@ describe('formatRetryFeedback', () => {
     const verified = withRun(makeInProgressTaskWithRunningAttempt(), postRun({ exitCode: 1, outcome: 'failed' }));
     const task = settleAndRetry(unwrap(recordRunningAttemptCommitRejection(verified, { output: 'lint: line 3' })));
     const out = formatRetryFeedback(task, 'regression trace');
-    expect(out).toContain('it was not the verify script');
+    expect(out).toContain("commit hook refused the previous attempt's commit");
     expect(out).toContain('lint: line 3');
     expect(out).not.toContain('regression trace');
   });

@@ -15,7 +15,7 @@ describe('recordInterruptedWorkUseCase', () => {
     const saved: Task[] = [];
     const task = {
       ...makeInProgressTaskWithRunningAttempt(),
-      quarantinedDiff: { stashMessage: STASH, nextAttempt: 'fresh' as const },
+      quarantinedDiff: { stashMessage: STASH, entry: 'd'.repeat(40), nextAttempt: 'fresh' as const },
     };
 
     const result = await recordInterruptedWorkUseCase({
@@ -24,6 +24,7 @@ describe('recordInterruptedWorkUseCase', () => {
       stashMessage: STASH,
       stat: { files: 1, insertions: 2, deletions: 0 },
       entries: 2,
+      entry: 'a'.repeat(40),
       taskRepo: {
         async update(_id, t) {
           saved.push(t);
@@ -37,7 +38,12 @@ describe('recordInterruptedWorkUseCase', () => {
     expect(saved).toStrictEqual([
       {
         ...task,
-        quarantinedDiff: { stashMessage: STASH, stat: { files: 1, insertions: 2, deletions: 0 }, entries: 2 },
+        quarantinedDiff: {
+          stashMessage: STASH,
+          entry: 'a'.repeat(40),
+          stat: { files: 1, insertions: 2, deletions: 0 },
+          entries: 2,
+        },
       },
     ]);
   });

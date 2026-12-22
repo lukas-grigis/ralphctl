@@ -15,7 +15,7 @@ import { AbortError } from '@src/domain/value/error/abort-error.ts';
 import { StorageError } from '@src/domain/value/error/storage-error.ts';
 import { ErrorCode } from '@src/domain/value/error/error-code.ts';
 import type { ShellRunOptions, ShellScriptResult, ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
-import { gitHasUncommittedChanges } from '@src/integration/io/git-operations.ts';
+import { gitHasUncommittedChanges, gitRevParseHead } from '@src/integration/io/git-operations.ts';
 import { gitStashPop } from '@src/integration/io/git-stash.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { InteractivePrompt } from '@src/business/interactive/prompt.ts';
@@ -99,11 +99,19 @@ export const isFreshSetupEligible = (
   !carriedGreenForThisCwd &&
   (input.setupVerifiedRepoIds ?? []).some((id) => String(id) === String(input.repositoryId));
 
+/** A carried green vouches for HEAD only while HEAD is the commit it proved. */
+const headIsVerified = async (runner: GitRunner, input: LeafInput, cwd: AbsolutePath): Promise<boolean> => {
+  const verified = input.priorPostVerifyOutcome?.verifiedHead;
+  if (verified === undefined) return false;
+  const head = await gitRevParseHead(runner, cwd);
+  return head.ok && head.value === verified;
+};
+
 /**
  * Green-baseline short-circuit, shared by the carry-baseline and fresh-setup reasons: when the
  * tree is clean the gate's outcome can only match the green evidence already in hand, so skip the
  * script, the audit row, the log file and the prompt (~2m30s on a typical repo). A git-probe
- * failure or a dirty tree returns `undefined` so the caller runs the real gate. The synthetic
+ * failure, a dirty tree or a carried green whose tree isn't HEAD returns `undefined` so the caller runs the real gate. The synthetic
  * green clears the 'proceed' amnesty and this task's baseline-broken banner exactly like a real
  * green, so a fresh red later in the sprint re-prompts.
  */
@@ -116,6 +124,9 @@ export const tryShortCircuitGreenBaseline = async (
 ): Promise<Result<LeafOutput, DomainError> | undefined> => {
   const dirty = await gitHasUncommittedChanges(deps.gitRunner, opts.cwd);
   if (!dirty.ok || dirty.value) return undefined;
+  if (isCarriedGreenForThisCwd(input, opts.cwd) && !(await headIsVerified(deps.gitRunner, input, opts.cwd))) {
+    return undefined;
+  }
   deps.eventBus.publish({
     type: 'log',
     level: 'info',
@@ -186,7 +197,8 @@ const isPathDirty = async (runner: GitRunner, cwd: AbsolutePath, path: string): 
 /**
  * Exclude the harness-authored reproduction test from the pre-verify BASELINE by stashing exactly
  * that one path around the gate run, then restoring it — every time this leaf runs the real gate,
- * not just on the task's first attempt.
+ * not just on the task's first attempt. `quarantine-retry-diff` wraps its set-aside in the same way,
+ * so the test survives a retry.
  *
  * The problem this closes (confirmed[9]): `reproduceLeaf` (see `reproduce.ts`) deliberately leaves
  * a FAILING test uncommitted in the working tree before the attempt loop starts. `runPreVerifyGate`
@@ -230,7 +242,7 @@ export const withReproductionTestExcluded = async <T>(
   const message = reproductionExcludeStashMessage(sprintId, taskId);
   const pushed = await deps.gitRunner.run(cwd, ['stash', 'push', '-u', '-m', message, '--', testPath]);
   if (!pushed.ok || pushed.value.exitCode !== 0) {
-    log.warn('reproduction-test exclude stash failed — pre-verify baseline includes the reproduction test', {
+    log.warn('reproduction-test exclude stash failed — carrying on with the test in the tree', {
       taskId: String(taskId),
       testPath,
     });

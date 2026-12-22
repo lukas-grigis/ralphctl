@@ -81,7 +81,7 @@ Address every dimension the evaluator flagged in `<prior_critique>` above, then 
 
 ## Protocol
 
-1. **Fix.** If `<retry_feedback>` is non-empty, resolve that regression first. Then change the code to
+1. **Fix.** If `<retry_feedback>` is non-empty, resolve the problem it reports first. Then change the code to
    resolve each failed dimension in `<prior_critique>` (and follow `<plateau_directive>` when present),
    using `<reproduction>` and `<prior_attempts>` where present, and keep criteria that already pass
    green.

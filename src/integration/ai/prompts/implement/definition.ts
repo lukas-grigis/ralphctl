@@ -106,10 +106,9 @@ export interface ImplementPromptParams {
    */
   readonly preVerifyResults: string;
   /**
-   * When a previous attempt's harness post-verify failed, this carries the failing command and
-   * a tail of its output, injected inside `<retry_feedback>…</retry_feedback>`. Tells the
-   * generator to treat fixing that regression as the first priority of this attempt. Empty
-   * string on a first attempt or when the prior post-verify passed.
+   * What stopped the previous attempt — a failing post-verify command with a tail of its output, or
+   * a commit hook's refusal — injected inside `<retry_feedback>…</retry_feedback>` as the first
+   * priority of this attempt. Empty string on a first attempt or when neither happened.
    */
   readonly retryFeedbackSection: string;
   /**
@@ -149,8 +148,8 @@ export interface ImplementPromptParams {
    */
   readonly agentDefinitionSection?: string;
   /**
-   * `<restored_work>` block — an earlier rejected attempt's uncommitted changes the harness restored into
-   * the working tree, with the critique that rejected them. Absent or empty → `{{RESTORED_WORK_SECTION}}`
+   * `<restored_work>` block — an earlier attempt's uncommitted changes the harness restored into
+   * the working tree, with the latest feedback on them. Absent or empty → `{{RESTORED_WORK_SECTION}}`
    * collapses cleanly (no orphan wrapper). Default undefined (empty).
    */
   readonly restoredWorkSection?: string;
@@ -275,7 +274,7 @@ export const implementPromptDef: PromptDefinition<ImplementPromptParams> = {
     retryFeedbackSection: {
       placeholder: 'RETRY_FEEDBACK_SECTION',
       description:
-        '`<retry_feedback>` block: failing post-verify command + output tail from the previous attempt — empty on a first attempt or when the prior post-verify passed.',
+        '`<retry_feedback>` block: failing post-verify command + output tail, or the commit hook refusal, from the previous attempt — empty on a first attempt or when neither happened.',
     },
     priorEpisodesSection: {
       placeholder: 'PRIOR_EPISODES',
@@ -311,8 +310,8 @@ export const implementPromptDef: PromptDefinition<ImplementPromptParams> = {
       placeholder: 'RESTORED_WORK_SECTION',
       optional: true,
       description:
-        "`<restored_work>` block: an earlier rejected attempt's uncommitted changes the harness restored into " +
-        'the working tree, plus the critique that rejected them. Empty → collapses (no orphan wrapper).',
+        "`<restored_work>` block: an earlier attempt's uncommitted changes the harness restored into " +
+        'the working tree, plus the latest feedback on them. Empty → collapses (no orphan wrapper).',
     },
     agentDefinitionSection: {
       placeholder: 'AGENT_DEFINITION_SECTION',
@@ -400,8 +399,8 @@ export interface BuildImplementPromptInput {
    */
   readonly preVerifyOutput?: string;
   /**
-   * Failing post-verify command + output tail from the previous attempt, injected when a prior
-   * attempt's harness post-verify failed with `attribution === 'regressed'`. Absent or empty →
+   * What stopped the previous attempt: a failing post-verify command + output tail, or a commit
+   * hook's refusal. Absent or empty →
    * placeholder collapses inside `<retry_feedback>…</retry_feedback>`.
    */
   readonly retryFeedback?: string;

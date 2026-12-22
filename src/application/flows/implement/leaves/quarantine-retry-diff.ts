@@ -10,11 +10,17 @@ import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
 import { gitStashPatch, gitStashPush } from '@src/integration/io/git-stash.ts';
+import { gitUnstageAll } from '@src/integration/io/git-operations.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import {
   REJECTED_DIFF_PATCH_MAX_BYTES,
   rejectedDiffPatchPath,
 } from '@src/application/flows/implement/leaves/verify-log.ts';
+import {
+  type ReproductionArtifact,
+  reproductionTestTampered,
+} from '@src/application/flows/implement/leaves/reproduce.ts';
+import { withReproductionTestExcluded } from '@src/application/flows/implement/leaves/pre-task-verify-internals/verify-execution.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 
 /**
@@ -34,6 +40,10 @@ import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
  * patch under {@link rejectedDiffPatchPath} that the retry's `<retry_feedback>` offers as an
  * optional, unverified lead — never auto-applied. The stash entry itself stays recoverable via
  * `git stash list`.
+ *
+ * The harness's own reproduction test stays in the tree: it is what the retry has to turn green, not
+ * part of what was rejected. If the attempt rewrote it, the rewrite is set aside with the rest and the
+ * reproduction leaves ctx, so the retry's reviewer isn't told of an edit the retry never made.
  *
  * Guarded at the call site by {@link setsAsideRetryDiff}, and placed BEFORE settle-attempt because
  * settle's output projection clears the flags it reads. On the
@@ -60,6 +70,12 @@ interface RetryQuarantineInput {
   readonly attemptN: number;
   /** Names the patch file, the same way the retry's reader does. */
   readonly task: Pick<Task, 'id' | 'retiredAttempts'>;
+  readonly reproduction: ReproductionArtifact | undefined;
+}
+
+interface RetryQuarantineOutput {
+  /** Clear `ctx.reproductionArtifact` — the validated test is no longer in the tree. */
+  readonly dropReproduction: boolean;
 }
 
 /**
@@ -112,41 +128,90 @@ const saveRejectedDiffPatch = async (
   }
 };
 
+/** Stash the tree as it is and save the patch. Returns whether anything was stashed. */
+const setAside = async (
+  deps: QuarantineRetryDiffLeafDeps,
+  opts: QuarantineRetryDiffLeafOpts,
+  input: RetryQuarantineInput,
+  log: Logger
+): Promise<boolean> => {
+  const taskId = input.task.id;
+  const message = retryStashMessage(input.sprintId, taskId, input.attemptN);
+  const stashed = await gitStashPush(deps.gitRunner, opts.cwd, message);
+  if (!stashed.ok) {
+    log.warn('retry-diff stash failed — the retried attempt will see the red tree', {
+      taskId: String(taskId),
+      cwd: String(opts.cwd),
+      error: stashed.error.message,
+    });
+    return false;
+  }
+  if (!stashed.value.stashed) return false;
+  log.info('uncommitted work set aside before retry', { taskId: String(taskId), stashMessage: message });
+  await saveRejectedDiffPatch(deps, opts, input.task, input.attemptN, message, log);
+  return true;
+};
+
+const setAsideKeepingReproduction = async (
+  deps: QuarantineRetryDiffLeafDeps,
+  opts: QuarantineRetryDiffLeafOpts,
+  input: RetryQuarantineInput,
+  log: Logger
+): Promise<RetryQuarantineOutput> => {
+  const { reproduction, task } = input;
+  if (reproduction === undefined) {
+    await setAside(deps, opts, input, log);
+    return { dropReproduction: false };
+  }
+  const intact = !(await reproductionTestTampered(opts.cwd, reproduction));
+  if (intact) {
+    // A refused commit leaves everything staged, and the one-path stash would record all of it.
+    const unstaged = await gitUnstageAll(deps.gitRunner, opts.cwd);
+    if (!unstaged.ok) {
+      log.warn('could not unstage before setting the diff aside', {
+        taskId: String(task.id),
+        error: unstaged.error.message,
+      });
+    }
+  }
+  const stashed = await withReproductionTestExcluded(
+    deps,
+    opts.cwd,
+    input.sprintId,
+    task.id,
+    intact ? reproduction.testPath : undefined,
+    () => setAside(deps, opts, input, log)
+  );
+  if (!intact && !stashed) return { dropReproduction: false };
+  const dropReproduction = await reproductionTestTampered(opts.cwd, reproduction);
+  if (dropReproduction) {
+    log.warn('reproduction test is no longer in the tree — the retry continues without the reproduction', {
+      taskId: String(task.id),
+      testPath: reproduction.testPath,
+    });
+  }
+  return { dropReproduction };
+};
+
 export const quarantineRetryDiffLeaf = (
   deps: QuarantineRetryDiffLeafDeps,
   opts: QuarantineRetryDiffLeafOpts,
   taskId: TaskId
 ): Element<ImplementCtx> =>
-  leaf<ImplementCtx, RetryQuarantineInput, undefined>(`quarantine-retry-diff-${String(taskId)}`, {
+  leaf<ImplementCtx, RetryQuarantineInput, RetryQuarantineOutput>(`quarantine-retry-diff-${String(taskId)}`, {
     useCase: {
-      execute: async (input): Promise<Result<undefined, DomainError>> => {
-        const log = deps.logger.named('task.quarantine-retry-diff');
-        const message = retryStashMessage(input.sprintId, taskId, input.attemptN);
-        const stashed = await gitStashPush(deps.gitRunner, opts.cwd, message);
-        if (!stashed.ok) {
-          log.warn('retry-diff stash failed — the retried attempt will see the red tree', {
-            taskId: String(taskId),
-            cwd: String(opts.cwd),
-            error: stashed.error.message,
-          });
-          return Result.ok(undefined);
-        }
-        if (stashed.value.stashed) {
-          log.info('rejected red diff quarantined before retry', {
-            taskId: String(taskId),
-            stashMessage: message,
-          });
-          await saveRejectedDiffPatch(deps, opts, input.task, input.attemptN, message, log);
-        }
-        return Result.ok(undefined);
-      },
+      execute: async (input): Promise<Result<RetryQuarantineOutput, DomainError>> =>
+        Result.ok(
+          await setAsideKeepingReproduction(deps, opts, input, deps.logger.named('task.quarantine-retry-diff'))
+        ),
     },
     input: (ctx): RetryQuarantineInput => ({
       sprintId: ctx.sprintId,
       attemptN: ctx.currentTask?.attempts.length ?? 0,
       task: ctx.currentTask ?? { id: taskId },
+      reproduction: ctx.reproductionArtifact,
     }),
-    output: (ctx) => ctx,
+    output: (ctx, out) => (out.dropReproduction ? { ...ctx, reproductionArtifact: undefined } : ctx),
     label: 'Stash retry diff',
     internal: true,
   });

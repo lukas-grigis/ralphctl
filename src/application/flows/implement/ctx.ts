@@ -21,6 +21,15 @@ export type { GenEvalExit, RunTaskVerdict };
  * Context flowing through the implement chain; optional fields fill in as leaves run. Each field's
  * merge / reset lifecycle is classified in `sprint-scoped-projection.ts`.
  */
+/** One post-task-verify result and the commit it proved. */
+export interface CarriedVerify {
+  readonly cwd: AbsolutePath;
+  readonly outcome: VerifyRunOutcome;
+  readonly coveredAllGates?: boolean;
+  /** The commit holding exactly the verified tree, stamped by `commit-task`. Absent when that tree was never committed. */
+  readonly verifiedHead?: string;
+}
+
 export interface ImplementCtx {
   readonly sprintId: SprintId;
   readonly sprint?: Sprint | undefined;
@@ -69,12 +78,11 @@ export interface ImplementCtx {
   readonly lastPreVerifyOutcome?: VerifyRunOutcome | undefined;
   /**
    * The last post-task-verify, carried across tasks so the next pre-task-verify can skip the gate
-   * on a clean tree when `outcome === 'success'`, the cwd matches and `coveredAllGates` is true.
-   * A diff-scoped green only proves the executed gates passed, so it must not stand in for a
-   * whole-tree baseline; an absent flag counts as not covered.
+   * on a clean tree when `outcome === 'success'`, the cwd matches, `coveredAllGates` is true and
+   * HEAD is still `verifiedHead`. A diff-scoped green only proves the executed gates passed, so it
+   * must not stand in for a whole-tree baseline; an absent flag counts as not covered.
    */
-  readonly priorPostVerifyOutcome?:
-    { readonly cwd: AbsolutePath; readonly outcome: VerifyRunOutcome; readonly coveredAllGates?: boolean } | undefined;
+  readonly priorPostVerifyOutcome?: CarriedVerify | undefined;
   /**
    * Repos whose setup script ran green in THIS launch (not a resume-skip, unlike the persisted
    * `SprintExecution.setupRanAt`). Lets the run's first pre-task-verify per repo seed a green

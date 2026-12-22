@@ -102,9 +102,11 @@ describe('commitTaskLeaf', () => {
       { cwd: CWD, maxAttempts: 3 },
       task.id
     );
-    const out = await leaf.execute(baseCtx(task));
+    const verified = { cwd: CWD, outcome: 'success', coveredAllGates: true } as const;
+    const out = await leaf.execute({ ...baseCtx(task), priorPostVerifyOutcome: verified });
     expect(out.ok).toBe(true);
     if (out.ok) {
+      expect(out.value.ctx.priorPostVerifyOutcome).toStrictEqual({ ...verified, verifiedHead: sha });
       expect(out.value.ctx.lastCommitSha).toBe(sha);
       expect(out.value.ctx.currentTask?.attempts.at(-1)?.commitSha).toBe(sha);
     }
@@ -153,6 +155,7 @@ describe('commitTaskLeaf', () => {
       const out = await commitTaskLeaf(deps, { cwd: CWD, maxAttempts }, task.id).execute({
         ...baseCtx(task),
         lastShouldFailAttempt: true,
+        priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
       });
       if (!out.ok) throw out.error.error;
       return { ctx: out.value.ctx, repo };
@@ -165,6 +168,7 @@ describe('commitTaskLeaf', () => {
       expect(ctx.lastBlockReason).toBe('commit hook rejected the commit: lint: no-unused-vars');
       expect(ctx.currentTask?.attempts.at(-1)?.commitRejection).toStrictEqual({ output: 'lint:\n  no-unused-vars' });
       expect(ctx.lastCommitSha).toBeUndefined();
+      expect(ctx.priorPostVerifyOutcome?.verifiedHead).toBeUndefined();
       expect(repo.calls).toBe(1);
     });
 

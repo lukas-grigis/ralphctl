@@ -83,11 +83,14 @@ const captureRepo = (): UpdateTask & { saved: () => Task | undefined } => {
   };
 };
 
-/** The relaunch after an unblock: `blocked` unblocked (recording `choice` when given) and its next attempt running. */
+/**
+ * The relaunch after an unblock: `blocked` unblocked (recording `choice` when given) and its next attempt
+ * running. A task no leaf quarantined gets the pointer older versions wrote, which names the message only.
+ */
 const relaunched = (blocked: BlockedTask, choice?: PriorWorkChoice): InProgressTask => {
   const stashMessage = quarantineStashMessage(sprintId, blocked.id);
   const todo = unblockTask(
-    blocked,
+    { quarantinedDiff: { stashMessage }, ...blocked },
     choice === undefined ? undefined : { decision: { choice, stashMessage }, decidedAt: FIXED_NOW }
   );
   if (!todo.ok) throw todo.error;
@@ -197,7 +200,8 @@ describe('restore-blocked-diff — real git round trip with quarantine', () => {
 
     // ── Restore: the leaf runs in a retry attempt, before its first generator turn, against the SAME
     // cwd + task.
-    const restored = await restoreLeafFor(gitRunner, cwd, a.id).el.execute(relaunchCtx(a));
+    const recorded = repo.saved() as BlockedTask;
+    const restored = await restoreLeafFor(gitRunner, cwd, a.id).el.execute(relaunchCtx(recorded));
     expect(restored.ok).toBe(true);
 
     // The rejected diff is back in the tree, byte-for-byte.
@@ -380,6 +384,22 @@ describe('restore-blocked-diff — the operator decision (real git)', () => {
       stashMessage: quarantineStashMessage(sprintId, a.id),
     });
     expect(journal[0]).toContain('kept in git stash by operator choice');
+  });
+
+  it('continue restores the entry the task points at, not a newer one under the same message', async () => {
+    const cwd = abs(project.path);
+    const a = await quarantineThroughLeaf(cwd);
+    expect(a.quarantinedDiff?.entry).toBe((await project.git('rev-parse', 'stash@{0}')).trim());
+    await project.writeFile('declined.ts', 'export const declined = true;\n');
+    await gitStashPush(createGitRunner(), cwd, quarantineStashMessage(sprintId, a.id));
+    const newer = (await project.git('rev-parse', 'stash@{0}')).trim();
+
+    const out = await restoreLeafFor(createGitRunner(), cwd, a.id).el.execute(relaunchCtx(a, 'continue'));
+
+    expect(out.ok).toBe(true);
+    expect(await project.readFile('a-rejected.ts')).toBe('export const broken = true;\n');
+    await expect(project.readFile('declined.ts')).rejects.toThrow();
+    expect((await project.git('stash', 'list', '--format=%H')).trim()).toBe(newer);
   });
 
   it('continue restores the diff, consumes the entry and stamps the measured size', async () => {

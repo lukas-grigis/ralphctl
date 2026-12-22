@@ -40,6 +40,7 @@ import {
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import { decidePriorWork } from '@src/domain/entity/task-prior-work.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
+import type { TodoTask } from '@src/domain/entity/task.ts';
 import { absolutePath, makeTodoTask } from '@tests/fixtures/domain.ts';
 import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import { makeTmpRoot } from '@tests/fixtures/tmp-root.ts';
@@ -177,6 +178,12 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
     cwd,
     progressFile: absolutePath(join(String(root.root), 'sprint', 'progress.md')),
     model: 'claude-sonnet-4-6',
+  });
+
+  /** `task` as a block left it: pointing at the work the stash holds for it. */
+  const pointingAtSavedWork = (task: TodoTask): TodoTask => ({
+    ...task,
+    quarantinedDiff: { stashMessage: quarantineStashMessage(SPRINT_ID, task.id) },
   });
 
   const buildCtx = (task: ReturnType<typeof makeTodoTask>): ImplementCtx =>
@@ -519,7 +526,7 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
   });
 
   it("reuses the saved reproduction when the task's quarantined work is waiting in the stash — no spawn, no re-run, no write to the repo", async () => {
-    const task = makeTodoTask({ name: 'fix the null pointer' });
+    const task = pointingAtSavedWork(makeTodoTask({ name: 'fix the null pointer' }));
     await seedSaved();
     const provider = countingProvider(fakeProvider({ kind: 'signals', signals: [reproductionSignal()] }));
     const shellCalls: Array<{ readonly cwd: string; readonly script: string }> = [];
@@ -544,7 +551,7 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
   });
 
   it('continues without a reproduction when the quarantined work has no saved one — still no spawn', async () => {
-    const task = makeTodoTask({ name: 'fix the null pointer' });
+    const task = pointingAtSavedWork(makeTodoTask({ name: 'fix the null pointer' }));
     const provider = countingProvider(fakeProvider({ kind: 'signals', signals: [reproductionSignal()] }));
     const gitRunner = fakeStashGit({ subjects: [quarantined(task)] });
 
@@ -567,7 +574,7 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
   });
 
   it('continues without a reproduction when the saved one is unreadable — still no spawn', async () => {
-    const task = makeTodoTask({ name: 'fix the null pointer' });
+    const task = pointingAtSavedWork(makeTodoTask({ name: 'fix the null pointer' }));
     await fs.mkdir(join(String(workspaceRoot), 'reproduce'), { recursive: true });
     await fs.writeFile(String(artifactFile()), '{ "schemaVersion": 1, "testPath": ', 'utf8');
     const provider = countingProvider(fakeProvider({ kind: 'signals', signals: [reproductionSignal()] }));
@@ -591,7 +598,7 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
   });
 
   it('spawns as usual when the stash cannot be listed', async () => {
-    const task = makeTodoTask({ name: 'fix the null pointer' });
+    const task = pointingAtSavedWork(makeTodoTask({ name: 'fix the null pointer' }));
     await seedSaved();
     await writeTestFile('tests/unit/foo.test.ts', 'fresh test');
     const provider = countingProvider(fakeProvider({ kind: 'signals', signals: [reproductionSignal()] }));
@@ -640,6 +647,20 @@ describe('reproduceLeaf — guarded reproduction-first leaf', () => {
     );
     const loaded = await loadReproductionArtifact(artifactFile());
     expect(loaded.ok && loaded.value?.observedFailure).toBe('fresh failure');
+  });
+
+  it('spawns as usual when an entry sits under the message but the task points at none', async () => {
+    const task = makeTodoTask({ name: 'fix the null pointer' });
+    await seedSaved();
+    await writeTestFile('tests/unit/foo.test.ts', 'fresh test');
+    const provider = countingProvider(fakeProvider({ kind: 'signals', signals: [reproductionSignal()] }));
+    const shell = fakeShellRunner(async () => failResult('fresh failure'));
+    const deps = buildDeps(provider, shell, [], { gitRunner: fakeStashGit({ subjects: [quarantined(task)] }) });
+
+    const result = await reproduceLeaf(deps, buildOpts(), task.id).execute(buildCtx(task));
+
+    expect(result.ok).toBe(true);
+    expect(provider.calls()).toBe(1);
   });
 
   it('spawns as usual when the operator chose a fresh start — the quarantined work stays in the stash, unread', async () => {

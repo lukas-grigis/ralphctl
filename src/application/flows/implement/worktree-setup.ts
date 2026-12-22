@@ -267,7 +267,8 @@ const discardCancelledAdd = async (deps: BuildWaveBranchesDeps, target: Worktree
 };
 
 /**
- * Create the worktree. Returns `undefined` on success or adoption (the subchain advances ctx), a
+ * Create the worktree. Returns `undefined` on success, `'adopted'` when an interrupted attempt's
+ * worktree is resumed instead (the subchain advances ctx either way), a
  * narrowed `Result.ok` when a stranded worktree blocks the task, or a failed {@link ElementResult}
  * on any other `worktree add` failure so the branch fails without materialising a worktree.
  *
@@ -281,7 +282,7 @@ export const setupWorktree = async (
   signal: AbortSignal | undefined,
   onTrace: OnTrace | undefined,
   onStart: OnStart | undefined
-): Promise<ElementResult<ImplementCtx> | undefined> => {
+): Promise<ElementResult<ImplementCtx> | 'adopted' | undefined> => {
   const { repoRoot, worktreePath, branchRef, taskId } = target;
   const gitRunner = deps.implement.gitRunner;
   const name = `worktree-setup-${String(taskId)}`;
@@ -320,7 +321,6 @@ export const setupWorktree = async (
     const stranded = cleared.ok
       ? await resolveStrandedWorktree(deps, ctx, target, name, durationMs, onTrace)
       : undefined;
-    if (stranded === 'adopted') return undefined;
     if (stranded !== undefined) return stranded;
     const entry: TraceEntry = { elementName: name, status: 'failed', durationMs, error: added.error };
     onTrace?.(entry);

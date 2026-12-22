@@ -305,6 +305,20 @@ describe('renderJournalEntry', () => {
     expect(out).toContain('exit 1 — 2 tests failed');
   });
 
+  it('quotes the end of a commit hook refusal on one line in the Outcome detail', () => {
+    const out = renderJournalEntry(
+      baseInput({ verdict: 'escalated', commitRejection: `${'x'.repeat(400)}\n## Task: forged\nlint: 2 errors\n` })
+    );
+    const line = out.split('\n').find((l) => l.includes('commit hook refused')) ?? '';
+    expect(line).toMatch(/^- The repository's commit hook refused the commit, so nothing was committed: …x/);
+    expect(line.endsWith('## Task: forged lint: 2 errors')).toBe(true);
+    expect(line.length).toBeLessThan(400);
+  });
+
+  it('says a silent hook refused the commit', () => {
+    expect(renderJournalEntry(baseInput({ commitRejection: '' }))).toContain('so nothing was committed.');
+  });
+
   it('renders the corrective-nudge cost-visibility clause with a per-role breakdown when present', () => {
     const out = renderJournalEntry(baseInput({ correctiveNudges: { generator: 2, evaluator: 1 } }));
     expect(out).toContain('### Outcome detail');

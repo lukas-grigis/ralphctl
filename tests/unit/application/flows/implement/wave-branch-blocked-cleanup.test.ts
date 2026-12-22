@@ -924,32 +924,58 @@ describe('wave-branch worktree teardown — interrupted before the attempt commi
     expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
   });
 
-  it('pushes nothing once the interrupted branch already committed — the restored diff landed with that commit', async () => {
-    const task = makeTodoTask();
-    const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
-    const message = quarantineStashMessage(sprint.id, task.id);
-    const git = fakeGitRecordingCwd({ dirty: true, stashList: [{ messages: [message] }, { messages: [] }] });
-    const taskRepo = recordingTaskRepo([task]);
-    const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
-    const controller = new AbortController();
+  describe('when the branch holds commits nothing folded', () => {
+    const base = 'a'.repeat(40);
     const sha = commitSha('c0ffee'.padEnd(40, '0'));
-    const committed = commitLandsIn(`commit-task-${String(task.id)}`, taskRepo, sprint.id, task.id, sha);
+    const committedThenCut = async (git: ReturnType<typeof fakeGitRecordingCwd>, ref: string) => {
+      const task = makeTodoTask();
+      const wt = worktreePathFor(absolutePath('/data/sprints/s1'), task.id);
+      const taskRepo = recordingTaskRepo([task]);
+      const deps = makeDeps(git.runner, taskRepo, capturingAppend().fn);
+      const controller = new AbortController();
+      const committed = commitLandsIn(`commit-task-${String(task.id)}`, taskRepo, sprint.id, task.id, sha);
+      const subchain = interruptedMidGenerator(taskRepo, task, controller, [committed]);
+      const branch = buildWorktreeBranch(deps, repo, task, wt, ref, PROGRESS, subchain);
+      const result = await branch.execute(baseCtx([task]), controller.signal);
+      expect(result.ok).toBe(false);
+      expect(taskRepo.saved.at(-1)?.attempts.at(-1)?.commitSha).toBe(sha);
+      return { task, wt, taskRepo };
+    };
+    const inWorktree = (git: ReturnType<typeof fakeGitRecordingCwd>, wt: string): string[] =>
+      git.calls.filter((c) => c.cwd === wt && c.args[0] !== 'status').map((c) => c.args.slice(0, 2).join(' '));
 
-    const branch = buildWorktreeBranch(
-      deps,
-      repo,
-      task,
-      wt,
-      'ralphctl/s1/wt-committed',
-      PROGRESS,
-      interruptedMidGenerator(taskRepo, task, controller, [committed])
-    );
-    const result = await branch.execute(baseCtx([task]), controller.signal);
+    it('stashes them with the uncommitted work and drops the ref, which holds nothing more', async () => {
+      const ref = 'ralphctl/s1/wt-committed';
+      const git = fakeGitRecordingCwd({
+        dirty: true,
+        uniqueCommits: { [ref]: 1 },
+        stashList: [{ messages: [] }],
+      });
 
-    expect(result.ok).toBe(false);
-    expect(taskRepo.saved.at(-1)?.attempts.at(-1)?.commitSha).toBe(sha);
-    expect(stashPushed(git.calls)).toBe(false);
-    expect(git.calls.some((c) => c.args[0] === 'worktree' && c.args[1] === 'remove')).toBe(true);
+      const { task, wt, taskRepo } = await committedThenCut(git, ref);
+
+      expect(git.calls.find((c) => c.args[0] === 'update-ref')).toStrictEqual({
+        cwd: String(wt),
+        args: ['update-ref', '--no-deref', 'HEAD', base],
+      });
+      expect(inWorktree(git, String(wt)).slice(0, 2)).toStrictEqual(['update-ref --no-deref', 'stash push']);
+      expect(taskRepo.saved.at(-1)?.quarantinedDiff?.stashMessage).toBe(quarantineStashMessage(sprint.id, task.id));
+      const removedAt = indexOf(git.calls, 'worktree', 'remove');
+      expect(git.calls.slice(removedAt).some((c) => c.args.join(' ') === `branch -D ${ref}`)).toBe(true);
+    });
+
+    it('puts the worktree back on its branch when the stash refuses them, and keeps both', async () => {
+      const ref = 'ralphctl/s1/wt-committed-refused';
+      const git = fakeGitRecordingCwd({ dirty: true, uniqueCommits: { [ref]: 1 }, stashPushFails: 'fatal: no space' });
+
+      const { wt } = await committedThenCut(git, ref);
+
+      expect(git.calls.at(-1)).toStrictEqual({
+        cwd: String(wt),
+        args: ['symbolic-ref', 'HEAD', `refs/heads/${ref}`],
+      });
+      expect(indexOf(git.calls, 'worktree', 'remove')).toBe(-1);
+    });
   });
 
   it('re-stashes when the attempt popped one entry and an older one is still under the key', async () => {

@@ -64,6 +64,9 @@ const isStale = (task: SprintStateTask): boolean => task.status === 'in_progress
 
 const orEmDash = (value: string | null): string => (value !== null && value.length > 0 ? value : EM_DASH);
 
+/** A sprint that stayed on the checked-out branch stores `''`: a choice, unlike `null` (not chosen yet). */
+export const branchDisplay = (branch: string): string => (branch.length > 0 ? branch : '(the current branch)');
+
 /** Sprint identity block (`# Sprint:` / id / created), shared with the creation-time journal header. */
 export const renderSprintIdentity = (input: {
   readonly sprintName: string;
@@ -82,7 +85,7 @@ const renderStatus = (input: SprintStateHeaderInput): string[] => [
   '## Status',
   '',
   `- State: ${input.status}`,
-  `- Branch: ${orEmDash(input.branch)}`,
+  `- Branch: ${input.branch === null ? EM_DASH : branchDisplay(input.branch)}`,
   `- PR: ${orEmDash(input.pullRequestUrl)}`,
   '',
 ];

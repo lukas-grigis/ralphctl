@@ -1,5 +1,6 @@
 import { Result } from '@src/domain/result.ts';
 import type { BlockedTask, InProgressTask, Task } from '@src/domain/entity/task.ts';
+import type { Attempt } from '@src/domain/entity/attempt.ts';
 import type { TaskId } from '@src/domain/value/id/task-id.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
@@ -14,6 +15,7 @@ import { gitDeleteBranch, gitHasUncommittedChanges, gitWorktreeRemove } from '@s
 import { gitStashPush } from '@src/integration/io/git-stash.ts';
 import { recordInterruptedWorkUseCase } from '@src/business/task/record-interrupted-work.ts';
 
+import { type ReopenedCommits, reopenUnlandedCommits } from '@src/application/flows/implement/worktree-unlanded.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import {
   isSettledBlocked,
@@ -42,6 +44,8 @@ export interface WorktreeTeardownArgs {
   readonly sprintId: SprintId;
   /** Attempts the task carried when the branch started — see {@link readPersistedOutcome}. */
   readonly attemptsAtStart: number;
+  /** The worktree was left by an earlier launch, so it held work before this branch opened an attempt. */
+  readonly adopted: boolean;
   readonly progressFile: AbsolutePath;
   readonly onTrace: OnTrace | undefined;
 }
@@ -51,18 +55,17 @@ export interface WorktreeTeardownArgs {
  *
  *  - `known`: `blocked` is the task's copy when it ended `blocked`; `quarantine` says whether that
  *    block may have left a rejected AI diff in the worktree; `interrupted` is the task's
- *    copy when the last attempt this branch opened was cut short before it committed anything, so the
- *    worktree may hold the only copy of its work.
+ *    copy when the branch was cut short, so the worktree and its ref may hold the only copy of its work.
  *  - `unknown`: no settled ctx reached the teardown AND the persisted task could not be read.
  */
-type TaskOutcome =
-  | {
-      readonly kind: 'known';
-      readonly blocked: BlockedTask | undefined;
-      readonly quarantine: boolean;
-      readonly interrupted: InProgressTask | undefined;
-    }
-  | { readonly kind: 'unknown'; readonly error: DomainError };
+type TaskOutcome = KnownOutcome | { readonly kind: 'unknown'; readonly error: DomainError };
+
+interface KnownOutcome {
+  readonly kind: 'known';
+  readonly blocked: BlockedTask | undefined;
+  readonly quarantine: boolean;
+  readonly interrupted: InProgressTask | undefined;
+}
 
 /** `taskId`'s copy off a ctx, if it's there AND ended `blocked`. */
 const findBlockedTask = (ctx: ImplementCtx, taskId: TaskId): BlockedTask | undefined => {
@@ -73,14 +76,15 @@ const findBlockedTask = (ctx: ImplementCtx, taskId: TaskId): BlockedTask | undef
 /**
  * A settled ctx is authoritative — the same `isSettledBlocked` gate the serial path's guard uses. A
  * subchain that settled already disposed of its work: committed, stashed for a granted retry, or
- * blocked with a turn on record, which this `quarantine` covers.
+ * blocked with a turn on record, which this `quarantine` covers. An adopted worktree held the earlier
+ * launch's work before any turn, so a block there is quarantined either way.
  */
-const outcomeFromCtx = (ctx: ImplementCtx, taskId: TaskId): TaskOutcome => {
-  const blocked = findBlockedTask(ctx, taskId);
+const outcomeFromCtx = (args: WorktreeTeardownArgs, ctx: ImplementCtx): TaskOutcome => {
+  const blocked = findBlockedTask(ctx, args.taskId);
   return {
     kind: 'known',
     blocked,
-    quarantine: blocked !== undefined && isSettledBlocked(ctx, taskId),
+    quarantine: blocked !== undefined && (args.adopted || isSettledBlocked(ctx, args.taskId)),
     interrupted: undefined,
   };
 };
@@ -101,6 +105,15 @@ const findPersistedTask = async (args: WorktreeTeardownArgs): Promise<Result<Tas
 };
 
 /**
+ * The branch was cut short before `restore-blocked-diff` got to the work the task points at, so no
+ * generator ran either. Whatever setup or verify left in the worktree must not take that pointer's place.
+ */
+const earlierWorkStillStashed = (task: Task, opened: readonly Attempt[]): boolean =>
+  task.quarantinedDiff !== undefined &&
+  task.quarantinedDiff.nextAttempt !== 'fresh' &&
+  opened.every((a) => a.priorWork === undefined);
+
+/**
  * The outcome when no settled ctx reached the teardown. The real subchain is `sequential` / `loop`
  * all the way down, and `settle-attempt` persists `blocked` BEFORE append-learnings,
  * progress-journal and the uninstall leaves run — an abort landing in any of them makes the
@@ -114,25 +127,22 @@ const findPersistedTask = async (args: WorktreeTeardownArgs): Promise<Result<Tas
  * tree, a fresh worktree carries none, and whatever the worktree holds past setup is the attempt's
  * own — the worst case is a spurious stash, never lost work.
  *
- * A task still `in_progress` was cut short: a cancel, a usage limit, a commit git could
- * not make. `interrupted` is set when the last attempt this branch opened recorded no commit, so whatever
- * that attempt wrote, or `restore-blocked-diff` popped for it, is still uncommitted in the worktree.
- * An EARLIER attempt's commit says nothing about it.
+ * A task still `in_progress` was cut short: a cancel, a usage limit, a commit git could not make.
+ * `interrupted` is set when an attempt ran here (or an earlier launch's worktree was adopted), so what
+ * it wrote, or `restore-blocked-diff` popped for it, is only in this worktree and on its ref. A
+ * commit is no exception: nothing folded it onto the sprint branch. {@link earlierWorkStillStashed} is.
  */
 const readPersistedOutcome = async (args: WorktreeTeardownArgs): Promise<TaskOutcome> => {
   const found = await findPersistedTask(args);
   if (!found.ok) return { kind: 'unknown', error: found.error };
   const task = found.value;
   const opened = task.attempts.slice(args.attemptsAtStart);
-  if (task.status !== 'blocked') {
-    const lastOpened = opened.at(-1);
-    const interrupted =
-      task.status === 'in_progress' && lastOpened !== undefined && lastOpened.commitSha === undefined
-        ? task
-        : undefined;
-    return { kind: 'known', blocked: undefined, quarantine: false, interrupted };
+  if (task.status === 'blocked') {
+    return { kind: 'known', blocked: task, quarantine: args.adopted || opened.length > 0, interrupted: undefined };
   }
-  return { kind: 'known', blocked: task, quarantine: opened.length > 0, interrupted: undefined };
+  const mayHoldWork = args.adopted || (opened.length > 0 && !earlierWorkStillStashed(task, opened));
+  const interrupted = task.status === 'in_progress' && mayHoldWork ? task : undefined;
+  return { kind: 'known', blocked: undefined, quarantine: false, interrupted };
 };
 
 /**
@@ -146,7 +156,7 @@ const resolveOutcome = async (
   settledCtx: ImplementCtx | undefined
 ): Promise<TaskOutcome> => {
   const ctx = result?.ok === true ? result.value.ctx : settledCtx;
-  return ctx !== undefined ? outcomeFromCtx(ctx, args.taskId) : readPersistedOutcome(args);
+  return ctx !== undefined ? outcomeFromCtx(args, ctx) : readPersistedOutcome(args);
 };
 
 /** `true` unless the worktree is verifiably clean — a failed status check counts as "may hold work". */
@@ -221,7 +231,7 @@ const quarantineDiff = async (args: WorktreeTeardownArgs, task: BlockedTask): Pr
 };
 
 /**
- * Save what an interrupted attempt left uncommitted before its worktree is removed: finished work
+ * Save what an interrupted attempt left before its worktree is removed: finished work
  * git could not commit or a usage limit cut off before the review, a half-written change, a diff
  * `restore-blocked-diff` popped (the pop dropped the stash's copy). They can't be told apart in the
  * tree, so they are stashed together and the next attempt continues from all of it.
@@ -229,25 +239,26 @@ const quarantineDiff = async (args: WorktreeTeardownArgs, task: BlockedTask): Pr
  * Runs against the WORKTREE (where the work sits; the stash itself is shared with the main repo) and
  * pushes under the task's quarantine key, which is the one `restore-blocked-diff` looks up — after
  * pre-task-verify, so the unfinished work never counts as the baseline. An older entry under the same
- * key is no reason to skip: the pop takes the newest. A no-op on a clean tree.
+ * key is no reason to skip: the pointer names this one. A no-op on a clean tree.
  *
  * Returns the push's error; the caller then keeps the worktree instead of removing unsaved work.
+ * Otherwise says whether the task now points at a new entry.
  */
 const stashInterruptedWork = async (
   args: WorktreeTeardownArgs,
   task: InProgressTask
-): Promise<Result<void, StorageError>> => {
+): Promise<Result<boolean, StorageError>> => {
   const { gitRunner, logger, taskRepo } = args.deps.implement;
   const stashMessage = quarantineStashMessage(args.sprintId, args.taskId);
   const pushed = await gitStashPush(gitRunner, args.worktreePath, stashMessage);
   if (!pushed.ok) return Result.error(pushed.error);
-  if (!pushed.value.stashed) return Result.ok(undefined);
+  if (!pushed.value.stashed) return Result.ok(false);
   logger.warn('unfinished work saved to git stash — the next launch continues from it', {
     taskId: String(args.taskId),
     stashMessage,
   });
   const measured = await measureQuarantine(gitRunner, args.worktreePath, stashMessage, logger);
-  await recordInterruptedWorkUseCase({
+  const recorded = await recordInterruptedWorkUseCase({
     task,
     sprintId: args.sprintId,
     stashMessage,
@@ -255,7 +266,71 @@ const stashInterruptedWork = async (
     taskRepo,
     logger,
   });
-  return Result.ok(undefined);
+  return Result.ok(recorded.ok);
+};
+
+/**
+ * The task's commits the sprint branch lacks, reopened so the stash entry holds them too. Not for a
+ * fold conflict: that task's work is finished, and its block reason sends the operator to the ref.
+ */
+const reopenCommits = async (
+  args: WorktreeTeardownArgs,
+  blocked: BlockedTask | undefined,
+  interrupted: InProgressTask | undefined
+): Promise<ReopenedCommits | undefined> => {
+  if (interrupted === undefined && (blocked === undefined || blocked.blockCause === 'fold-conflict')) return undefined;
+  const { gitRunner, logger } = args.deps.implement;
+  return reopenUnlandedCommits(gitRunner, { ...args, taskId: String(args.taskId) }, logger);
+};
+
+interface SavedWork {
+  /** The blocked task with its recovery pointer, when a capture happened. */
+  readonly quarantined: BlockedTask | undefined;
+  /** The stash entry the task points at also holds the commits on the ref, so the ref can go. */
+  readonly commitsAreStashed: boolean;
+}
+
+const NOTHING_SAVED: SavedWork = { quarantined: undefined, commitsAreStashed: false };
+
+const saveBlocked = async (
+  args: WorktreeTeardownArgs,
+  blocked: BlockedTask,
+  reopened: ReopenedCommits | undefined
+): Promise<SavedWork | undefined> => {
+  const quarantined = await quarantineDiff(args, blocked);
+  if (quarantined === undefined && (await worktreeMayHoldWork(args))) {
+    await reopened?.undo();
+    const error = new StorageError({ subCode: 'io', message: 'git stash did not take the uncommitted changes' });
+    keepWorktree(args, error, "could not save the blocked task's changes to git stash", inspectThenRemove(args));
+    return undefined;
+  }
+  return { quarantined, commitsAreStashed: reopened !== undefined && quarantined !== undefined };
+};
+
+const saveInterrupted = async (
+  args: WorktreeTeardownArgs,
+  interrupted: InProgressTask,
+  reopened: ReopenedCommits | undefined
+): Promise<SavedWork | undefined> => {
+  const saved = await stashInterruptedWork(args, interrupted);
+  if (!saved.ok) {
+    await reopened?.undo();
+    const next = `relaunch the sprint to continue from the changes in '${String(args.worktreePath)}'`;
+    keepWorktree(args, saved.error, "could not save the interrupted attempt's work to git stash", next);
+    return undefined;
+  }
+  return { quarantined: undefined, commitsAreStashed: reopened !== undefined && saved.value };
+};
+
+/** Put everything the sprint branch lacks of this task in the stash. `undefined` when that failed and the worktree was kept instead. */
+const saveWork = async (
+  args: WorktreeTeardownArgs,
+  { blocked, quarantine, interrupted }: KnownOutcome
+): Promise<SavedWork | undefined> => {
+  const reopened = await reopenCommits(args, blocked, interrupted);
+  if (blocked !== undefined && (quarantine || reopened !== undefined)) return saveBlocked(args, blocked, reopened);
+  if (interrupted !== undefined) return saveInterrupted(args, interrupted, reopened);
+  return NOTHING_SAVED;
 };
 
 /**
@@ -291,32 +366,16 @@ export const teardownWorktree = async (
     );
     return undefined;
   }
-  const known = outcome.kind === 'known' ? outcome : undefined;
-  const blocked = known?.blocked;
-  let quarantined: BlockedTask | undefined;
-  if (blocked !== undefined && known?.quarantine === true) {
-    quarantined = await quarantineDiff(args, blocked);
-    if (quarantined === undefined && (await worktreeMayHoldWork(args))) {
-      const error = new StorageError({ subCode: 'io', message: 'git stash did not take the uncommitted changes' });
-      keepWorktree(args, error, "could not save the blocked task's changes to git stash", inspectThenRemove(args));
-      return undefined;
-    }
-  }
-  if (known?.interrupted !== undefined) {
-    const saved = await stashInterruptedWork(args, known.interrupted);
-    if (!saved.ok) {
-      const next = `relaunch the sprint to continue from the changes in '${String(args.worktreePath)}'`;
-      keepWorktree(args, saved.error, "could not save the interrupted attempt's work to git stash", next);
-      return undefined;
-    }
-  }
+  const blocked = outcome.kind === 'known' ? outcome.blocked : undefined;
+  const saved = outcome.kind === 'known' ? await saveWork(args, outcome) : NOTHING_SAVED;
+  if (saved === undefined) return undefined;
   // Cleanup runs on every other path — success, non-fatal failure, abort, or throw. The worktree's
   // commits are already folded by the body's fold step (or this ref is the only place they live, if
   // the fold itself is what blocked the task, or never ran to completion at all) and anything
   // uncommitted is in the stash, so a forced remove only drops scratch state — and the ref outlives
-  // it whenever `keepBranchRefReason` says so.
-  await cleanupWorktree(args, keepBranchRefReason(blocked !== undefined, result));
-  return quarantined;
+  // it whenever `keepBranchRefReason` says so, unless the stash entry the task points at holds its commits.
+  await cleanupWorktree(args, saved.commitsAreStashed ? undefined : keepBranchRefReason(blocked !== undefined, result));
+  return saved.quarantined;
 };
 
 /**

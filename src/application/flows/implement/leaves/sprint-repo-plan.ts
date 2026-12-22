@@ -102,15 +102,13 @@ export const interruptedAttemptsByCwd = (
 
 const interruptedMenu = (hint: InterruptedAttemptHint): Omit<DirtyTreeMenuOpts, 'elementName'> => {
   const onlyCopy = hint.restoredPriorWork
-    ? ' — which had restored its earlier rejected diff from git stash, so this tree now holds the only copy'
+    ? ' — which had restored its earlier work from git stash, so this tree now holds the only copy'
     : '';
   return {
     question: ({ cwd, dirtyEntries }) =>
       `Working tree at ${String(cwd)} has ${String(dirtyEntries)} uncommitted change(s), likely from interrupted attempt ${String(hint.attemptN)} of "${hint.taskName}"${onlyCopy}. Keep them to resume, or start clean?`,
     keepDescription: 'the resumed attempt continues from them',
-    ...(hint.restoredPriorWork
-      ? { resetDescription: 'also destroys that only copy of the restored rejected diff' }
-      : {}),
+    ...(hint.restoredPriorWork ? { resetDescription: 'also destroys the only copy of that earlier work' } : {}),
   };
 };
 

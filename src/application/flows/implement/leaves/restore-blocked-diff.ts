@@ -9,7 +9,7 @@ import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import { InvalidStateError } from '@src/domain/value/error/invalid-state-error.ts';
 import { StorageError } from '@src/domain/value/error/storage-error.ts';
 import type { PriorWorkNotRestoredReason, PriorWorkOutcome } from '@src/domain/entity/attempt.ts';
-import type { InProgressTask } from '@src/domain/entity/task.ts';
+import type { InProgressTask, QuarantinedDiff } from '@src/domain/entity/task.ts';
 import {
   clearStaleQuarantinedDiff,
   repeatsPreviousPriorWork,
@@ -21,11 +21,10 @@ import { renderPriorWorkBreadcrumb } from '@src/business/sprint/journal-structur
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
 import { gitResetHard } from '@src/integration/io/git-operations.ts';
-import { gitStashList, gitStashPop, stashEntryMatchesMessage } from '@src/integration/io/git-stash.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import type { FoldQueue } from '@src/application/flows/implement/wave-branch.ts';
-import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
+import { popSavedWork, savedWorkIsStashed } from '@src/application/flows/implement/leaves/_shared/stash-entry.ts';
 import {
   type ReproductionArtifact,
   reproductionTestTampered,
@@ -37,12 +36,19 @@ import {
  *
  * ## What this undoes
  *
- * When a task settles `blocked`, `quarantine-blocked-diff` stashes the AI's rejected diff under the
- * deterministic message `quarantineStashMessage(sprintId, taskId)` so the shared serial worktree is
- * clean for the next task. On a later retry of that same task there was nothing to resurrect that
+ * When a task settles `blocked`, `quarantine-blocked-diff` stashes the AI's rejected diff so the
+ * shared serial worktree is clean for the next task; the parallel teardown does the same with what an
+ * interrupted attempt left. Both record the exact stash entry on `task.quarantinedDiff`. On a later retry of that same task there was nothing to resurrect that
  * work — the generator restarted from scratch, throwing away whatever the prior attempt produced.
- * This leaf pops that exact stash back into the tree before the generator runs, so the retry builds
+ * This leaf pops that exact entry back into the tree before the generator runs, so the retry builds
  * on the prior diff plus the evaluator critique rather than from zero.
+ *
+ * ## Only what the pointer names
+ *
+ * The task's pointer is the one authority on what may be restored. No pointer, nothing is popped, even
+ * when the stash holds entries under the task's message: those are ones the operator declined or that a
+ * newer pointer replaced. A pointer whose entry is gone is cleared, never redirected to another entry.
+ * Pointers in older task files carry only the message and mean the newest entry under it.
  *
  * ## After pre-task-verify, and only when a turn follows
  *
@@ -68,8 +74,8 @@ import {
  * Restoration is a convenience, not a correctness requirement: a retry that starts without the prior
  * diff is always valid (that work stays recoverable via `git stash list` regardless). So EVERY
  * failure here — a stash list failure, a pop conflict, a failed outcome write — is logged and
- * swallowed as `Result.ok`. A missing stash is the common case (most attempts have no prior block to
- * restore) and is a silent no-op that costs one git call.
+ * swallowed as `Result.ok`. No pointer is the common case (most attempts have no prior block to
+ * restore) and is a silent no-op that costs no git call.
  *
  * ## The operator's decision, and the recorded outcome
  *
@@ -80,8 +86,7 @@ import {
  * `progress.md` and projected onto `ctx.currentTask` and `ctx.tasks` (the serial epilogue's
  * whole-list save would otherwise write the unstamped copy back). A successful pop drops the entry,
  * so `restored` is persisted BEFORE the pop and re-stamped `not-restored` if the pop fails: a crash
- * in between then over-reports restored work in the tree, never under-reports it. A fact whose key
- * the stash no longer lists (dropped by hand) is cleared.
+ * in between then over-reports restored work in the tree, never under-reports it.
  * `AbortError` stays the one exception: the leaf framework checks `signal?.aborted` around the use
  * case, so a mid-run cancel surfaces as an `aborted` trace entry verbatim — this best-effort swallow
  * only ever catches the `StorageError` a git call returns.
@@ -119,7 +124,7 @@ import {
  *    committed copy is common. The artifact is CLEARED rather than point the generator at a test
  *    that isn't there and have the evaluator report tampering the AI never did.
  *
- * With no matching stash, ctx is left alone: an edit to the test during this launch is the
+ * With no saved work, ctx is left alone: an edit to the test during this launch is the
  * evaluator's to flag, not this leaf's to hide.
  */
 export interface RestoreBlockedDiffLeafDeps {
@@ -284,9 +289,10 @@ const popOntoCleanTree = async (
   cwd: AbsolutePath,
   log: Logger,
   taskId: TaskId,
-  message: string,
+  saved: QuarantinedDiff,
   beforePop: () => Promise<void>
 ): Promise<PopOutcome> => {
+  const message = saved.stashMessage;
   const before = await treeChanges(runner, cwd);
   if (!before.ok) {
     log.warn('tree probe failed — prior blocked diff left in the stash, retry starts without it', {
@@ -308,7 +314,7 @@ const popOntoCleanTree = async (
   }
 
   await beforePop();
-  const popped = await gitStashPop(runner, cwd, message);
+  const popped = await popSavedWork(runner, cwd, saved);
   if (!popped.ok) {
     // Best-effort, but never silent about the tree: whatever a failed pop applied is undone
     // before the retry proceeds (see `undoFailedPop`), and each outcome logs what happened.
@@ -443,15 +449,19 @@ const recordOutcome = async (
 };
 
 /** The `continue` / legacy path: pre-stamp `restored`, pop onto a clean tree, re-stamp if it didn't land. */
-const restoreOntoCleanTree = async (env: RestoreEnv, task: InProgressTask, message: string): Promise<Settled> => {
-  const stat = task.quarantinedDiff?.stat;
+const restoreOntoCleanTree = async (
+  env: RestoreEnv,
+  task: InProgressTask,
+  saved: QuarantinedDiff
+): Promise<Settled> => {
+  const { stashMessage: message, stat } = saved;
   const restoredOutcome: PriorWorkOutcome = {
     kind: 'restored',
     stashMessage: message,
     ...(stat !== undefined ? { stat } : {}),
   };
   const preStamped = stamp(env, task, restoredOutcome);
-  const popped = await popOntoCleanTree(env.deps.gitRunner, env.opts.cwd, env.log, env.taskId, message, async () => {
+  const popped = await popOntoCleanTree(env.deps.gitRunner, env.opts.cwd, env.log, env.taskId, saved, async () => {
     if (preStamped !== undefined) await persistTask(env, preStamped);
   });
   switch (popped.kind) {
@@ -478,25 +488,21 @@ const restoreUseCase = async (
   input: RestoreBlockedDiffInput
 ): Promise<Result<RestoreBlockedDiffOutput, DomainError>> => {
   const { deps, opts, log, taskId } = env;
-  const message = quarantineStashMessage(input.sprintId, taskId);
   const fact = input.task.quarantinedDiff;
+  if (fact === undefined) return Result.ok(KEEP_CTX);
+  const message = fact.stashMessage;
 
-  const stashes = await gitStashList(deps.gitRunner, opts.cwd);
-  if (!stashes.ok) {
+  const stashed = await savedWorkIsStashed(deps.gitRunner, opts.cwd, fact);
+  if (!stashed.ok) {
     log.warn('stash list failed — retry will start from a clean tree', {
       taskId: String(taskId),
       cwd: String(opts.cwd),
-      error: stashes.error.message,
+      error: stashed.error.message,
     });
-    if (fact === undefined) return Result.ok(KEEP_CTX);
     const outcome = notRestored(message, 'stash-list-failed');
     return Result.ok({ dropReproduction: false, task: await recordOutcome(env, input.task, outcome) });
   }
-  // Matched via `stashEntryMatchesMessage` — real git renders the subject `On <branch>: <message>`,
-  // never the bare message, so an exact-equality check here would never match a real stash.
-  if (!stashes.value.some((entry) => stashEntryMatchesMessage(entry, message))) {
-    // No prior quarantined block — the common case. A fact without its entry was dropped by hand.
-    if (fact === undefined) return Result.ok(KEEP_CTX);
+  if (!stashed.value) {
     log.info('quarantined diff is no longer in the stash — clearing its stale pointer', {
       taskId: String(taskId),
       stashMessage: message,
@@ -507,7 +513,7 @@ const restoreUseCase = async (
   }
 
   let settled: Settled;
-  if (fact?.nextAttempt === 'fresh') {
+  if (fact.nextAttempt === 'fresh') {
     log.info('operator chose a fresh start — quarantined diff stays in the stash', {
       taskId: String(taskId),
       stashMessage: message,
@@ -515,7 +521,7 @@ const restoreUseCase = async (
     const outcome: PriorWorkOutcome = { kind: 'kept-by-choice', stashMessage: message };
     settled = { restored: false, task: await recordOutcome(env, input.task, outcome) };
   } else {
-    settled = await restoreOntoCleanTree(env, input.task, message);
+    settled = await restoreOntoCleanTree(env, input.task, fact);
   }
   const dropReproduction = await reproductionLeftBehind(
     deps.gitRunner,

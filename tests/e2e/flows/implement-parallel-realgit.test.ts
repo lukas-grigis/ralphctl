@@ -1467,10 +1467,11 @@ describePosix('parallel implement — relaunch with a quarantined diff (real git
     cleanupFns.push(() => fixture.cleanup());
     const ticket = makeApprovedTicket({ title: `${name}-ticket` });
     const sprint = makeE2eSprint({ tickets: [ticket] });
-    const task = makeTodoTask({ name, order: 1, ticketId: ticket.id, repositoryId: FIXED_REPOSITORY_ID });
-    const marker = `${String(task.id)}-rejected.txt`;
-    const content = `rejected diff belonging to ${String(task.id)}\n`;
-    const message = quarantineStashMessage(sprint.id, task.id);
+    const unblocked = makeTodoTask({ name, order: 1, ticketId: ticket.id, repositoryId: FIXED_REPOSITORY_ID });
+    const marker = `${String(unblocked.id)}-rejected.txt`;
+    const content = `rejected diff belonging to ${String(unblocked.id)}\n`;
+    const message = quarantineStashMessage(sprint.id, unblocked.id);
+    const task: Task = { ...unblocked, quarantinedDiff: { stashMessage: message } };
     await fixture.repo.writeFile(marker, content);
     await fixture.repo.git('stash', 'push', '-u', '-m', message);
     return { fixture, sprint, task, marker, content, message };

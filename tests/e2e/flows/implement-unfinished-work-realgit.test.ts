@@ -310,7 +310,7 @@ describePosix('implement — work an attempt leaves uncommitted (real git)', () 
       expect(await fs.readFile(patch, 'utf8')).toContain('+edit-1');
       expect(h.prompts[0]).not.toContain(patch);
       expect(h.prompts[1]).toContain(`git apply "${patch}"`);
-      expect(h.prompts[1]).not.toContain("previous attempt's post-task verify failed");
+      expect(h.prompts[1]).not.toMatch(/^<retry_feedback>$/m);
     }, 60_000);
 
     it('points the blocked task at the diff when the last attempt died and left verify red', async () => {

@@ -542,7 +542,8 @@ const projectLeafOutput = (ctx: ImplementCtx, out: LeafOutput, opts: PostTaskVer
     lastVerifyResult: verifyResult,
     // Carry the (cwd, outcome, coverage) tuple onto ctx so the NEXT task's pre-task-verify can
     // short-circuit when this post ran green over EVERY gate AND its working tree is still
-    // clean. The pre-task-verify leaf re-checks the tree itself via `git status --porcelain` —
+    // clean at the commit `commit-task` stamps on it (`verifiedHead`): a green tree that was set
+    // aside instead of committed proves nothing about HEAD. The pre-task-verify leaf re-checks both;
     // this field only asserts "these gates ran here and got this outcome." `coveredAllGates`
     // is false for a diff-scoped run, whose green says nothing about the gates it skipped.
     // Survives `settle-attempt` (which clears per-attempt fields only).

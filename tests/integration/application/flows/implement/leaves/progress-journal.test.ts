@@ -45,6 +45,7 @@ import { applyCriteriaVerdicts } from '@src/domain/entity/task-criteria.ts';
 import {
   appendAttemptVerifyRun,
   recordRunningAttemptCommit,
+  recordRunningAttemptCommitRejection,
   recordRunningAttemptVerification,
   recordRunningAttemptWarning,
   setAttemptAttribution,
@@ -206,6 +207,45 @@ describe('progressJournalLeaf', () => {
     expect(written).toContain('- Verdict: escalated');
     expect(written).toContain('### Outcome detail');
     expect(written).toContain('Remedy: escalated the generator model from sonnet to opus');
+  });
+
+  it('says why a refused commit failed the attempt, and claims no model climb for it', async () => {
+    const inProgress = makeInProgressTaskWithRunningAttempt({ maxAttempts: 5 });
+    const refused = unwrap(recordRunningAttemptCommitRejection(inProgress, { output: 'lint: 2 errors' }));
+    const failed = unwrap(failCurrentAttempt(refused, FIXED_LATER, 'failed'));
+    const climbedEarlier = unwrap(recordTaskEscalation(failed as never, 'sonnet', 'opus'));
+    const leaf = progressJournalLeaf(
+      journalDeps(createAtomicWriteFile()),
+      { progressFile, totalRounds: 5 },
+      climbedEarlier.id
+    );
+    await leaf.execute(ctxFor([climbedEarlier]));
+    const written = await read();
+    expect(written).toContain('The commit was refused; the harness is retrying.');
+    expect(written).toContain('commit hook refused the commit, so nothing was committed: lint: 2 errors');
+    expect(written).not.toContain('escalated the generator model');
+  });
+
+  it('quotes the hook once when the refusal blocked the task', async () => {
+    const inProgress = makeInProgressTaskWithRunningAttempt();
+    const refused = unwrap(recordRunningAttemptCommitRejection(inProgress, { output: 'lint: 2 errors' }));
+    const blocked = unwrap(markTaskBlocked(refused, 'commit hook rejected the commit: lint: 2 errors', 'own'));
+    const leaf = progressJournalLeaf(
+      journalDeps(createAtomicWriteFile()),
+      { progressFile, totalRounds: 5 },
+      blocked.id
+    );
+    await leaf.execute(ctxFor([blocked]));
+    const written = await read();
+    expect(written).toContain('Blocked: commit hook rejected the commit: lint: 2 errors');
+    expect(written).not.toContain('### Outcome detail');
+  });
+
+  it('names the current branch when the sprint stayed on it', async () => {
+    const task = makeDoneTask({ name: 'export-csv' });
+    const leaf = progressJournalLeaf(journalDeps(createAtomicWriteFile()), { progressFile, totalRounds: 5 }, task.id);
+    await leaf.execute(ctxFor([task], { execution: setExecutionBranch(execution, '') }));
+    expect(await read()).toContain('- Branch: (the current branch)');
   });
 
   it('regenerate-in-place preserves prior attempt sections verbatim across successive appends', async () => {

@@ -40,11 +40,14 @@ export interface RetiredRun {
 }
 
 /**
- * Rejected diff a block quarantined to git stash, and what the next attempt does with it. Keyed by
- * the deterministic stash message, never a positional `stash@{N}` ref — see `quarantineStashMessage`.
+ * Earlier uncommitted work saved to git stash, and what the next attempt does with it. {@link entry}
+ * names the exact stash entry; {@link stashMessage} is the handle a person greps for. Never a
+ * positional `stash@{N}` ref, which the next push shifts.
  */
 export interface QuarantinedDiff {
   readonly stashMessage: string;
+  /** Commit id of the stash entry. Absent (older task files, a failed read) means the newest one under the message. */
+  readonly entry?: string;
   /** Size of the newest stash entry under {@link stashMessage}, measured at quarantine or unblock. */
   readonly stat?: DiffStat;
   /** How many stash entries share the message — more than one after repeated blocks. */
@@ -89,7 +92,7 @@ interface TaskBase extends Entity<TaskId> {
   /** Archive of every block → unblock cycle, oldest first; appended by `unblockTask`. */
   readonly retiredAttempts?: readonly RetiredRun[];
   /**
-   * Structured pointer to this task's quarantined rejected diff. Survives the unblock clean restart
+   * Structured pointer to this task's earlier work in the stash; without it nothing is ever restored. Survives the unblock clean restart
    * (unlike `blockedReason`) and is cleared once a restore consumes the stash entry.
    */
   readonly quarantinedDiff?: QuarantinedDiff;

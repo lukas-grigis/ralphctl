@@ -185,11 +185,11 @@ const withWorktree = (
     name: `worktree(${String(taskId)})`,
     children: [bodyShape],
     async execute(ctx, signal, onTrace, onStart): Promise<ElementResult<ImplementCtx>> {
-      const setupError = await setupWorktree(deps, ctx, target, signal, onTrace, onStart);
-      if (setupError !== undefined) {
+      const prepared = await setupWorktree(deps, ctx, target, signal, onTrace, onStart);
+      if (prepared !== undefined && prepared !== 'adopted') {
         // A worktree that never got created has nothing to clean up — return the setup failure as-is
         // (non-fatal → the wave reducer leaves this task untouched so it resets/re-runs).
-        return setupError;
+        return prepared;
       }
 
       // See the docstring above: the body's subchain stamps this right after it settles, before
@@ -206,6 +206,7 @@ const withWorktree = (
         taskId,
         sprintId: ctx.sprintId,
         attemptsAtStart: ctx.tasks?.find((t) => t.id === taskId)?.attempts.length ?? 0,
+        adopted: prepared === 'adopted',
         progressFile,
         onTrace,
       };

@@ -81,8 +81,8 @@ export interface ImplementDeps {
   readonly evaluatorAgentDefinitionAdapter: AgentDefinitionAdapter;
   /**
    * Used by `resolveBranchLeaf` on the first run of an implement chain to ask the user how to
-   * pin the working tree: keep the current branch, auto-generate `ralphctl/<sprint-id>`, or
-   * type a custom name. Subsequent runs reuse the persisted decision and skip the prompt.
+   * pin the working tree: a generated `ralphctl/<sprint-slug>-<short id>` branch, the current
+   * branch, or a typed name. Subsequent runs reuse the persisted decision and skip the prompt.
    */
   readonly interactive: InteractivePrompt;
   /**

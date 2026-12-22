@@ -8,6 +8,8 @@ import type { Compatible } from '@src/integration/persistence/shared/codec-inter
 // Every member reads tolerantly: a value this version can't interpret reads as absent instead of
 // failing the whole tasks.json — the fields are additive, so there is no migration to lean on.
 
+const stashEntryId = z.string().regex(/^[0-9a-f]{40,64}$/);
+
 const count = z.number().int().nonnegative();
 
 const DiffStatSchema = z.object({
@@ -21,6 +23,7 @@ const DiffStatSchema = z.object({
 export const QuarantinedDiffSchema = z
   .object({
     stashMessage: z.string().min(1),
+    entry: stashEntryId.optional().catch(undefined),
     stat: DiffStatSchema.optional().catch(undefined),
     entries: z.number().int().positive().optional().catch(undefined),
     nextAttempt: z.enum(['continue', 'fresh']).optional().catch(undefined),

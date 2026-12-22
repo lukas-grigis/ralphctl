@@ -61,7 +61,13 @@ describe('extractLifecycleBreadcrumbs', () => {
     const line = renderQuarantineBreadcrumb('blocked-task', 'ralphctl/s/t/blocked-diff');
     const out = extractLifecycleBreadcrumbs(line);
     expect(out).toHaveLength(1);
-    expect(out[0]).toContain('rejected diff quarantined to git stash');
+    expect(out[0]).toContain('earlier work quarantined to git stash');
+  });
+
+  it('still recognises the pointer as older versions journaled it', () => {
+    const line =
+      '_Task blocked-task: rejected diff quarantined to git stash — recover via `git stash list` (message: `ralphctl/s/t/blocked-diff`)._';
+    expect(extractLifecycleBreadcrumbs(`\n${line}\n`)).toEqual([line]);
   });
 
   it('pins every prior-work outcome line the restore leaf writes', () => {

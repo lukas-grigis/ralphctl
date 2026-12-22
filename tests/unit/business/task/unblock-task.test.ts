@@ -968,7 +968,7 @@ describe('unblockTaskUseCase — prior-work decision', () => {
 
     const resultValue = result.getOrThrow();
     expect(resultValue.quarantinedDiff).toStrictEqual({ stashMessage: MSG, stat: STAT, entries: 1 });
-    expect(infos.some((m) => m.includes('next attempt: continues from the rejected diff (no choice recorded)'))).toBe(
+    expect(infos.some((m) => m.includes('next attempt: continues from the earlier work (no choice recorded)'))).toBe(
       true
     );
   });
@@ -1043,7 +1043,7 @@ describe('unblockTaskUseCase — prior-work decision', () => {
     });
     expect(repo.saved()).toHaveLength(1);
     expect(repo.saved()[0]?.quarantinedDiff?.nextAttempt).toBe('continue');
-    expect(infos.some((m) => m.endsWith('next attempt: continues from the rejected diff'))).toBe(true);
+    expect(infos.some((m) => m.endsWith('next attempt: continues from the earlier work'))).toBe(true);
     expect(sprintRepo.saved()?.status).toBe('active');
   });
 
@@ -1094,6 +1094,6 @@ describe('unblockTaskUseCase — prior-work decision', () => {
     expect(savedRoot?.quarantinedDiff?.nextAttempt).toBe('continue');
     expect(savedDep?.status).toBe('todo');
     expect(savedDep?.quarantinedDiff).toBeUndefined();
-    expect(infos.some((m) => m.includes('re-armed) — next attempt: continues from the rejected diff'))).toBe(true);
+    expect(infos.some((m) => m.includes('re-armed) — next attempt: continues from the earlier work'))).toBe(true);
   });
 });

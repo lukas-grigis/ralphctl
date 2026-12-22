@@ -207,6 +207,48 @@ export const gitResetHard = async (runner: GitRunner, cwd: AbsolutePath): Promis
   return (await runGitChecked(runner, cwd, ['clean', '-fd'], 'clean -fd')).map(() => undefined);
 };
 
+/** Unstage everything, files untouched. A path-limited stash would otherwise also record what other paths have staged. */
+export const gitUnstageAll = async (runner: GitRunner, cwd: AbsolutePath): Promise<Result<void, StorageError>> => {
+  return (await runGitChecked(runner, cwd, ['reset', '-q'], 'reset')).map(() => undefined);
+};
+
+/** Best common ancestor of two commits. */
+export const gitMergeBase = async (
+  runner: GitRunner,
+  cwd: AbsolutePath,
+  a: string,
+  b: string
+): Promise<Result<string, StorageError>> => {
+  const result = await runGitChecked(runner, cwd, [MERGE_BASE, a, b], MERGE_BASE);
+  if (!result.ok) return Result.error(result.error);
+  const sha = result.value.stdout.trim();
+  return HEX_SHA_RE.test(sha)
+    ? Result.ok(sha)
+    : Result.error(new StorageError({ subCode: 'io', message: `git merge-base returned non-SHA output: '${sha}'` }));
+};
+
+/** Detach HEAD at `commit` without touching files, index or the branch it was on. */
+export const gitMoveHead = async (
+  runner: GitRunner,
+  cwd: AbsolutePath,
+  commit: string
+): Promise<Result<void, StorageError>> => {
+  return (await runGitChecked(runner, cwd, ['update-ref', '--no-deref', 'HEAD', commit], 'update-ref')).map(
+    () => undefined
+  );
+};
+
+/** Put HEAD on local branch `name` without touching files or index. */
+export const gitAttachHead = async (
+  runner: GitRunner,
+  cwd: AbsolutePath,
+  name: string
+): Promise<Result<void, StorageError>> => {
+  return (await runGitChecked(runner, cwd, ['symbolic-ref', 'HEAD', `refs/heads/${name}`], 'symbolic-ref')).map(
+    () => undefined
+  );
+};
+
 /**
  * Read the short ref name of the current `HEAD`. Returns `'HEAD'` when detached — surfaced
  * verbatim so the caller can detect that case and produce a tailored error.
@@ -261,9 +303,9 @@ export const gitCreateAndCheckoutBranch = async (
 /**
  * Canonical worktree branch ref for one parallel task: `ralphctl-wt/<sprintId>/<taskId>`.
  *
- * A sibling top-level namespace, never nested under the auto-named sprint branch
- * (`ralphctl/<sprintId>`): git stores refs as paths, so a branch can't also be a directory and
- * `worktree add -b ralphctl/<sprintId>/…` fails while that sprint branch exists. Pure — no
+ * A sibling top-level namespace, never nested under `ralphctl/`, where the generated sprint branches
+ * live: git stores refs as paths, so a branch can't also be a directory, and `worktree add -b` fails for
+ * a ref nested under an existing sprint branch. Pure — no
  * validation here; sprint / task ids are UUID-shaped upstream, so the result is a valid ref name.
  */
 export const gitWorktreeRef = (sprintId: string, taskId: string): string => `ralphctl-wt/${sprintId}/${taskId}`;
@@ -399,16 +441,10 @@ export const gitFoldBranch = async (
 
   // Not fast-forwardable — the sprint branch advanced under us. Replay the branch's unique
   // commits via cherry-pick of `<merge-base>..<branch>`.
-  const base = await runGitChecked(runner, repoRoot, [MERGE_BASE, 'HEAD', branchName], MERGE_BASE);
+  const base = await gitMergeBase(runner, repoRoot, 'HEAD', branchName);
   if (!base.ok) return Result.error(base.error);
-  const mergeBase = base.value.stdout.trim();
-  if (!HEX_SHA_RE.test(mergeBase)) {
-    return Result.error(
-      new StorageError({ subCode: 'io', message: `git merge-base returned non-SHA output: '${mergeBase}'` })
-    );
-  }
 
-  const pick = await runner.run(repoRoot, ['cherry-pick', `${mergeBase}..${branchName}`], {
+  const pick = await runner.run(repoRoot, ['cherry-pick', `${base.value}..${branchName}`], {
     timeoutMs: GIT_HOOK_TIMEOUT_MS,
     signal,
   });

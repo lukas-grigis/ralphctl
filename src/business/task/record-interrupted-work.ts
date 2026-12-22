@@ -11,7 +11,8 @@ import type { StorageError } from '@src/domain/value/error/storage-error.ts';
  * Point a task whose attempt was cut short at the work that was saved to the git stash for it.
  *
  * The new pointer replaces any earlier one, decision included: "start fresh" was an answer about an
- * older diff, and carrying it over would leave the work just saved unused on the next launch.
+ * older diff, and carrying it over would leave the work just saved unused on the next launch. The
+ * older entry stays declined, because nothing points at it any more.
  */
 export interface RecordInterruptedWorkProps {
   readonly task: InProgressTask;
@@ -21,6 +22,8 @@ export interface RecordInterruptedWorkProps {
   readonly stat?: DiffStat;
   /** Entries now under the message, when they could be counted. */
   readonly entries?: number;
+  /** Commit id of the entry just pushed, when it could be read. */
+  readonly entry?: string;
   readonly taskRepo: UpdateTask;
   readonly logger: Logger;
 }
@@ -28,11 +31,12 @@ export interface RecordInterruptedWorkProps {
 export const recordInterruptedWorkUseCase = async (
   props: RecordInterruptedWorkProps
 ): Promise<Result<void, NotFoundError | StorageError>> => {
-  const { task, stashMessage, stat, entries } = props;
+  const { task, stashMessage, stat, entries, entry } = props;
   const persisted = await props.taskRepo.update(props.sprintId, {
     ...task,
     quarantinedDiff: {
       stashMessage,
+      ...(entry !== undefined ? { entry } : {}),
       ...(stat !== undefined ? { stat } : {}),
       ...(entries !== undefined ? { entries } : {}),
     },

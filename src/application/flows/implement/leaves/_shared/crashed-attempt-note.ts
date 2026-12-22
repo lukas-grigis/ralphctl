@@ -8,8 +8,8 @@ import { rejectedDiffPatchPath } from '@src/application/flows/implement/leaves/v
  * Tells a retry where the edits of a crashed attempt went: they are out of the tree, unreviewed, with
  * a copy saved as a patch. `''` when the previous attempt did not crash or saved no patch.
  *
- * Belongs with the prior-attempt summaries, not in `<retry_feedback>`: that block announces a failed
- * verify, and a crash can leave verify green. When verify did fail, that block already names the patch.
+ * Belongs with the prior-attempt summaries, not in `<retry_feedback>`: that block announces a problem to
+ * fix, and a crash can leave none. When verify did fail, that block already names the patch.
  */
 export const composeCrashedAttemptNote = async (
   reader: LogTailReader,

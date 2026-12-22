@@ -25,6 +25,8 @@ export type PriorWorkChoice = 'continue' | 'fresh';
 export interface PriorWorkDecision {
   readonly choice: PriorWorkChoice;
   readonly stashMessage: string;
+  /** Commit id of the stash entry the operator was asked about. */
+  readonly entry?: string;
   readonly stat?: DiffStat;
   readonly entries?: number;
 }
@@ -48,12 +50,22 @@ const CONTINUE_CAUSES: ReadonlySet<BlockCause> = new Set<BlockCause>([
   'commit-rejected',
 ]);
 
+/** Declined work is still declined once a newer entry replaced its pointer and was consumed. */
+const wasDeclined = (task: Task): boolean =>
+  task.quarantinedDiff === undefined
+    ? [...(task.retiredAttempts ?? []), task].some((run) =>
+        run.attempts.some((a) => a.priorWork?.kind === 'kept-by-choice')
+      )
+    : task.quarantinedDiff.nextAttempt === 'fresh';
+
 /**
  * Recommended next-attempt behaviour at unblock. Continue only when the work stopped for a missing
  * answer, an operator cancel, a commit hook, or a stuck `in_progress` run; every other block failed on quality (or
- * is unclassified), and fresh is the non-destructive choice — the stash stays either way.
+ * is unclassified), and fresh is the non-destructive choice — the stash stays either way. Work the
+ * operator already declined stays declined unless they ask for it.
  */
 export const recommendedPriorWork = (task: Task): PriorWorkChoice => {
+  if (wasDeclined(task)) return 'fresh';
   if (task.status === 'in_progress') return 'continue';
   if (task.status === 'blocked' && task.blockCause !== undefined && CONTINUE_CAUSES.has(task.blockCause)) {
     return 'continue';
@@ -73,6 +85,7 @@ const sameStat = (a: DiffStat | undefined, b: DiffStat | undefined): boolean =>
 const sameFact = (a: QuarantinedDiff | undefined, b: QuarantinedDiff): boolean =>
   a !== undefined &&
   a.stashMessage === b.stashMessage &&
+  a.entry === b.entry &&
   a.entries === b.entries &&
   a.nextAttempt === b.nextAttempt &&
   a.decidedAt === b.decidedAt &&
@@ -87,15 +100,21 @@ export const withQuarantinedDiff = (
   task: BlockedTask,
   stashMessage: string,
   stat?: DiffStat,
-  entries?: number
+  entries?: number,
+  entry?: string
 ): BlockedTask => {
   const next: QuarantinedDiff = {
     stashMessage,
+    ...(entry !== undefined ? { entry } : {}),
     ...(stat !== undefined ? { stat } : {}),
     ...(entries !== undefined ? { entries } : {}),
   };
   return sameFact(task.quarantinedDiff, next) ? task : { ...task, quarantinedDiff: next };
 };
+
+/** The recorded entry still names the newest one unless the stack grew since — a pointer write that failed. */
+const sameEntryCount = (d: PriorWorkDecision, prev: QuarantinedDiff): boolean =>
+  d.entries === undefined || prev.entries === undefined || d.entries === prev.entries;
 
 /**
  * Record the operator's prior-work decision on a `todo` task. A probe that couldn't measure the stash
@@ -105,10 +124,12 @@ export const decidePriorWork = (task: TodoTask, d: PriorWorkDecision, now: IsoTi
   const prev = task.quarantinedDiff?.stashMessage === d.stashMessage ? task.quarantinedDiff : undefined;
   const stat = d.stat ?? prev?.stat;
   const entries = d.entries ?? prev?.entries;
+  const entry = d.entry ?? (prev !== undefined && sameEntryCount(d, prev) ? prev.entry : undefined);
   return {
     ...task,
     quarantinedDiff: {
       stashMessage: d.stashMessage,
+      ...(entry !== undefined ? { entry } : {}),
       ...(stat !== undefined ? { stat } : {}),
       ...(entries !== undefined ? { entries } : {}),
       nextAttempt: d.choice,
