@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.31.0] - 2026-12-21
+## [0.31.0] - 2026-12-22
 
 ### Added
 
