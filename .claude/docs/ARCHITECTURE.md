@@ -153,17 +153,17 @@ disk right before erroring or aborting, which the disjoint fan-in above drops fr
 `AbortError`. A branch holds its own task's `done` write back until the
 fold has landed the commit on the sprint branch (`holdOwnDoneWrite`, `wave-branch.ts`); the fold step then
 persists it, and a fold conflict persists its block before announcing it — so `tasks.json` never says `done`
-for work that exists only on a worktree ref, even across a crash. `restore-blocked-diff.ts` pops that
-same-keyed stash back in, after `pre-task-verify`, only when a generator turn is guaranteed to follow and the
-operator's recorded prior-work decision (`Task.quarantinedDiff.nextAttempt`) isn't `fresh` —
-matched by the message key, never by stash index, so a sibling branch's concurrent push can't shift the
-wrong entry into the wrong worktree. A parallel branch that stops before its attempt commits stashes what the
-worktree holds under the same message before it is removed (`worktree-teardown.ts`'s `stashInterruptedWork`); when
-the push fails, the worktree is kept on disk instead. `planImplementWaves` (`flows/implement/flow.ts`) returns
-`Result.error` on an unschedulable task graph (cycle, self-edge, a genuinely dangling dependency) rather than an
-empty wave list, so a bad graph is a reported launch failure, not a run that silently does nothing.
-`maxParallelTasks === 1` (the default) flattens the waves into the serial queue — byte-for-byte the prior
-behaviour.
+for work that exists only on a worktree ref, even across a crash. `restore-blocked-diff.ts` pops the exact stash entry
+`Task.quarantinedDiff.entry` names back in, after `pre-task-verify`, only when a generator turn is guaranteed to follow
+and the operator's recorded prior-work decision (`Task.quarantinedDiff.nextAttempt`) isn't `fresh` —
+matched by the entry's commit id (by message for pointers from older versions), never by stash index, so a sibling
+branch's concurrent push can't shift the wrong entry into the wrong worktree. A parallel branch that is cut short
+stashes what the worktree holds plus its unlanded commits under the same message before it is removed
+(`worktree-teardown.ts`'s `stashInterruptedWork`); when the commits can't be reopened, the push fails or the pointer
+can't be written, the worktree is kept on disk instead. `planImplementWaves` (`flows/implement/flow.ts`) returns
+`Result.error` on an unschedulable task graph (cycle, self-edge, a genuinely dangling dependency) rather than an empty
+wave list, so a bad graph is a reported launch failure, not a run that silently does nothing. `maxParallelTasks === 1`
+(the default) flattens the waves into the serial queue — byte-for-byte the prior behaviour.
 
 Each worktree's `setupScript` is also bracketed by a working-tree check (`worktree-setup-tree.ts`) matched
 against the main checkout's own post-setup answer (`SetupTreeRecord`, carried on `ctx.setupTreeRecords` —
@@ -698,11 +698,11 @@ and the non-obvious mutators.
   `criteriaVerdicts`, and escalation stamps it clears off the live fields into one archived entry here instead of
   discarding them, so `foldOutcomeStats` (`business/runs/outcome-stats.ts`) keeps counting a retired run's attempts
   after the reset. A cascade-cleared dependent with nothing of its own archives nothing. Optional `quarantinedDiff`
-  (`QuarantinedDiff`: `stashMessage`, measured `stat`, `entries`, and the operator's `nextAttempt` of `continue` /
-  `fresh` with `decidedAt`) is the structured pointer to the task's rejected diff in git stash — written by
-  `recordQuarantineUseCase`, decided by `unblockTaskUseCase`, read by `restore-blocked-diff`, and cleared once a
-  restore consumes the entry. It survives the unblock clean restart; `blockedReason` no longer carries the stash
-  line. Pure rules over it live in `domain/entity/task-prior-work.ts`.
+  (`QuarantinedDiff`: `stashMessage`, `entry` (the stash commit id, absent in older files), measured `stat`, `entries`,
+  and the operator's `nextAttempt` of `continue` / `fresh` with `decidedAt`) is the structured pointer to the task's
+  rejected diff in git stash — written by `recordQuarantineUseCase`, decided by `unblockTaskUseCase`, read by
+  `restore-blocked-diff`, and cleared once a restore consumes the entry. It survives the unblock clean restart;
+  `blockedReason` no longer carries the stash line. Pure rules over it live in `domain/entity/task-prior-work.ts`.
 - **`TaskEpisode`** (`src/domain/entity/task-episode.ts`) — an in-memory value type (no
   on-disk persistence in this release) capturing the outcome of one settled task: `taskId`, `sprintId`,
   `goal`, `outcome` (`success | partial | blocked | abandoned`), `keyLearnings`, `timestamp`. Derived

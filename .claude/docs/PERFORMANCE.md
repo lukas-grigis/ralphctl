@@ -264,7 +264,7 @@ times per task (harness pre + post + generator in-turn + evaluator in-turn). The
   license the next task's carry-baseline pre-verify skip (`ctx.priorPostVerifyOutcome.coveredAllGates`): its
   `success` only covers the gates that ran, so a gate already red outside that footprint would otherwise
   mis-attribute as `regressed` on the next task. Only an unscoped run — legacy script or the run-ALL fallback —
-  carries as a whole-tree baseline.
+  carries as a whole-tree baseline, and only while HEAD is the commit that run verified (`verifiedHead`).
 - **`settings.harness.skipPreVerifyOnFreshSetup`** (default `false`) — skip the FIRST pre-task verify of a run
   when this launch's own setup script already proved the tree green. The skip synthesizes the same green
   `VerifyRun` shape the carry-baseline path produces, so the `PRE_VERIFY_RESULTS` block and attribution fold

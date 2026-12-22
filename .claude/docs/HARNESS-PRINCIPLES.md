@@ -184,11 +184,11 @@ worktree teardown does:
   ONLY on that ref, and an interrupted fold leaves an already-`done` task's commits equally ref-only,
   so deleting it would strand verified work in the reflog until GC. `setupWorktree`'s defensive
   `gitDeleteBranch` already tolerates a leftover ref on relaunch, so keeping it uniformly
-  (own-failure blocks too) is cheap — and bounded: that same defensive delete closes the recovery
-  window at the task's next launch, after which the commit SHA in tasks.json/progress.md is the only
-  handle left.
-- Restoring a quarantined diff (`restore-blocked-diff.ts`) matches the stash by its message key
-  (`stashEntryMatchesMessage`), never a numeric stash index. On the parallel path this alone was
+  (own-failure blocks too) is cheap. Exception: once the stash entry the task points at holds the ref's commits, the ref
+  is deleted. Keeping it is also bounded: that same defensive delete closes the recovery window at the task's next
+  launch, after which the commit SHA in tasks.json/progress.md is the only handle left.
+- Restoring a quarantined diff (`restore-blocked-diff.ts`) pops the exact entry the task points at, by commit id
+  (`_shared/stash-entry.ts`), never a numeric stash index. On the parallel path this alone was
   not enough: several worktrees can push/list/pop against the ONE shared `refs/stash` ref
   concurrently, and a sibling's push between one call's list and its own pop shifts every later
   index — so `git-stash.ts` serialises every stash push/list/pop behind an in-process

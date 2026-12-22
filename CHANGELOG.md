@@ -26,6 +26,8 @@ to [Semantic Versioning](https://semver.org/).
 - `ralphctl doctor` now exits 1 when no AI CLI is installed, and ends with a Ready or Not ready line.
 - Pressing `p` on a ticket asks before it creates an issue or posts a comment, and names the target.
 - A new sprint takes you straight back to Home, ready for its first ticket.
+- Create PR, in the TUI and in `ralphctl create-pr` without `--base`, opens against the default branch of origin instead
+  of always `main`. Pass `--base main` to the command to keep the old target.
 - Home opens with your next step under the cursor, and `↵` does it. On first run, one key sets up the repository you
   started ralphctl in.
 - A finished run opens on its result and next steps, with the tasks collapsed below: `space` opens one, `↵` goes
@@ -66,19 +68,32 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A parallel run that stops early (a rejected commit, a usage limit, a cancel) no longer deletes uncommitted work. It's
-  kept in the git stash for the next launch.
-- Unfinished edits from an AI process that died are no longer committed. The retry starts clean.
+- A parallel run that stops early (a rejected commit, a usage limit, a cancel) no longer loses unfinished work. All of
+  it, commits included, is kept in the git stash for the next launch.
+- Work you declined with Start fresh is never applied again, and Unblock no longer promises to restore it when the git
+  stash can't be read.
+- Unfinished edits from an AI process that died are no longer committed. The retry starts clean, or from the restored
+  work if the attempt was continuing from it.
+- A bugfix's reproduction test survives a retry, so the reviewer no longer reports tampering that didn't happen.
+- After a refused commit or a crash, the next task measures its own baseline instead of trusting a green check of work
+  that was set aside.
 - A retried task's reviewer also checks what earlier attempts committed.
 - With several verify gates, a gate your task breaks is caught even when another one was already failing, and work
   elsewhere isn't credited with repairing it.
 - A parallel run with a failed task now ends as failed and names the task.
 - A question from the AI reaches you even if its half-done edits fail verify, and the task waits for your answer.
 - A usage limit or crash while the AI repairs a broken `signals.json` is reported as that.
-- Create PR works when the sprint stayed on your current branch. On the base branch it tells you which command to run.
+- Create PR works when the sprint stayed on your current branch. It never pushes to a base branch, whatever it's called,
+  and tells you which command to run instead.
+- With several repositories, Create PR in the TUI uses the one your tasks are in, or asks. `ralphctl create-pr` refuses
+  a repository none of the tasks are in and names the right one.
+- A sprint that already has a pull request shows it in Create PR and no longer suggests opening one.
 - A branch name that can't be used shows the reason, and one git refuses isn't saved with the sprint.
 - Add ticket keeps what you typed when a fetch or a save fails or you press `esc`, and a double `↵` adds it once.
 - `esc` works in the first-run wizard and in runs started from Home.
+- Going back in the create-project wizard keeps what you typed, and changing the folder checks for git again.
+- Home says when another ralphctl is working on the sprint instead of offering Implement.
+- Unblock on Home opens the sprint on the first blocked task.
 - On small terminals the selected row stays visible and help fits the window. While a prompt is open, the footer only
   shows keys that work.
 - `ralphctl help` works, mistyped commands get a suggestion and errors show their hint. Sprint commands accept a slug or

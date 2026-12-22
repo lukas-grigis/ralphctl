@@ -161,32 +161,30 @@ and `done → review` — that keep `done` from being a genuine dead end for the
       extension to the `task-blocked` signal) is persisted onto the task and surfaced in the TUI and
       `ralphctl task list`. The rejected diff is captured — a deterministic `git stash` keyed on
       sprint + task, on both the serial (in-chain) and parallel (`wave-branch.ts` worktree-teardown)
-      implement paths — and restored on the task's next attempt by that same message key, never a raw
-      stash index (a restore that conflicts resets the tree and leaves the diff in the stash); a
-      worktree's branch ref is kept rather than deleted whenever its task ends blocked or the branch
-      never completed its fold, and survives until that task's next launch force-deletes it.
-      `ralphctl task unblock <id>` (or the TUI's `u` / `B` chords) archives the prior attempts, per-criterion
-      verdicts, and escalation stamps onto `Task.retiredAttempts` (folded back into
-      `foldOutcomeStats`) instead of discarding them, resets the attempt budget, cascades to every
-      upstream-blocked dependent, and reopens the sprint when needed (skipped, with a note naming the
-      peer, when another sprint of the project already holds it). Blocked work is counted on
+      implement paths — and restored on the task's next attempt from the exact stash entry the task points at (a restore
+      that conflicts resets the tree and leaves the diff in the stash); a worktree's branch ref is kept rather than
+      deleted whenever its task ends blocked or the branch never completed its fold (unless its commits are in that
+      stash entry), and survives until that task's next launch force-deletes it. `ralphctl task unblock <id>` (or the
+      TUI's `u` / `B` chords) archives the prior attempts, per-criterion verdicts, and escalation stamps onto
+      `Task.retiredAttempts` (folded back into `foldOutcomeStats`) instead of discarding them, resets the attempt
+      budget, cascades to every upstream-blocked dependent, and reopens the sprint when needed (skipped, with a note
+      naming the peer, when another sprint of the project already holds it). Blocked work is counted on
       every orientation surface (Home card, Sprints list, sprint picker, sprint-detail, settled-run
       summary, next-steps) and cannot be windowed off-screen in the Tasks panel. On the parallel path, a
       block or an opened attempt a task already persisted to disk survives even when its own branch then
       errors or aborts (`adopt-persisted-blocks` re-reads it ahead of the run's task-list write, and the fan-in itself only
-      ever updates the one task each branch settled, never a sibling's), and whatever a branch left uncommitted
-      when it stopped before committing is stashed under the same key (the worktree is kept when that fails). See
-      `WORKFLOWS.md` for the end-to-end walk-through.
+      ever updates the one task each branch settled, never a sibling's), and whatever a cut-short branch left, committed
+      on its ref or not, is stashed under the same key (the worktree is kept when that, or recording the pointer,
+      fails). See `WORKFLOWS.md` for the end-to-end walk-through.
 - [x] **Per-task generator-evaluator loop** — the attempt body is
       `start-attempt → pre-task-verify → restore-blocked-diff (guarded) → gen-eval inner loop (generator/evaluator per turn) → finalize → post-task-verify → commit (guarded) → quarantine-retry-diff (guarded) → settle-attempt → append-learnings → progress-journal`,
       wrapped in an outer `loop` over attempts. The restore is guarded on no terminal exit being set yet, so
       a pre-task-verify block never pops a diff nothing would quarantine again, and the verify baseline
-      never includes previously rejected work.
-      Exits when the evaluator passes, `maxAttempts` is hit (transition to `blocked`), or a red post-verify
-      with attribution `regressed` exhausts the attempt budget (also `blocked`; within budget it retries with
-      the failing evidence in the generator prompt via `RETRY_FEEDBACK_SECTION`, unless the turn already blocked
-      itself). A commit hook refusal retries the same way; a crashed generator's work is never committed.
-      A single launch runs the outer attempt loop up to `maxAttempts` times per task (`maxAttempts === 1`
+      never includes earlier uncommitted work. Exits when the evaluator passes, `maxAttempts` is hit (transition to
+      `blocked`), or a red post-verify with attribution `regressed` exhausts the attempt budget (also `blocked`; within
+      budget it retries with the failing evidence in the generator prompt via `RETRY_FEEDBACK_SECTION`, unless the turn
+      already blocked itself). A commit hook refusal retries the same way; a crashed generator's work is never
+      committed. A single launch runs the outer attempt loop up to `maxAttempts` times per task (`maxAttempts === 1`
       preserves the prior single-attempt-per-launch behaviour).
 - [x] **Per-flow model selection** — `settings.ai.implement` is a nested `{ generator, evaluator }` pair; each
       role carries its own `{ provider, model, effort? }` row, so the produce and score sessions can run on

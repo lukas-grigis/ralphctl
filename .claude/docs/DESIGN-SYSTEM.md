@@ -192,7 +192,9 @@ and the task locator, at every width and for every flow (§ 7.8). The locator re
 Housekeeping `H`). The cursor starts on the first row, so `↵` does the most urgent thing. `NEXT STEP`
 (`home-internals/next-step-items.ts`) turns the `buildNextSteps` rows into menu rows `↵` can act on, each explained on
 focus; while a run is live on the current sprint it offers `Watch <run>` instead. An interrupted task replaces the plain
-Implement row, and `+ Create new sprint` is left out while `NEXT STEP` already offers it. Rows with a hotkey show it.
+Implement row. While another live ralphctl process works the sprint, the row is gone and a line above the menu names its
+pid. `+ Create new sprint` is left out while `NEXT STEP` already offers it. The blocked-task row opens the sprint with
+the cursor on the first blocked task. Rows with a hotkey show it.
 
 ## 4. Component inventory
 
@@ -416,8 +418,9 @@ process owns the sprint — the harness died mid-attempt (crash, `kill -9`, powe
 resume, restarts from the brief`, then `↵ resumes Implement`; unknown facts are omitted, never guessed. `↵` launches
   Implement through the normal launcher (same pickers); the dead run's stale record is dismissed only after that
   launch actually started, so a cancelled or refused launch keeps it. More than 3 fold into `N more interrupted —
-resume picks them all up`. While another live ralphctl process owns the sprint (rechecked every 5s) nothing is shown:
-  its `running` attempt is in flight there, not crashed.
+resume picks them all up`. While another live ralphctl process owns the sprint (rechecked every 5s) no task is
+  listed as interrupted, because its `running` attempt is in flight there. Home names that process instead and reloads
+  once it stops.
 - **Sessions** — each record whose owner is gone is a row (`[INTERRUPTED]` chip, flow, elapsed) under the live
   sessions; `↵` = `resume on Home`, `d` = dismiss the record (only an interrupted one — a live run's is never removed).
 
@@ -470,7 +473,8 @@ only and are suspended while a prompt or overlay is mounted.
 contend. A settled run's hint strip reads `↵ home · r flows · space open task · g progress · v evaluation`
 (`r re-run` after a failed or stopped run, `space close task` while a card is open; `g` is the global
 progress-overlay chord — hinted here, handled globally, never bound twice), plus a trailing
-`u unblock` once the run left a task blocked. `u` is advertised ONLY in the settled set: the Tasks
+`u unblock` once the run left a task blocked. `space`, `v` and `u` are hinted only while a task list is on
+screen. `u` is advertised ONLY in the settled set: the Tasks
 panel's own `u` chord is a no-op while a run is live (blocked-task ids are forced empty mid-run — a
 polled entity can flip `blocked` while the in-memory run still thinks it owns the task, and honouring
 `u` there would race the run's own write), so hinting it during a run would advertise a key whose
