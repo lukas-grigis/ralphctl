@@ -63,8 +63,8 @@ Never infer a build system, package manager, or test runner without direct file 
 
 **Inclusion test — the most important rule.** Include something only when an experienced engineer unfamiliar
 with this repo would get it wrong without being told. Anything an agent can derive by reading the code or the
-existing docs does not belong in the context file — redundant context measurably reduces agent success.
-Lean is better than comprehensive.
+existing docs does not belong in the context file — redundant context measurably raises cost without
+improving agent success. Lean is better than comprehensive.
 
 **Output length.** Follow the length guidance in `<target_file_conventions>` above — the target is
 provider-specific. Brevity is a feature — the file is read fresh on every AI session.

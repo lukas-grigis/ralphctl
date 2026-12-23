@@ -63,7 +63,7 @@ back to a `(cd <path> && …)` subshell when no such flag exists. Do not crawl s
 or vendored directories.
 
 **Emit when documented, omit when silent.** When the manifest or context files name a class of
-commands, emit the tag — even when multiple candidates exist, pick the one most consistent with
+commands, emit its signal — even when multiple candidates exist, pick the one most consistent with
 what the project documented. Omit a signal only when the project's own files are silent on that
 class entirely.
 
