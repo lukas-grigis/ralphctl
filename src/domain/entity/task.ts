@@ -40,11 +40,14 @@ export interface RetiredRun {
 }
 
 /**
- * Rejected diff a block quarantined to git stash, and what the next attempt does with it. Keyed by
- * the deterministic stash message, never a positional `stash@{N}` ref — see `quarantineStashMessage`.
+ * Earlier uncommitted work saved to git stash, and what the next attempt does with it. {@link entry}
+ * names the exact stash entry; {@link stashMessage} is the handle a person greps for. Never a
+ * positional `stash@{N}` ref, which the next push shifts.
  */
 export interface QuarantinedDiff {
   readonly stashMessage: string;
+  /** Commit id of the stash entry. Absent (older task files, a failed read) means the newest one under the message. */
+  readonly entry?: string;
   /** Size of the newest stash entry under {@link stashMessage}, measured at quarantine or unblock. */
   readonly stat?: DiffStat;
   /** How many stash entries share the message — more than one after repeated blocks. */
@@ -89,7 +92,7 @@ interface TaskBase extends Entity<TaskId> {
   /** Archive of every block → unblock cycle, oldest first; appended by `unblockTask`. */
   readonly retiredAttempts?: readonly RetiredRun[];
   /**
-   * Structured pointer to this task's quarantined rejected diff. Survives the unblock clean restart
+   * Structured pointer to this task's earlier work in the stash; without it nothing is ever restored. Survives the unblock clean restart
    * (unlike `blockedReason`) and is cleared once a restore consumes the stash entry.
    */
   readonly quarantinedDiff?: QuarantinedDiff;
@@ -136,6 +139,7 @@ export interface BlockedTask extends TaskBase {
  * - `generator-self-block`   — `<task-blocked>` (or a signals-contract failure treated as one)
  * - `pre-verify-red`         — the verify gate was red before any generator turn
  * - `post-verify-regression` — a green baseline went red after the generator's diff
+ * - `commit-rejected`        — the repository's commit hook refused the work on the last attempt
  * - `fold-conflict` / `worktree-setup-failure` — parallel-path cherry-pick / setup failures
  * - `budget-exhausted`       — attempt cap reached (plateaus or repeated crashes)
  * - `unknown`                — legacy-read fallback only; new code never picks it
@@ -145,6 +149,7 @@ export type BlockCause =
   | 'generator-self-block'
   | 'pre-verify-red'
   | 'post-verify-regression'
+  | 'commit-rejected'
   | 'fold-conflict'
   | 'worktree-setup-failure'
   | 'operator-cancelled'

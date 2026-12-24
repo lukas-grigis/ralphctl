@@ -115,7 +115,7 @@ const projectInput = (ctx: CreatePrCtx): GeneratePrContentInput => {
   return {
     sprint,
     tasks: ctx.tasks ?? [],
-    baseBranch: ctx.input.base,
+    baseBranch: ctx.baseBranch ?? ctx.input.base ?? '',
     headBranch: ctx.headBranch ?? '',
     unitRoot,
     repoPath: ctx.input.cwd,

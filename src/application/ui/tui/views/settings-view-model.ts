@@ -68,6 +68,7 @@ export type EditableField =
  * generator + evaluator triples) is the largest.
  */
 export type SectionId =
+  | 'overview'
   | 'presets'
   | 'global'
   | 'refine'
@@ -129,6 +130,14 @@ export const PRESET_FAMILY_LABEL: Readonly<Record<PresetFamily, string>> = {
   frontier: 'Frontier',
 };
 
+export const PRESET_FAMILY_BLURB: Readonly<Record<PresetFamily, string>> = {
+  standard: 'Strong models for planning and code, lighter ones for small steps.',
+  economic: 'Cheaper models. A stuck task moves up to a stronger one.',
+  'strong-gate': 'A cheaper writer, a stronger checker for your code.',
+  fast: 'Quick and cheap. A stuck task is not moved to a stronger model.',
+  frontier: 'Top models everywhere. Costs the most.',
+};
+
 /** Family shared by the five strong-gate presets. */
 const STRONG_GATE: PresetFamily = 'strong-gate';
 
@@ -169,27 +178,25 @@ export const DEFAULT_TOKEN = 'Default' as const;
 const GLOBAL_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export const HARNESS_HINTS: Readonly<Record<string, string>> = {
-  'harness.maxTurns': 'Cap on gen/eval iterations inside ONE task attempt — generator → evaluator → repeat.',
-  'harness.maxAttempts':
-    'How many times a single task may be re-attempted across separate Implement runs before it blocks.',
-  'harness.rateLimitRetries': 'Auto-retries with exponential backoff when the AI provider returns a rate-limit error.',
+  'harness.maxTurns': 'Higher gives a task more rounds to pass review. Each round costs tokens.',
+  'harness.maxAttempts': 'Higher retries a failing task more often before blocking it, at extra cost.',
+  'harness.rateLimitRetries': 'Higher waits out provider rate limits. Lower fails sooner.',
   'harness.idleWatchdogMs':
-    'Stdio-silence (ms) before a wedged AI child is killed — 60000-3600000, default 300000 (5 min). Raise for slow first-token models.',
-  'harness.plateauThreshold': 'Consecutive evaluator turns on the same failed dimensions before the loop exits (2-5).',
+    'Silence before a stuck AI is stopped (60000-3600000, default 300000). Too low cuts off slow models.',
+  'harness.plateauThreshold': 'Rounds failing the same checks before giving up (2-5). Higher spends more.',
   'harness.correctiveRetries':
-    'Corrective nudges when the AI omits or malforms signals.json before the task blocks — 1-5, default 2. Each nudge is a full re-spawn.',
+    "Extra tries when the AI's answer can't be read, before the task blocks (1-5). Each costs a full run.",
   'harness.escalateOnPlateau':
-    'Gates ALL failure-driven escalation — plateau AND budget-exhausted exits climb the model ladder; disable to always stay on the configured model.',
+    'true: a stuck task moves to a stronger model, which costs more. false: your model stays and may block sooner.',
   'harness.skipPreVerifyOnFreshSetup':
-    'Asserts your setup script verifies the tree (builds + tests); enable only when setup is a full verify gate, not just a dependency install.',
+    'true saves time, but only if your setup script builds and tests. Otherwise broken code can go unnoticed.',
   'harness.bestOfNCandidates':
-    'Top-of-ladder remedy: 2-4 samples that many candidates on ONE granted attempt once the model ladder and the nudge are both spent (default 2); 0 disables it, as the economic presets do. That granted attempt spawns N generator sessions — costs more.',
-  'harness.escalationMap':
-    'Override or extend the built-in weaker → stronger ladder — pick the from-model, then the model it escalates to.',
+    'Last resort for a stuck task: try 2-4 versions and keep the best, at 2-4x the cost. 0 disables it.',
+  'harness.escalationMap': 'Choose which stronger model a stuck task moves to.',
 };
 
 /** Hint rendered under every escalation-map override row (keys are dynamic, so not in the map above). */
-export const ESCALATION_ENTRY_HINT = 'Change the escalation target — pick (remove this override) to drop the rung.';
+export const ESCALATION_ENTRY_HINT = 'Change the stronger model, or remove your override to use the default.';
 
 /**
  * Every provider's model catalog, in {@link AI_PROVIDERS} order — the catalog family pool the
@@ -457,6 +464,7 @@ export const buildSections = (
   s: Settings,
   availableModels?: ReadonlyMap<AiProvider, readonly string[]>
 ): readonly SettingsSection[] => [
+  { id: 'overview', label: 'Overview', title: 'What runs now', fields: [], readonly: true },
   { id: 'presets', label: 'Presets', title: 'Presets', fields: buildPresetFields(), readonly: false },
   { id: 'global', label: 'Global', title: 'AI — global', fields: buildGlobalFields(s), readonly: false },
   buildFlowSection(s, 'refine', availableModels),

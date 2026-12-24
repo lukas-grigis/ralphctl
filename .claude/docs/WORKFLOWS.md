@@ -69,16 +69,14 @@ unblock — preserves its attempts because it resumes mid-work rather than resta
 raising the operator banner and (when `settings.ui.notifications.enabled`) the OS notification — a
 block is never a silent event.
 
-Blocked work is then visible everywhere an operator orients: the Home active-sprint card and the
-settled-run summary both add a `· N blocked` count beside the pending count (a sprint whose entire
-remainder was blocked used to read as "0 tasks pending" — nothing left to do); the Sprints list
-carries a `N blocked` badge per sprint and the Switch sprint view shows the same count on the
-focused row (both batch-loaded via `loadTaskHealthBySprintId`,
-`application/ui/shared/state-snapshot.ts`); sprint-detail's header and
-its `NextPhaseCard` name the blocked tasks and switch to a warning presentation instead of the dim
-all-clear checkmark, even once the sprint is `done`; and the Execute view's Tasks panel anchors its
-post-run card cursor and auto-expansion on the first `blocked` task rather than the last one, so a
-blocked card is never left windowed off-screen behind an overflow cue the instant a run settles.
+Blocked work is then visible everywhere an operator orients: the Home active-sprint card and the settled-run
+summary both count blocked tasks beside the rest (a sprint whose entire remainder was blocked used to read as "0
+tasks pending" — nothing left to do); the Sprints list carries a `N blocked` badge per sprint and the Switch sprint
+view shows the same count on the focused row (both batch-loaded via `loadTaskHealthBySprintId`,
+`application/ui/shared/state-snapshot.ts`); sprint-detail's header and its `NextStepCard` name the blocked tasks
+and switch to a warning presentation instead of the dim all-clear checkmark, even once the sprint is `done`; and
+the Execute view's Tasks panel shows a settled run as one collapsed row per task and puts the cursor on the task
+the run stopped in, else the first `blocked` one, else the last.
 
 Acting on it: the Tasks panel and sprint-detail both bind `u` to unblock the FOCUSED card's stuck
 task (`tasksPanelKeys.unblock` / `contextualKeys.unblockTask`); the Sprints list binds `u` to
@@ -111,20 +109,20 @@ The rejected diff survives the block too. When a task settles `blocked` after at
 turn ran, its uncommitted diff is stashed under a deterministic message keyed on sprint + task
 (`quarantineStashMessage` → `ralphctl/<sprintId>/<taskId>/blocked-diff`) before the tree is handed
 onward — see "Blocked-diff quarantine & restore" below for the git-level mechanics on both the
-serial and parallel implement paths, including why a blocked worktree's branch ref is kept rather
-than deleted, and how a later attempt restores it by that same message key.
+serial and parallel implement paths, including when a blocked worktree's branch ref is kept, and how a later attempt
+restores the exact stash entry the task points at.
 
 Unblocking a task that holds such a stash asks what its next attempt does with the rejected diff: Continue
 from it, or Start fresh (the diff stays in the stash either way). The answer is recorded on the task's
 `quarantinedDiff.nextAttempt` (`decidePriorWork`, `domain/entity/task-prior-work.ts`), which survives the
 clean restart that strips `blockedReason`. The default is cause-aware (`recommendedPriorWork`): Continue
 after a generator self-block, an operator cancel or a stuck `in_progress` run, Start fresh after every
-quality failure. The TUI asks through `ui/shared/prior-work.ts` (one `askChoice` per task, one multi-choice
-for the Sprints list's bulk `u`); the CLI takes `ralphctl task unblock <id> --prior-work continue|fresh`
-and, with no flag, applies the same cause-aware default and prints it. The use case never touches git: the
-caller probes the stash (`probeTaskQuarantine`, via `gitStashInspect`) and hands the measurement in. A task
-already `todo` given a decision records it (changing your mind); a legacy task unblocked before the
-decision existed carries no `nextAttempt` and keeps the old auto-restore.
+quality failure. Work the operator already declined stays Start fresh. The TUI asks through `ui/shared/prior-work.ts`
+(one `askChoice` per task, one multi-choice for the Sprints list's bulk `u`); the CLI takes
+`ralphctl task unblock <id> --prior-work continue|fresh` and, with no flag, applies the same cause-aware default and
+prints it. The use case never touches git: the caller probes the stash (`probeTaskQuarantine`, via `gitStashInspect`)
+and hands the measurement in. A task already `todo` given a decision records it (changing your mind); a legacy task
+unblocked before the decision existed carries no `nextAttempt` and keeps the old auto-restore.
 
 The generator's own structured triage for a self-block — `blockerClass` (`missing-information` /
 `ambiguous-request` / `contradictory-information`), the concrete `question` it needs answered, and
@@ -241,7 +239,9 @@ applied. Each pairwise comparison is judged twice with the candidate order swapp
 tie (`winner: 0`) is treated as a tie. Round 1's evaluator turn (and any round 2+, only reached if round 1 didn't reach a terminal
 verdict) runs exactly the same `evaluatorLeaf` sequence every other attempt uses — no bespoke settle
 logic. Every other attempt of the task, before and after the granted one, takes the normal
-`createGenEvalLoop` path unchanged.
+`createGenEvalLoop` path unchanged. An attempt that continues from restored work runs the normal loop and the grant
+waits, because candidates start from the last commit. For a bugfix task the reproduction test stays in the tree for
+every candidate; a candidate's edit or deletion of it is undone before that candidate's verify.
 
 **Gen-eval settle semantics.** Every non-passing exit from the gen-eval loop is now routed through the
 escalation policy and the attempt budget before settling. `plateau` and `budget-exhausted` exits
@@ -268,16 +268,21 @@ failure), the harness does not self-block immediately: it issues up to `settings
 (1–5, default 2) bounded in-round nudges, each a full resumed spawn re-prompted with the concrete
 fix, before giving up. Only after every nudge still fails does the turn stamp a `self-blocked` exit.
 These nudges are in-round and consume no `maxTurns`/`maxAttempts` budget; a self-blocked exit still
-never retries at the task level. See `contract/_engine/corrective-retry.ts`.
+never retries at the task level. Each rejected file is moved to `signals.rejected-<n>.json` before its nudge, so a
+usage limit or crash during a nudge is reported as what it is. See `contract/_engine/corrective-retry.ts`.
+
+**Earlier attempts in review.** On a retry the evaluator is given the commits this task's own earlier attempts
+made and are still on the branch (`_shared/earlier-commits.ts`), runs archived by an unblock included, and reviews
+them together with the uncommitted diff.
 
 **Blocked-diff quarantine & restore.** When a task settles `blocked` after at least one gen-eval turn
 ran, its rejected uncommitted diff is stashed under the deterministic message
 `quarantineStashMessage(sprintId, taskId)` (`ralphctl/<sprintId>/<taskId>/blocked-diff`) via
 `runQuarantineBlockedDiff` (`implement/leaves/quarantine-blocked-diff.ts`), and the stash message is
-recorded as the structured `Task.quarantinedDiff` fact (`stashMessage`, the measured `stat`, the entry count;
-`recordQuarantineUseCase`) and appended to `progress.md`. `blockedReason` is left exactly as the block wrote
-it: the fact survives the unblock clean restart that strips the reason, the journal line is the append-only
-copy. Both implement paths call the same function: the serial path splices it in-chain,
+recorded as the structured `Task.quarantinedDiff` fact (`stashMessage`, `entry` (the stash commit id), the measured
+`stat`, the entry count; `recordQuarantineUseCase`) and appended to `progress.md`. `blockedReason` is left exactly as
+the block wrote it: the fact survives the unblock clean restart that strips the reason, the journal line is the
+append-only copy. Both implement paths call the same function: the serial path splices it in-chain,
 guarded on the settled task actually being `blocked` with a real AI turn behind it (so a dependency-
 gate skip, or a pre-task-verify hard-block with no AI diff, never triggers a spurious stash), so the
 SHARED serial worktree is clean before the next task's subchain runs — without it, a later task's
@@ -292,12 +297,12 @@ OR the branch never completed its fold (an abort — or a throw — landing betw
 that ref and nowhere else, and an interrupted fold leaves already-verified commits equally ref-only
 while the task stays resumable (its `done` reaches `tasks.json` only once the fold lands), so removing
 the ref would strand that work in the reflog until GC. An own-failure block's ref may hold nothing of value, but keeping
-it uniformly is cheap. The keep is a recovery WINDOW, not permanence, and the window is one launch
-wide: `setupWorktree` settles the ref the next time THAT task starts — for a blocked task, the first
-relaunch after the operator unblocks it — deleting it when the sprint branch already has its commits and
-moving it under `ralphctl-rescue/` otherwise (see below). Past a delete the commit survives
-only as a SHA — and where depends on the reason for the keep. A blocked task's SHA is in `tasks.json`
-either way: whether the branch's own runner reached `completed` (a fold conflict — the fold step
+it uniformly is cheap. Exception: when the stash entry the task points at also holds the ref's commits, the ref is
+deleted. The keep is a recovery WINDOW, not permanence, and the window is one launch wide: `setupWorktree` settles the
+ref the next time THAT task starts — for a blocked task, the first relaunch after the operator unblocks it — deleting it
+when the sprint branch already has its commits and moving it under `ralphctl-rescue/` otherwise (see below). Past a
+delete the commit survives only as a SHA — and where depends on the reason for the keep. A blocked task's SHA is in
+`tasks.json` either way: whether the branch's own runner reached `completed` (a fold conflict — the fold step
 persists the block itself) or it errored / aborted right after a leaf had already saved the block to
 disk (a settle-then-abort) — the epilogue's `adopt-persisted-blocks` step re-reads every persisted
 row, stash pointer included, before `saveTasksLeaf` writes the run's task list, so a
@@ -312,83 +317,82 @@ to the stash. The wave's fan-in itself only ever updates the ONE task a branch a
 branch's whole task list), so one branch failing mid-wave can no longer revert an already-`done` sibling
 the same wave already completed back to `todo`.
 
-On the task's next attempt after an operator unblock — a relaunch; restore is cross-launch only, because a
-same-run retry within budget stashes its rejected diff under a different key
+On the task's next attempt after an operator unblock — a relaunch; restore is normally cross-launch, because a same-run
+retry within budget stashes its rejected diff under a different key
 (`ralphctl/<sprintId>/<taskId>/attempt-<N>-rejected-diff`), which nothing restores; it also saves a copy
 as `<sprintDir>/logs/rejected-diff/<taskId>/attempt-<N>.patch` (skipped over 256 KiB; here `<N>` also counts
-retired attempts, so an unblocked task can't be offered an earlier run's patch), which the retry's
-`<retry_feedback>` names as an optional, unverified patch the agent may apply or ignore — `restore-blocked-
-diff.ts` honours the recorded decision. `fresh` never probes the tree and never pops: the entry stays in the
-stash and the reproduce leaf behaves as on a first launch. `continue` (and a legacy fact with no decision)
-looks the stash up by that SAME message key (never a raw stash index) and pops it back, so the
-retry builds on the prior diff plus the evaluator's critique instead of starting from zero. The pop runs
-AFTER `pre-task-verify`, and only when pre-task-verify actually let the attempt through (guarded on no
-terminal exit being set yet): the baseline must measure HEAD, not HEAD plus a diff that was already
-rejected once, and a diff popped ahead of a hard pre-verify block would sit in the tree with zero AI
-turns behind it — too early for the block to re-quarantine it (see "Pre-blocked task skip" above), so
-before this reordering that diff was lost to the parallel teardown or the next task's `git add -A`.
-Matching by message, not position, matters because the parallel path can push/list/pop several
-worktrees' stashes concurrently against the ONE `refs/stash` ref every worktree shares with the main
-repo; `gitStashPush` / `gitStashList` / `gitStashPop` / `gitStashInspect` (`integration/io/git-stash.ts`) are funnelled
-through an in-process FIFO mutex so a sibling's concurrent push can never shift the index a pop is about
-to act on out from under it. A missing stash is a silent no-op and a failed pop never fails the attempt —
-restoration is a convenience, not a correctness requirement. The leaf only pops onto a tree that
-`git status --porcelain --untracked-files=normal` reports clean — `gitStashPush` and every dirty-tree
-check in the flow already read through `gitStatusPorcelain`, which itself now passes that same flag, so
-this probe's own `--ignore-submodules=none` is the only override still specific to it. A tree can
-legitimately be dirty here: changes the operator kept at the dirty-tree prompt, non-ignored setup
-output, or artifacts a verify script left behind — none of that sits in any stash, so on a dirty tree (or
-a failed probe) the stash is left in place and its message logged. A pop that FAILS is not left
-half-applied, though: git keeps the stash entry but can still write a `<<<<<<<`-marked merge or part of
-the diff into the tree, so the leaf re-probes and, when the tree changed, resets it to HEAD
-(`reset --hard HEAD` + `clean -fd`, which also drops the untracked files a `-u` stash restores) — an
-exact undo, since the tree was clean a moment before. Without that, the generator would build on a
-half-merged tree and `commit-task`'s `git add -A` could commit conflict markers whenever the verify gate
-doesn't catch them. Either way the diff stays recoverable by hand via `git stash list`. On a relaunch
+retired attempts, so an unblocked task can't be offered an earlier run's patch), which the retry prompt names as an
+optional, unverified patch the agent may apply or ignore (in `<retry_feedback>`, or in `<prior_attempts>` after a
+crash). Exception: when the failed attempt was continuing from restored work, its whole tree goes back to the
+blocked-diff stash under the task's pointer, no patch is saved, and the next attempt restores it again, in the same run
+or a later one. The harness's own reproduction test stays in the tree and out of the patch. If the attempt rewrote it,
+the rewrite is set aside and the reproduction is dropped for the retry. A crashed generator's work is never committed:
+it takes this same stash and patch route, and on the last attempt goes to the blocked-diff stash —
+`restore-blocked-diff.ts` honours the recorded decision. `fresh` never probes the tree and never pops: the entry stays
+in the stash and the reproduce leaf behaves as on a first launch. `continue` (and a fact with no decision) pops exactly
+the entry the fact names, never another one under the same message. A fact from an older version names only the message
+and means the newest entry under it. Without a fact nothing is popped, so the retry builds on the prior diff
+plus the evaluator's critique instead of starting from zero. The pop runs AFTER `pre-task-verify`, and only when
+pre-task-verify actually let the attempt through (guarded on no terminal exit being set yet): the baseline must measure
+HEAD, not HEAD plus a diff that was already rejected once, and a diff popped ahead of a hard pre-verify block would sit
+in the tree with zero AI turns behind it — too early for the block to re-quarantine it (see "Pre-blocked task skip"
+above), so before this reordering that diff was lost to the parallel teardown or the next task's `git add -A`. Matching
+by commit id, not position, matters because the parallel path can push/list/pop several worktrees' stashes concurrently
+against the ONE `refs/stash` ref every worktree shares with the main repo; `gitStashPush` / `gitStashList` /
+`gitStashPop` / `gitStashInspect` (`integration/io/git-stash.ts`) are funnelled through an in-process FIFO mutex so a
+sibling's concurrent push can never shift the index a pop is about to act on out from under it. An entry that is gone
+clears the pointer, and a failed pop never fails the attempt — restoration is a convenience, not a correctness
+requirement. The leaf only pops onto a tree that `git status --porcelain --untracked-files=normal` reports clean —
+`gitStashPush` and every dirty-tree check in the flow already read through `gitStatusPorcelain`, which itself now passes
+that same flag, so this probe's own `--ignore-submodules=none` is the only override still specific to it. A tree can
+legitimately be dirty here: changes the operator kept at the dirty-tree prompt, non-ignored setup output, or
+artifacts a verify script left behind — none of that sits in any stash, so on a dirty tree (or a failed probe) the
+stash is left in place and its message logged. A pop that FAILS is not left half-applied, though: git keeps the
+stash entry but can still write a `<<<<<<<`-marked merge or part of the diff into the tree, so the leaf re-probes
+and, when the tree changed, resets it to HEAD (`reset --hard HEAD` + `clean -fd`, which also drops the untracked
+files a `-u` stash restores) — an exact undo, since the tree was clean a moment before. Without that, the generator
+would build on a half-merged tree and `commit-task`'s `git add -A` could commit conflict markers whenever the
+verify gate doesn't catch them. Either way the diff stays recoverable by hand via `git stash list`. On a relaunch
 that reuses a saved reproduction (see "Reproduction-first leaf" above), the leaf also re-checksums that
-reproduction's test once the pop has settled. A match keeps the artifact as-is. A mismatch is KEPT —
-with the evaluator's tamper note, so it re-runs the reproduction and reports the tampering — when the pop
-itself restored a change to that test (an earlier launch weakened it before blocking, and this launch
-continues that work); it is DROPPED only when the test genuinely isn't in the tree: missing, unreadable,
-or the committed copy because the pop was skipped, undone, or restored an entry that never touched it
-(the reproducer prefers adding its case to an existing test file, so the committed copy is common). With
-no matching stash at all, ctx is left alone — an edit to the test during this launch is the evaluator's
-to flag, not this leaf's to hide.
+reproduction's test once the pop has settled. A match keeps the artifact as-is. A mismatch is KEPT — with the
+evaluator's tamper note, so it re-runs the reproduction and reports the tampering — when the pop itself restored a
+change to that test (an earlier launch weakened it before blocking, and this launch continues that work); it is
+DROPPED only when the test genuinely isn't in the tree: missing, unreadable, or the committed copy because the pop
+was skipped, undone, or restored an entry that never touched it (the reproducer prefers adding its case to an
+existing test file, so the committed copy is common). With no saved work, ctx is left alone — an edit to
+the test during this launch is the evaluator's to flag, not this leaf's to hide.
 
 Whatever the leaf does is stamped on the running attempt as a typed `Attempt.priorWork` outcome —
 `restored` (with the stat), `kept-by-choice`, or `not-restored` with a reason (`dirty-tree`,
 `tree-probe-failed`, `pop-failed`, `pop-failed-tree-unverified`, `stash-list-failed`) — persisted,
 journaled to `progress.md` as a breadcrumb that survives the inline cap beside the quarantine pointer
 (`renderPriorWorkBreadcrumb`), and projected onto the task card (a notice in the Tasks panel and Sprint
-detail; copy in `DESIGN-SYSTEM.md`). `restored` is persisted BEFORE the pop and re-stamped `not-restored`
-if the pop fails, so a crash in between over-reports restored work, never under-reports it. A `restored`
-outcome consumes the stash entry and clears the task-level fact; every other outcome leaves the entry in
-the stash and keeps the fact. Because a popped diff is then the tree's only copy, the interrupted-run
-dirty-tree prompt and Home's NEEDS ATTENTION row warn that `Reset` / start clean destroys it.
+detail; copy in `DESIGN-SYSTEM.md`). `restored` is persisted BEFORE the pop, with the task-level fact still in place,
+and re-stamped `not-restored` if the pop fails. The fact is dropped in a second write only after the pop succeeded, so a
+crash before the pop leaves the saved work restorable. A `restored` outcome consumes the stash entry; every other
+outcome leaves the entry in the stash and keeps the fact. Because a popped diff is then the tree's only copy, the
+interrupted-run dirty-tree prompt and Home's NEEDS ATTENTION row warn that `Reset` / start clean destroys it.
 
-An interrupted PARALLEL branch (Ctrl-C, an error, a throw) that popped this stash but then never
-committed and never re-blocked the task leaves the restored diff sitting only in the worktree, with no
-other copy — the pop already dropped the stash entry. Each worktree branch snapshots, before the
-worktree itself exists, HOW MANY stash entries its task's key holds (a count, not a boolean — the key can
-hold more than one: a failed pop keeps its entry, and the block that attempt then reaches quarantines a
-second diff under the same message). At teardown, when the task's last opened attempt committed nothing
-and that count has DROPPED versus the branch-start snapshot — an attempt popped an entry and never put it
-back — the teardown pushes the worktree's changes back under the same message before removing it, even
-when an older entry under the same key is still listed in the stash (an older entry still being there
-proves nothing about the one that left; the count is exact because nothing else touches this key while
-the branch runs). When that re-stash itself can't be confirmed, the worktree (and its ref) is kept on
-disk instead — the same fail-safe "leave it for inspection" the unreadable-task-state case already uses.
+A PARALLEL branch that is cut short (cancel, usage limit, error, a commit git could not make) leaves its work only in
+the worktree and on its ref. The teardown (`worktree-teardown.ts`) turns commits the sprint branch lacks back into
+uncommitted changes (`worktree-unlanded.ts`), stashes everything as one entry under the task's blocked-diff key and
+records the pointer (`recordInterruptedWorkUseCase`), so the next launch restores all of it. A blocked task's commits
+are saved the same way, except after a fold conflict. The new pointer replaces an earlier one, `fresh` decision
+included; the older entry stays in the stash and is never applied. When the commits can't be reopened, the stash push
+fails or the pointer can't be written, the worktree and its ref are kept on disk and a warning gives the path. If the
+existing pointer names work this branch never restored, that pointer is kept and an adopted worktree's leftovers are
+stashed under `ralphctl/<sprintId>/<taskId>/worktree-leftovers`, which nothing restores.
 
 Parallel worktree branches live on `ralphctl-wt/<sprintId>/<taskId>` (`gitWorktreeRef`), a top-level
-namespace of their own: git refs are paths, so nesting them under the auto-named sprint branch
+namespace of their own: git refs are paths, so nesting them under the sprint branch older runs auto-named
 `ralphctl/<sprintId>` made `worktree add -b` fail while that branch existed. Refs from older runs
-(`ralphctl/<sprintId>/wt-<taskId>`) are still read, to adopt, rescue or delete. Before a task's worktree
-is created, `settleStaleWorktreeRefs` (`flows/implement/worktree-stale-refs.ts`) clears what an earlier run
-left: a ref whose commits the sprint branch already has is deleted, one holding commits it lacks is moved to
-`ralphctl-rescue/<sprintId>/<taskId>-<timestamp>` (`gitRescueRef`) instead of deleted, with a pointer
-journaled to `progress.md` (`renderRescueBreadcrumb`; recover with `git cherry-pick`). A ref some worktree
-still has checked out is skipped, and a ref whose unlanded commits can't be confirmed or moved fails the
-worktree setup rather than risk the work.
+(`ralphctl/<sprintId>/wt-<taskId>`) are still read, to adopt, rescue or delete. Before a task's worktree is
+created, `settleStaleWorktreeRefs` (`flows/implement/worktree-stale-refs.ts`) clears what an earlier run left: a
+ref whose commits the sprint branch already has is deleted, one holding commits it lacks is moved to
+`ralphctl-rescue/<sprintId>/<taskId>-<timestamp>` (`gitRescueRef`) instead of deleted, with a pointer journaled to
+`progress.md` (`renderRescueBreadcrumb`; recover with `git cherry-pick`). A ref some worktree still has checked out
+is skipped, and a ref whose unlanded commits can't be confirmed or moved fails the worktree setup rather than risk
+the work.
 
 **Legacy `implement` promotion.** Settings files written by ralphctl ≤ 0.7.0 stored `ai.implement`
 as a flat `{ provider, model, effort? }` row. Such files are silently promoted at load time into the
@@ -397,11 +401,12 @@ nested shape, with `generator` and `evaluator` both set to a copy of the legacy 
 nested shape, so the promotion fires at most once per file.
 
 **TUI is the primary surface.** Home is a grouped action menu — NEEDS ATTENTION (only when something needs you),
-SWITCH SPRINT (the five most recent sprints on `1`–`5`, plus `+` Create new sprint), WORK (`n` Start a flow, `r`
-Sprints, `S` Switch sprint, `a` Add ticket, `P` Switch project, `p` Projects), OBSERVE (`x` Active sessions) and SYSTEM
-(`s` Settings, `K` Skills catalog, `!` Doctor, `H` Housekeeping) — under a boxed banner and a header / breadcrumb
-line. Switch sprint and Switch project are full-screen pick views that set the current selection. `esc` goes back
-one view; `h` returns to Home.
+NEXT STEP (the cursor starts there and `↵` does it; Implement is replaced by a line above the menu while another
+ralphctl works the sprint), SWITCH SPRINT (the five most recent sprints on `1`–`5`, plus `+` Create new sprint), WORK
+(`n` Start a flow, `r` Sprints, `S` Switch sprint, `a` Add ticket, `P` Switch project, `p` Projects), OBSERVE (`x`
+Active sessions) and SYSTEM (`s` Settings, `K` Skills catalog, `!` Doctor, `H` Housekeeping) — under the wordmark banner and
+a header / breadcrumb line. Switch sprint and Switch project are full-screen pick views that set the current selection.
+`esc` goes back one view; `h` returns to Home.
 
 **Needs attention.** A run parked on a prompt reads `[WAITING]` in the NEEDS ATTENTION group (`↵` opens it), the
 footer, the flow strip and the Execute header, and fires an OS notification when `settings.ui.notifications` allows.
@@ -483,13 +488,13 @@ truncated record all force a re-run on the next launch, each logged at info nami
 answer — this launch's own setup run, or carried forward from the persisted `SetupRun.tree` when setup
 was resume-skipped — is what a parallel run's own per-worktree check reads (see below); it is never read
 by re-inspecting the main checkout, which sibling folds keep changing mid-wave. Verify runs both
-**pre-task** (before the AI) and **post-task** (after commit) with
-an attribution algorithm (`clean` / `regressed` / `baseline-broken` / `fixed-baseline`) that avoids
-blocking the AI for pre-existing failures. `Repository.verifyTimeout` caps both verify calls as `timeoutMs`
-on the shell runner; absent → `DEFAULT_SHELL_TIMEOUT_MS` (5 min). Scripts are collected during
-`detect-scripts` and persisted on `Repository.{setupScript,verifyScript,verifyTimeout}`. Persisted
-`project.json` files written before v0.7.0 used `checkScript` / `checkTimeout`; the schema accepts those
-legacy keys on read and rewrites the canonical names on the next save (no manual migration step).
+**pre-task** (before the AI) and **post-task** (before the commit) with an attribution algorithm (`clean` /
+`regressed` / `baseline-broken` / `fixed-baseline`, compared gate by gate) that avoids blocking the AI for
+pre-existing failures. `Repository.verifyTimeout` caps both verify calls as `timeoutMs` on the shell runner; absent
+→ `DEFAULT_SHELL_TIMEOUT_MS` (5 min). Scripts are collected during `detect-scripts` and persisted on
+`Repository.{setupScript,verifyScript,verifyTimeout}`. Persisted `project.json` files written before v0.7.0 used
+`checkScript` / `checkTimeout`; the schema accepts those legacy keys on read and rewrites the canonical names on
+the next save (no manual migration step).
 
 **Per-worktree setup check (parallel).** Each parallel task's isolated worktree re-runs the repo's
 `setupScript` from a fresh checkout (a worktree starts with none of the main repo's build state) and is
@@ -511,7 +516,8 @@ setup was resume-skipped.
 **Structured verify gates.** `Repository.verifyGates` (`VerifyGate[]` — `{ pathPrefix, command, timeoutMs? }`)
 wins over `verifyScript` when present and non-empty. Pre-task verify runs ALL gates (full attribution
 baseline). Post-task verify runs only gates whose `pathPrefix` matches the attempt's diff footprint
-(`git diff --name-only HEAD` + untracked), fail-fast — so a monorepo task touching one module does not pay
+(`git diff --name-only HEAD` + untracked). It runs past a gate that was already red and stops at the first gate
+that rejects the work — so a monorepo task touching one module does not pay
 every other module's gate. A footprint probe failure or an empty footprint falls back to running all gates
 (never a silent skip). The legacy single `verifyScript` normalises to one `pathPrefix: ''` catch-all gate.
 `detect-scripts` emits a `VerifyGatesSignal` alongside the legacy `VerifyScriptSignal` for monorepo repos.
@@ -523,25 +529,40 @@ See `PERFORMANCE.md § Verify-gate cost and scoping` for the full picture.
 and the head and tail of its log are injected into the next attempt's generator prompt via the `RETRY_FEEDBACK_SECTION`
 placeholder (the quarantine leaf stashes the rejected diff so the retry starts from the last clean commit).
 Budget exhaustion still transitions to `blocked` and the commit guard independently keys on the block
-reason, so red work never lands regardless of budget.
+reason, so red work never lands regardless of budget. No retry is granted when the turn already blocked itself
+(for example with a question): that block reason stays.
+
+**Refused commit.** A commit hook that refuses the work fails the attempt the same way: the diff is set aside (and
+restored for the retry when the attempt was continuing from restored work), the retry's `<retry_feedback>` quotes the
+hook output, and on the last attempt only that task blocks (`blockCause` `commit-rejected`, diff kept in the stash).
+`--no-verify` is never used. Hook timeouts, aborts and git or storage errors still halt the run.
 
 **Confirm re-run on a red post-verify gate.** A post-task gate that exits non-zero on its own is re-run ONCE
 on the same tree (`confirmFailedGateOnce` on `runVerifyGatesUseCase`, `business/task/run-verify-script.ts`).
 A green re-run is a flake: the row is `success`, `VerifyRun.flakyFailure` (`{ command, exitCode }`, first
 such gate) is stamped, attribution is `clean`, a warn names the gate, and the carried
 `priorPostVerifyOutcome.coveredAllGates` is forced `false` so the next task's pre-verify re-measures the
-baseline instead of trusting a flaky green. A red that reproduces keeps the FIRST run's exit code and stays
-`failed`, so `regressed` now means failing twice on the same tree and the retry / block policy above is
-unchanged. Never re-run: a timeout or output-cap kill (`ShellScriptResult.timedOut`, `integration/io/shell-script-runner.ts`),
-a spawn error or null exit (a hang or a missing shell is not a flake signal), a red run that changed the tree
-(`ConfirmFailedGate.treeFingerprint`, wired to `computeWorkProductFingerprint` before and after the run — an
-auto-fixer or codegen gate would otherwise pass its re-run on a rewritten tree; an unavailable fingerprint
-counts as changed), and a post-verify whose pre was already `failed` (that red never blocks, so a re-run is
-pure cost). Pre-verify never confirms — its baseline is
-evidence, not a verdict. Best-of-N candidate verification confirms too. The log carries both runs, the second
-behind a `── <command> (confirm re-run) ──` separator, and the progress journal's verify bullet gets a
-`flaky:` suffix, so the reclassification is never silent.
+baseline instead of trusting a flaky green. The carry also needs HEAD to be the commit it verified (`verifiedHead`,
+stamped by commit-task), so a green tree that was set aside never counts. A red that reproduces keeps the FIRST run's
+exit code and stays `failed`, so `regressed` now means failing twice on the same tree and the retry / block policy above
+is unchanged. Never re-run: a timeout or output-cap kill (`ShellScriptResult.timedOut`,
+`integration/io/shell-script-runner.ts`), a spawn error or null exit (a hang or a missing shell is not a flake signal),
+a red run that changed the tree (`ConfirmFailedGate.treeFingerprint`, wired to `computeWorkProductFingerprint` before
+and after the run — an auto-fixer or codegen gate would otherwise pass its re-run on a rewritten tree; an unavailable
+fingerprint counts as changed), and a gate whose own pre was already `failed` (that red never blocks, so a re-run is
+pure cost). Pre-verify never confirms — its baseline is evidence, not a verdict. Best-of-N candidate verification
+confirms too. The log carries both runs, the second behind a `── <command> (confirm re-run) ──` separator, and the
+progress journal's verify bullet gets a `flaky:` suffix, so the reclassification is never silent.
 
-**Branch management.** `resolveBranchLeaf` prompts on first run; persists on `SprintExecution.branch`;
-per-task preflight verifies the right branch. `ralphctl create-pr [--sprint <id>]` opens PR / MR via `gh` /
-`glab` and persists `SprintExecution.pullRequestUrl`. `--sprint` defaults to the pinned current sprint (same as `sprint show` / `sprint progress`).
+**Branch management.** On first run `resolveBranchLeaf` asks where the work should go: a new
+`ralphctl/<sprint-slug>-<short id>` branch (preselected), the current branch, or a typed name. The answer persists on
+`SprintExecution.branch` (`''` means stay, and pins nothing); per-task preflight verifies the right branch. For a stayed
+sprint `create-pr` opens from the checked-out branch. Before any push it asks `origin` for its default branch and
+refuses every base branch (the requested base, `main`, `master`, the remote default), whether it was stored or is just
+checked out, as well as a detached HEAD. If origin can't be asked, nothing is pushed. TUI and CLI both open against the
+remote's default branch; the CLI's `--base` overrides it. The TUI uses the repository the sprint's tasks are in and asks
+which one when there are several. The CLI uses `--cwd` (default: the current folder) and, unless the sprint's own branch
+is checked out there, refuses a repository none of the tasks are in and names the right path.
+`ralphctl create-pr [--sprint <id>] [--cwd <path>] [--base <branch>]` opens PR / MR via `gh` / `glab` and persists
+`SprintExecution.pullRequestUrl`. `--sprint` defaults to the pinned current sprint (same as `sprint show` /
+`sprint progress`).

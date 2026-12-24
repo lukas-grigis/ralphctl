@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendAttemptVerifyRun } from '@src/domain/entity/task-attempts.ts';
 import { Result } from '@src/domain/result.ts';
 import { AbortError } from '@src/domain/value/error/abort-error.ts';
 import type { DomainError } from '@src/domain/value/error/domain-error.ts';
@@ -542,6 +543,43 @@ describe('best-of-N candidate loop + selection cascade', () => {
     expect(looped.value.ctx.bestOfNCandidates?.map((c) => c.attribution)).toEqual(['clean', 'regressed']);
     // Each candidate's red was confirmed once on its own tree.
     expect(calls).toEqual(['diff-flaky', 'diff-flaky', 'diff-bad', 'diff-bad']);
+  });
+
+  it('regressed-filter: a candidate that breaks a green gate is discarded although another gate was already red', async () => {
+    const gitState = freshGitState();
+    const provider = createFakeGeneratorProvider(gitState, { 1: { diff: 'diff-good' }, 2: { diff: 'diff-bad' } });
+    const shell: ShellScriptRunner = {
+      async run(_cwd, command) {
+        const passed = command === 'gate-b' && gitState.currentDiff !== 'diff-bad';
+        return Result.ok({ passed, exitCode: passed ? 0 : 1, output: command, durationMs: 0 });
+      },
+    };
+    const gates = [
+      { pathPrefix: '', command: 'gate-a' },
+      { pathPrefix: '', command: 'gate-b' },
+    ];
+    const deps = buildDeps(createFakeGitRunner(gitState), provider, provider, shell);
+    const withPre = appendAttemptVerifyRun(buildTask(2), {
+      phase: 'pre',
+      ranAt: TS,
+      command: 'gate-a',
+      exitCode: 1,
+      durationMs: 0,
+      outcome: 'failed',
+      gates: [
+        { pathPrefix: '', command: 'gate-a', outcome: 'failed' },
+        { pathPrefix: '', command: 'gate-b', outcome: 'success' },
+      ],
+    });
+    if (!withPre.ok) throw withPre.error;
+    const task = withPre.value;
+
+    const looped = await bestOfNCandidateLoopLeaf(deps, { ...buildOpts(), verifyGates: gates }, task.id).execute({
+      ...buildCtx(task),
+      lastPreVerifyOutcome: 'failed',
+    });
+    if (!looped.ok) throw looped.error.error;
+    expect(looped.value.ctx.bestOfNCandidates?.map((c) => c.attribution)).toEqual(['baseline-broken', 'regressed']);
   });
 
   it('confirm-on-red: a candidate whose red verify run rewrote the tree is NOT re-run — it stays regressed', async () => {

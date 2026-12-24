@@ -18,12 +18,21 @@
  *
  * Navigation is implemented via `useListWindow` over the *enabled* item subset. Section headers
  * are render-only rows excluded from the cursorable set, mirroring the pick-sprint group approach.
+ *
+ * Inside a page `ScrollRegion` the focused row is the scroll anchor, so the page follows the cursor
+ * and prints how many rows are cut off.
  */
 
 import React, { useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
+import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { useListWindow, OverflowRow } from '@src/application/ui/tui/components/windowed-list.tsx';
+import {
+  type ScrollAnchorEdge,
+  useScrollAnchor,
+  useScrollRow,
+} from '@src/application/ui/tui/components/scroll-region.tsx';
 import { listKeys } from '@src/application/ui/tui/runtime/keyboard-map.ts';
 
 export interface MenuItem {
@@ -59,6 +68,8 @@ export interface ActionMenuProps {
    * terminals.
    */
   readonly visibleRows?: number;
+  /** Section drawn as a highlighted card titled with its name: the group the view wants noticed first. */
+  readonly framedSection?: string | undefined;
 }
 
 const isEnabled = (item: MenuItem): boolean => item.disabledReason === undefined;
@@ -157,12 +168,12 @@ const buildRenderRows = (
 
 const SectionHeader = ({
   section,
-  renderIdx,
+  isFirst,
 }: {
   readonly section: string | undefined;
-  readonly renderIdx: number;
+  readonly isFirst: boolean;
 }): React.JSX.Element => (
-  <Box paddingX={spacing.indent} marginTop={renderIdx === 0 ? 0 : 1}>
+  <Box paddingX={spacing.indent} marginTop={isFirst ? 0 : 1}>
     <Text color={inkColors.muted} bold>
       {(section ?? '').toUpperCase()}
     </Text>
@@ -247,16 +258,19 @@ const RowDisabledReason = ({
 interface ActionMenuRowProps {
   readonly item: MenuItem;
   readonly focused: boolean;
+  readonly edge: ScrollAnchorEdge | undefined;
   readonly showHeader: boolean;
-  readonly renderIdx: number;
+  readonly isFirst: boolean;
 }
 
-const ActionMenuRow = ({ item: it, focused, showHeader, renderIdx }: ActionMenuRowProps): React.JSX.Element => {
+const ActionMenuRow = ({ item: it, focused, edge, showHeader, isFirst }: ActionMenuRowProps): React.JSX.Element => {
   const enabled = isEnabled(it);
+  const anchorRef = useScrollAnchor(focused, edge);
+  const rowRef = useScrollRow();
   return (
-    <Box flexDirection="column">
-      {showHeader && <SectionHeader section={it.section} renderIdx={renderIdx} />}
-      <Box flexDirection="column" paddingX={spacing.indent}>
+    <Box ref={anchorRef} flexDirection="column">
+      {showHeader && <SectionHeader section={it.section} isFirst={isFirst} />}
+      <Box ref={rowRef} flexDirection="column" paddingX={spacing.indent}>
         <Box>
           <Text color={focused ? inkColors.primary : inkColors.muted} bold={focused}>
             {focused ? glyphs.actionCursor : ' '}{' '}
@@ -274,11 +288,17 @@ const ActionMenuRow = ({ item: it, focused, showHeader, renderIdx }: ActionMenuR
   );
 };
 
+const edgeOf = (enabledItems: readonly MenuItem[], id: string): ScrollAnchorEdge | undefined => {
+  if (enabledItems[0]?.id === id) return 'first';
+  return enabledItems.at(-1)?.id === id ? 'last' : undefined;
+};
+
 export const ActionMenu = ({
   items,
   initialIndex = 0,
   active = true,
   visibleRows,
+  framedSection,
 }: ActionMenuProps): React.JSX.Element => {
   // Derive the cursorable subset. Only ENABLED items enter the windowed list; disabled and
   // section-header rows are render-only.
@@ -333,13 +353,34 @@ export const ActionMenu = ({
   const aboveCount = window.start;
   const belowCount = enabledItems.length - window.end;
   const renderRows = buildRenderRows(items, windowedEnabled, cursorId);
+  const isFramed = (row: RenderRow): boolean => framedSection !== undefined && row.item.section === framedSection;
+  const framedRows = renderRows.filter(isFramed);
+  const frameAt = framedRows.length > 0 ? renderRows.findIndex(isFramed) : renderRows.length;
+  const rowsBefore = renderRows.slice(0, frameAt);
+  const rowsAfter = renderRows.slice(frameAt + framedRows.length);
+  const renderRow = ({ item: it, focused, showHeader }: RenderRow): React.JSX.Element => (
+    <ActionMenuRow
+      key={it.id}
+      item={it}
+      focused={focused}
+      edge={edgeOf(enabledItems, it.id)}
+      showHeader={showHeader}
+      isFirst={it.id === renderRows[0]?.item.id}
+    />
+  );
 
   return (
     <Box flexDirection="column">
       <OverflowRow direction="above" count={aboveCount} />
-      {renderRows.map(({ item: it, focused, showHeader }, renderIdx) => (
-        <ActionMenuRow key={it.id} item={it} focused={focused} showHeader={showHeader} renderIdx={renderIdx} />
-      ))}
+      {rowsBefore.map(renderRow)}
+      {framedRows.length > 0 && (
+        <Box flexDirection="column" marginTop={rowsBefore.length === 0 ? 0 : spacing.section}>
+          <Card title={(framedSection ?? '').toUpperCase()} tone="primary">
+            {framedRows.map((row) => renderRow({ ...row, showHeader: false }))}
+          </Card>
+        </Box>
+      )}
+      {rowsAfter.map(renderRow)}
       <OverflowRow direction="below" count={belowCount} />
     </Box>
   );

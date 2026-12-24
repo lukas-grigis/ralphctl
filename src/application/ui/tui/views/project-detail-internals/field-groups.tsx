@@ -8,7 +8,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { FieldList } from '@src/application/ui/tui/components/field-list.tsx';
-import { FeedbackLine } from '@src/application/ui/tui/components/feedback-line.tsx';
+import { useScrollAnchor } from '@src/application/ui/tui/components/scroll-region.tsx';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import type { Project } from '@src/domain/entity/project.ts';
 import type { Repository } from '@src/domain/entity/repository.ts';
@@ -39,8 +39,10 @@ export const RepoCard = ({ repo, focused }: RepoCardProps): React.JSX.Element =>
   const nameFocused = repoFocused && focused.field === 'name';
   const setupFocused = repoFocused && focused.field === 'setupScript';
   const verifyFocused = repoFocused && focused.field === 'verifyScript';
+  const anchorRef = useScrollAnchor(repoFocused);
   return (
     <Box
+      ref={anchorRef}
       flexDirection="column"
       borderStyle="round"
       borderColor={inkColors.rule}
@@ -65,36 +67,37 @@ export const RepoCard = ({ repo, focused }: RepoCardProps): React.JSX.Element =>
 export interface BodyProps {
   readonly project: Project;
   readonly focused: Field | undefined;
-  readonly feedback: string | undefined;
 }
 
-export const Body = ({ project, focused, feedback }: BodyProps): React.JSX.Element => {
+export const Body = ({ project, focused }: BodyProps): React.JSX.Element => {
   const projectNameFocused = focused?.kind === 'project';
+  const anchorRef = useScrollAnchor(projectNameFocused, 'first');
   return (
     <Box flexDirection="column">
-      <Card title="Project" tone="primary">
-        <FieldList
-          fields={[
-            {
-              label: 'Name',
-              value: focusable(projectNameFocused, <Text bold>{project.displayName}</Text>),
-            },
-            { label: 'Slug', value: project.slug },
-            { label: 'Id', value: <Text dimColor>{project.id}</Text> },
-            ...(project.description !== undefined ? [{ label: 'Description', value: project.description }] : []),
-            { label: 'Repositories', value: String(project.repositories.length) },
-          ]}
-        />
-      </Card>
+      <Box ref={anchorRef} flexDirection="column">
+        <Card title="Project" tone="primary">
+          <FieldList
+            fields={[
+              {
+                label: 'Name',
+                value: focusable(projectNameFocused, <Text bold>{project.displayName}</Text>),
+              },
+              { label: 'Slug', value: project.slug },
+              { label: 'Id', value: <Text dimColor>{project.id}</Text> },
+              ...(project.description !== undefined ? [{ label: 'Description', value: project.description }] : []),
+              { label: 'Repositories', value: String(project.repositories.length) },
+            ]}
+          />
+        </Card>
+      </Box>
       <Box marginTop={spacing.section} flexDirection="column">
         <Text bold>{glyphs.badge} Repositories</Text>
         {project.repositories.map((repo) => (
           <RepoCard key={repo.id} repo={repo} focused={focused} />
         ))}
         {/* Key affordances are published through the router's hint strip (`useViewHints`), the
-            single source of truth that gates the repo-only `d`/`c`/`S` chords on the focused row.
+            single source of truth that gates the repo-only `d`/`c`/`t` chords on the focused row.
             An inline duplicate would re-advertise them ungated and contradict the gate. */}
-        <FeedbackLine text={feedback} />
       </Box>
     </Box>
   );

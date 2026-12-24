@@ -137,10 +137,14 @@ interface GitRunnerCounter {
   readonly callCount: () => number;
 }
 
-const cleanGitRunner = (): GitRunnerCounter => {
+/** The commit a carried green proved, and what {@link cleanGitRunner} reports as HEAD. Not a tree probe, so not counted. */
+const VERIFIED_HEAD = 'c'.repeat(40);
+
+const cleanGitRunner = (head = VERIFIED_HEAD): GitRunnerCounter => {
   let calls = 0;
   const runner: GitRunner = {
-    async run() {
+    async run(_cwd, args) {
+      if (args[0] === 'rev-parse') return Result.ok({ stdout: `${head}\n`, stderr: '', exitCode: 0 });
       calls += 1;
       return Result.ok({ stdout: '', stderr: '', exitCode: 0 });
     },
@@ -605,7 +609,7 @@ describe('preTaskVerifyLeaf — carry-baseline short-circuit', () => {
       currentTaskId: task.id,
       tasks: [task],
       execution,
-      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
+      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true, verifiedHead: VERIFIED_HEAD },
     };
     const repo = fakeTaskRepo();
     const execRepo = fakeExecRepo();
@@ -702,6 +706,48 @@ describe('preTaskVerifyLeaf — carry-baseline short-circuit', () => {
     expect(bus.events.some((e) => e.type === 'log' && e.message.includes('short-circuited'))).toBe(false);
   });
 
+  it.each([
+    ['was set aside instead of committed', undefined, VERIFIED_HEAD],
+    ['is no longer HEAD', VERIFIED_HEAD, 'e'.repeat(40)],
+  ])('carried success whose verified tree %s → runs the real script', async (_why, verifiedHead, head) => {
+    const shell = countingShellRunner({ passed: true, exitCode: 0, output: 'OK' });
+    const task = makeInProgressTaskWithRunningAttempt();
+    const leaf = preTaskVerifyLeaf(
+      {
+        shellScriptRunner: shell.runner,
+        taskRepo: fakeTaskRepo(),
+        sprintExecutionRepo: fakeExecRepo(),
+        interactive: neverPrompt,
+        gitRunner: cleanGitRunner(head).runner,
+        clock: () => FIXED_NOW,
+        eventBus: createCapturingBus().bus,
+        logger: noopLogger,
+        environment: TTY_ENV,
+      },
+      // Setup's own green must not stand in for the carry either: the tree has moved on since.
+      { cwd: CWD, verifyScript: 'pnpm test', skipPreVerifyOnFreshSetup: true },
+      task.id
+    );
+
+    const out = await leaf.execute({
+      sprintId: SPRINT_ID,
+      currentTask: task,
+      currentTaskId: task.id,
+      tasks: [task],
+      execution: createSprintExecution({ sprintId: SPRINT_ID }),
+      setupVerifiedRepoIdsThisRun: [task.repositoryId],
+      priorPostVerifyOutcome: {
+        cwd: CWD,
+        outcome: 'success',
+        coveredAllGates: true,
+        ...(verifiedHead !== undefined ? { verifiedHead } : {}),
+      },
+    });
+
+    expect(out.ok).toBe(true);
+    expect(shell.callCount()).toBe(1);
+  });
+
   it('carried success from a pre-flag ctx (coveredAllGates absent) → falls through rather than assuming coverage', async () => {
     // Resume safety: a ctx written before the coverage flag existed carries no evidence of WHICH
     // gates ran, so it demotes to running the real gate instead of silently keeping the old
@@ -751,7 +797,7 @@ describe('preTaskVerifyLeaf — carry-baseline short-circuit', () => {
       currentTaskId: task.id,
       tasks: [task],
       execution,
-      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
+      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true, verifiedHead: VERIFIED_HEAD },
     };
     const repo = fakeTaskRepo();
     const execRepo = fakeExecRepo();
@@ -979,7 +1025,7 @@ describe('preTaskVerifyLeaf — carry-baseline short-circuit', () => {
       currentTaskId: task.id,
       tasks: [task],
       execution,
-      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
+      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true, verifiedHead: VERIFIED_HEAD },
     };
     const repo = fakeTaskRepo();
     const execRepo = fakeExecRepo();
@@ -1026,7 +1072,7 @@ describe("preTaskVerifyLeaf — synthetic green clears the 'proceed' amnesty", (
       currentTaskId: task.id,
       tasks: [task],
       execution,
-      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
+      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true, verifiedHead: VERIFIED_HEAD },
     };
     const execRepo = fakeExecRepo();
     const bus = createCapturingBus();
@@ -1285,7 +1331,7 @@ describe('preTaskVerifyLeaf — fresh-setup short-circuit (T13)', () => {
     const task = makeInProgressTaskWithRunningAttempt();
     const ctx: ImplementCtx = {
       ...ctxFor(task, [FIXED_REPOSITORY_ID]),
-      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true },
+      priorPostVerifyOutcome: { cwd: CWD, outcome: 'success', coveredAllGates: true, verifiedHead: VERIFIED_HEAD },
     };
     const leaf = buildLeaf({
       shell,

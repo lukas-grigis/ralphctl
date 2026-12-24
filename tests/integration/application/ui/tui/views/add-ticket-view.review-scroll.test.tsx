@@ -64,7 +64,7 @@ const makeDepsWithFetchedDescription = (description: string): { deps: AppDeps; s
 };
 
 /**
- * Walk the wizard via the URL-prefill path (link → fetch → title prefilled → description
+ * Walk the wizard via the issue-link path (link → fetch → title prefilled → description
  * prefilled → confirm). Returns once the Review step is on screen. The harness's auto-cleanup
  * unmounts on test end so callers do not need to dispose explicitly.
  */
@@ -77,7 +77,7 @@ const walkToReview = async (
     initial: { id: 'add-ticket', props: { sprintId } },
   });
 
-  await waitFor(() => expect(result.lastFrame()).toContain('Issue link'));
+  await waitFor(() => expect(result.lastFrame()).toContain('or paste an issue link'));
   result.stdin.write('https://github.com/acme/repo/issues/42');
   await waitFor(() => expect(result.lastFrame()).toContain('issues/42'));
   result.stdin.write(ENTER);
@@ -108,7 +108,7 @@ describe('AddTicketView — Review step scrollable description', () => {
     const initial = result.lastFrame() ?? '';
     expect(initial).toContain('FIRST-LINE-SENTINEL');
     expect(initial).not.toContain('LAST-LINE-SENTINEL');
-    expect(initial).toMatch(/lines 1[–-]\d+ of 20/);
+    expect(initial).toMatch(/lines 1[–-]\d+ of 20 · ↑\/↓ scroll/);
 
     // ↓ shifts the window by one line — FIRST-LINE leaves; the indicator advances to start at 2.
     result.stdin.write(DOWN);
@@ -132,14 +132,8 @@ describe('AddTicketView — Review step scrollable description', () => {
     // single-`<Text>` value. Both lines visible end-to-end.
     expect(frame).toContain('A short two-line description.');
     expect(frame).toContain('Nothing more to scroll.');
-    // Footer ↑/↓ scroll hint is suppressed on this view because arrows are inert here. The
-    // footer hint row is the last line that ends with `quit`.
-    const footerLine =
-      frame
-        .split('\n')
-        .reverse()
-        .find((l) => l.includes('quit')) ?? '';
-    expect(footerLine).not.toContain('↑/↓');
+    // Arrows do nothing here, so nothing on the screen offers them.
+    expect(frame).not.toContain('↑/↓');
   });
 
   it('PgDn then PgUp: window shifts by a page then returns', async () => {
@@ -231,30 +225,23 @@ describe('AddTicketView — Review step scrollable description', () => {
   });
 
   it('wide terminal with the full-size header: body stays a bounded scroll area so the Link row and confirm pills are never pushed off-screen', async () => {
-    const description = buildDescription(20);
+    const description = buildDescription(50);
     const { deps, sprint } = makeDepsWithFetchedDescription(description);
     const result = await walkToReview(deps, sprint.id);
 
-    // ink-testing-library reports a 100-column terminal — at/above the Banner's full-wordmark
-    // width threshold, so this view already renders the tall full-size header. Capture the body
-    // window at the default 24 rows, then grow the terminal to 40 rows. A reserve that ignored
-    // the full banner would leave room for all 20 lines on a 40-row terminal — expanding the
-    // body and shoving the Link row + confirm pills past the bottom in a real terminal. The
-    // robust layout reserves the taller full banner, so the body stays a bounded scroll window.
-    const preEnd = Number(/lines 1[–-](\d+) of 20/.exec(result.lastFrame() ?? '')?.[1] ?? '0');
+    // 100 columns by 60 rows is where the boxed banner shows. Reserving only the strip's rows there would
+    // leave room for 46 lines and push the Link row and confirm pills off a real terminal.
+    const preEnd = Number(/lines 1[–-](\d+) of 50/.exec(result.lastFrame() ?? '')?.[1] ?? '0');
     const stdout = result.stdout as unknown as { rows?: number; emit(event: string): boolean };
-    stdout.rows = 40;
+    stdout.rows = 60;
     stdout.emit('resize');
 
-    // Growing the terminal grows the window — but it stays a bounded window (the indicator is
-    // still present, i.e. fewer than all 20 lines are visible). A banner-blind reserve would fit
-    // every line on 40 rows and drop the indicator entirely, so this is the regression guard.
     await waitFor(() => {
-      const m = /lines 1[–-](\d+) of 20/.exec(result.lastFrame() ?? '');
+      const m = /lines 1[–-](\d+) of 50/.exec(result.lastFrame() ?? '');
       expect(m).not.toBeNull();
       const end = Number(m?.[1] ?? '0');
       expect(end).toBeGreaterThan(preEnd);
-      expect(end).toBeLessThan(20);
+      expect(end).toBeLessThan(40);
     });
 
     const top = result.lastFrame() ?? '';
@@ -264,7 +251,7 @@ describe('AddTicketView — Review step scrollable description', () => {
 
     // Scroll to the bottom of the body — the Link row and confirm pills remain on screen at this
     // scroll position too.
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 4; i++) {
       result.stdin.write(PAGE_DOWN);
       await tick(20);
     }

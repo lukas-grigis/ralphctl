@@ -1,5 +1,5 @@
 /**
- * Sprints-list bulk `u` with rejected diffs in git stash: one multi-choice over the tasks that have a stash,
+ * Sprints-list bulk `u` with earlier work in git stash: one multi-choice over the tasks that have a stash,
  * the recommended-continue rows pre-ticked, one decision applied per task, and a mixed toast. Esc unblocks nothing.
  */
 
@@ -72,16 +72,16 @@ const setup = () => {
 const openQuestion = async (result: ReturnType<typeof setup>['result']): Promise<void> => {
   await waitForViewReady(result, (f) => f.includes('unblock'));
   result.stdin.write('u');
-  await waitForPredicate(() => (result.lastFrame() ?? '').includes('left a rejected diff in git stash'));
+  await waitForPredicate(() => (result.lastFrame() ?? '').includes('left earlier work in git stash'));
 };
 
-describe('SprintsView — bulk u with rejected diffs in git stash', () => {
+describe('SprintsView — bulk u with earlier work in git stash', () => {
   it('asks one multi-choice with the recommended-continue row ticked', async () => {
     const { result, updated } = setup();
     await openQuestion(result);
 
     const frame = result.lastFrame() ?? '';
-    expect(frame).toContain('Unblock 2 stuck tasks — 2 left a rejected diff in git stash.');
+    expect(frame).toContain('Unblock 2 stuck tasks — 2 left earlier work in git stash.');
     expect(frame).toMatch(/\[✓\]\s*Add retry — 1 file \+5 -1 · stopped for a missing answer/);
     expect(frame).toMatch(/\[ \]\s*Parse headers — 1 file \+2 -0 · Parse headers stopped/);
     for (const line of frame.split('\n')) expect(line.length).toBeLessThanOrEqual(100);
@@ -96,7 +96,7 @@ describe('SprintsView — bulk u with rejected diffs in git stash', () => {
     await waitFor(() => {
       const frame = flat(result.lastFrame() ?? '');
       expect(frame).toContain('unblocked 2 tasks');
-      expect(frame).toContain('1 continues from its rejected diff, 1 starts fresh (diff kept in git stash)');
+      expect(frame).toContain('1 continues from its earlier work, 1 starts fresh (diff kept in git stash)');
     });
 
     const byId = new Map(updated.map((t) => [String(t.id), t]));

@@ -485,6 +485,7 @@ describe('createReviewFlow', () => {
       'review-round',
       'load-tasks',
       'confirm-blocked-tasks',
+      'offer-distill',
       'distill-learnings',
       'transition-sprint-to-done',
     ]);

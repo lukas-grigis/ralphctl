@@ -96,6 +96,12 @@ export interface EvaluatePromptParams {
    */
   readonly reproductionSection?: string;
   /**
+   * Bullet list of the commits earlier attempts at this task already made, inside an
+   * `<earlier_commits>` block. The uncommitted diff leaves them out, so the reviewer reads them too.
+   * Empty when there are none.
+   */
+  readonly earlierCommitsSection?: string;
+  /**
    * "## Prior criteria verdicts" block — the durable per-criterion k-of-N checklist carried across
    * rounds (`Task.criteriaVerdicts`), rendered by `composeCriteriaHistory`. Surfaced so the reviewer
    * knows the checklist is multi-round rather than a fresh binary; the surrounding template prose
@@ -192,6 +198,11 @@ export const evaluatePromptDef: PromptDefinition<EvaluatePromptParams> = {
         'Same-round generator observations (environment notes, learnings) framed as unverified context inside a <generator_hints> block — empty when no hints were collected.',
       untrusted: { source: 'the generator agent' },
     },
+    earlierCommitsSection: {
+      placeholder: 'EARLIER_COMMITS_SECTION',
+      optional: true,
+      description: 'Commits earlier attempts at this task already made, reviewed along with the uncommitted diff.',
+    },
     reproductionSection: {
       placeholder: 'REPRODUCTION_SECTION',
       optional: true,
@@ -260,6 +271,8 @@ export interface BuildEvaluatePromptInput {
    * empty → `{{REPRODUCTION_SECTION}}` collapses (no `<reproduction>` block emitted).
    */
   readonly reproduction?: string;
+  /** Commits earlier attempts at this task already made, oldest first; none collapses the block. */
+  readonly earlierCommits?: readonly string[];
   /**
    * Raw "## Agent Definition" content — the seam a bound agent definition's persona renders
    * into, and (for a provider with no native agent format) the in-session direct-fallback body.
@@ -274,6 +287,9 @@ const renderReproductionSection = (reproduction: string | undefined): string =>
     'Re-run this reproduction command yourself as part of Phase 1 — see the verification-tampering',
     'check there for how an edit to this test is treated.',
   ]);
+
+const renderEarlierCommitsSection = (commits: readonly string[] = []): string =>
+  renderTaggedBlock('earlier_commits', commits.map((sha) => `- \`${sha}\``).join('\n'));
 
 /**
  * Top-level builder — accepts domain types, renders the param strings, calls `buildPrompt`.
@@ -311,6 +327,7 @@ export const buildEvaluatePrompt = async (
     outputContractSection: input.outputContractSection,
     priorProgress: input.priorProgress ?? '',
     generatorHintsSection: renderGeneratorHintsSection(input.generatorHints),
+    earlierCommitsSection: renderEarlierCommitsSection(input.earlierCommits),
     reproductionSection: renderReproductionSection(input.reproduction),
     // Derived from the task itself (the durable per-criterion verdict map is a task field), so no
     // leaf needs to pre-compose or thread it. Empty (no criterion graded yet) → collapses.

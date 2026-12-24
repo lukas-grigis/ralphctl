@@ -1,7 +1,7 @@
 /**
- * Single-line stage tracker — `Refine ▶ Plan ▶ Implement ▶ Review ▶ Done`. The current stage
- * renders in the primary accent; everything else is dimmed. Designed to live above the flow
- * menu so the user has a constant "where am I in the sprint lifecycle?" anchor.
+ * Single-line stage tracker — `Refine → Plan → Implement → Review → Done`. Finished stages carry
+ * the done glyph, the current one the active glyph, the rest the pending glyph. Home, Flows and
+ * sprint detail all print this one line, so the phase names cannot differ between them.
  *
  * Stage resolution from {@link AppStateSnapshot}:
  *
@@ -22,7 +22,7 @@ import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot
 const STAGES = ['Refine', 'Plan', 'Implement', 'Review', 'Done'] as const;
 type Stage = (typeof STAGES)[number];
 
-export const resolveSprintStage = (snapshot: AppStateSnapshot): Stage | undefined => {
+const resolveSprintStage = (snapshot: AppStateSnapshot): Stage | undefined => {
   const sprint = snapshot.sprint;
   if (sprint === undefined) return undefined;
   switch (sprint.status) {
@@ -38,31 +38,38 @@ export const resolveSprintStage = (snapshot: AppStateSnapshot): Stage | undefine
   }
 };
 
-export interface SprintPipelineProps {
-  readonly snapshot: AppStateSnapshot;
-}
+const PRESENTATION = {
+  past: { glyph: glyphs.phaseDone, color: inkColors.success },
+  current: { glyph: glyphs.phaseActive, color: inkColors.highlight },
+  ahead: { glyph: glyphs.phasePending, color: inkColors.muted },
+} as const;
 
-export const SprintPipeline = ({ snapshot }: SprintPipelineProps): React.JSX.Element | null => {
-  const stage = resolveSprintStage(snapshot);
-  if (stage === undefined) return null;
+const StageLine = ({ stage }: { readonly stage: Stage }): React.JSX.Element => {
+  const at = STAGES.indexOf(stage);
   return (
     <Box paddingX={spacing.indent}>
       <Text>
-        {STAGES.map((s, i) => {
-          const isCurrent = s === stage;
-          const isPast = STAGES.indexOf(s) < STAGES.indexOf(stage);
-          const color = isCurrent ? inkColors.primary : isPast ? inkColors.success : inkColors.muted;
+        {STAGES.map((name, i) => {
+          const { glyph, color } = PRESENTATION[i === at ? 'current' : i < at ? 'past' : 'ahead'];
           return (
-            <React.Fragment key={s}>
-              <Text color={color} bold={isCurrent}>
-                {isCurrent ? `${glyphs.phaseActive} ` : isPast ? `${glyphs.phaseDone} ` : `${glyphs.phasePending} `}
-                {s}
+            <React.Fragment key={name}>
+              {i > 0 && <Text dimColor> {glyphs.arrowRight} </Text>}
+              <Text color={color} bold={i === at}>
+                {glyph} {name}
               </Text>
-              {i < STAGES.length - 1 ? <Text color={inkColors.muted}>{`  ${glyphs.arrowRight}  `}</Text> : null}
             </React.Fragment>
           );
         })}
       </Text>
     </Box>
   );
+};
+
+export interface SprintPipelineProps {
+  readonly snapshot: AppStateSnapshot;
+}
+
+export const SprintPipeline = ({ snapshot }: SprintPipelineProps): React.JSX.Element | null => {
+  const stage = resolveSprintStage(snapshot);
+  return stage === undefined ? null : <StageLine stage={stage} />;
 };

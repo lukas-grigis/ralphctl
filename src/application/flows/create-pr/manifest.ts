@@ -4,7 +4,7 @@ export const createPrManifest: FlowManifest = {
   id: 'create-pr',
   title: 'Create pull request',
   description: 'Open a PR / MR for the sprint branch via gh or glab.',
-  // Needs a project (cwd is derived from the first repo's path) and a sprint that's reached
+  // Needs a project (cwd is the repository its tasks are in) and a sprint that's reached
   // review or done — earlier states have no implementable work to PR.
   triggers: {
     requiresProject: true,

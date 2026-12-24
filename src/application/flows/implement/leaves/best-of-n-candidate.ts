@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { Result } from '@src/domain/result.ts';
-import type { VerifyRunOutcome } from '@src/domain/entity/attempt.ts';
 import type { InProgressTask } from '@src/domain/entity/task.ts';
 import { latestCritique } from '@src/domain/entity/task-attempts.ts';
 import type { TaskId } from '@src/domain/value/id/task-id.ts';
@@ -25,7 +24,17 @@ import { validateSignalsFile } from '@src/integration/ai/contract/_engine/valida
 import { createFsLogTailReader } from '@src/integration/io/read-log-tail.ts';
 import { generatorOutputContract } from '@src/application/flows/implement/leaves/generator.contract.ts';
 import { renderPriorAttemptsSection } from '@src/business/task/attempt-summary.ts';
-import { renderReproductionBody } from '@src/application/flows/implement/leaves/reproduce.ts';
+import {
+  captureDiffMeta,
+  type HeldReproduction,
+  holdReproduction,
+  putReproductionBack,
+  stashCandidateDiff,
+} from '@src/application/flows/implement/leaves/best-of-n-candidate-tree.ts';
+import {
+  type ReproductionArtifact,
+  renderReproductionBody,
+} from '@src/application/flows/implement/leaves/reproduce.ts';
 import { composeVerifyBlocks, isPlateauBreakAttempt } from '@src/application/flows/implement/leaves/generator.ts';
 import { composeGeneratorFeedForward } from '@src/application/flows/implement/leaves/_shared/compose-generator-feed-forward.ts';
 import {
@@ -33,11 +42,14 @@ import {
   resolveProjectToolingCarry,
 } from '@src/application/flows/implement/leaves/_shared/run-role-turn.ts';
 import { runPathsFor } from '@src/application/flows/_shared/allocate-run-dir.ts';
-import { attributeVerify, runVerifyGatesUseCase } from '@src/business/task/run-verify-script.ts';
+import {
+  attributeVerifyRun,
+  runVerifyGatesUseCase,
+  type VerifyBaseline,
+} from '@src/business/task/run-verify-script.ts';
+import { preVerifyBaseline } from '@src/application/flows/implement/leaves/_shared/verify-run-summary.ts';
 import { normalizeVerifyGates } from '@src/domain/entity/repository.ts';
 import { runVerifyShell } from '@src/application/flows/implement/leaves/pre-task-verify.ts';
-import { gitDiffFootprint } from '@src/integration/io/git-operations.ts';
-import { gitStashPush } from '@src/integration/io/git-stash.ts';
 import { computeWorkProductFingerprint } from '@src/application/flows/implement/leaves/work-product-fingerprint.ts';
 import { writeTextAtomic } from '@src/integration/io/fs.ts';
 import {
@@ -68,9 +80,9 @@ interface CandidateLeafInput {
   readonly sprintId: SprintId;
   readonly workspaceRoot: AbsolutePath;
   readonly index: number;
-  readonly preOutcome?: VerifyRunOutcome;
+  readonly baseline?: VerifyBaseline;
   readonly priorAttempts: string;
-  readonly reproduction?: string;
+  readonly reproduction?: ReproductionArtifact;
   /**
    * The following five fields mirror the feed-forward context `generator.ts`'s `buildGeneratorPrompt`
    * composes for a normal turn (`priorCritique`, `plateauBreak`, `dimensionTrajectory` via
@@ -124,7 +136,7 @@ const buildCandidatePrompt = async (
     priorProgress,
     outputContractSection,
     ...(input.priorAttempts.length > 0 ? { priorAttempts: input.priorAttempts } : {}),
-    ...(input.reproduction !== undefined ? { reproduction: input.reproduction } : {}),
+    ...(input.reproduction !== undefined ? { reproduction: renderReproductionBody(input.reproduction) } : {}),
     ...(input.priorCritique !== undefined ? { priorCritique: input.priorCritique } : {}),
     ...(input.plateauBreak === true ? { plateauBreak: true } : {}),
     ...(input.dimensionTrajectory !== undefined ? { dimensionTrajectory: input.dimensionTrajectory } : {}),
@@ -217,25 +229,10 @@ const runCandidateSession = async (
 };
 
 /**
- * Capture the diff STILL sitting uncommitted in `cwd` — content hash + touched file list — for
- * the verify step and the selection cascade's dedupe key. MUST run (and {@link runCandidateVerify}
- * MUST also run) BEFORE {@link restoreBaseline} pops the diff off the tree — verify has to see
- * the candidate's actual changes, not the just-restored baseline.
- */
-const captureDiffMeta = async (
-  deps: ImplementDeps,
-  cwd: AbsolutePath
-): Promise<{ readonly hadDiff: boolean; readonly contentHash?: string; readonly changedFiles: readonly string[] }> => {
-  const contentHash = await computeWorkProductFingerprint(deps.gitRunner, cwd);
-  const footprint = await gitDiffFootprint(deps.gitRunner, cwd);
-  const changedFiles = footprint.ok ? footprint.value : [];
-  return { hadDiff: changedFiles.length > 0, changedFiles, ...(contentHash !== undefined ? { contentHash } : {}) };
-};
-
-/**
  * Stash the candidate's diff under `stashMessage`, restoring the working tree to the attempt
  * baseline — the SAME `gitStashPush` seam `quarantine-retry-diff.ts` / `restore-blocked-diff.ts`
- * already use for capture/restore. Called AFTER verify has already inspected the diff. A no-op
+ * already use for capture/restore. The reproduction test (`held`) belongs to that baseline and stays.
+ * Called AFTER verify has already inspected the diff. A no-op
  * on an already-clean tree (the session made no changes, or the diff was already consumed).
  *
  * FAIL LOUD on a failed stash: a candidate's diff that could not be moved out of the tree means
@@ -247,9 +244,12 @@ const captureDiffMeta = async (
 const restoreBaseline = async (
   deps: ImplementDeps,
   cwd: AbsolutePath,
-  stashMessage: string
+  task: Pick<CandidateLeafInput, 'sprintId' | 'task'>,
+  stashMessage: string,
+  held: HeldReproduction | undefined
 ): Promise<Result<void, DomainError>> => {
-  const stashed = await gitStashPush(deps.gitRunner, cwd, stashMessage);
+  const ids = { sprintId: task.sprintId, taskId: task.task.id };
+  const stashed = await stashCandidateDiff(deps, cwd, ids, stashMessage, held);
   if (!stashed.ok) {
     deps.logger
       .named(BEST_OF_N_CANDIDATE_LOGGER)
@@ -277,8 +277,9 @@ const runCandidateVerify = async (
   deps: ImplementDeps,
   opts: BestOfNGenEvalOpts,
   changedFiles: readonly string[],
+  baseline: VerifyBaseline | undefined,
   signal: AbortSignal | undefined
-): Promise<VerifyRunOutcome> => {
+): Promise<VerifyBaseline> => {
   const gates = normalizeVerifyGates(opts.verifyScript, opts.verifyGates);
   const scope = changedFiles.length > 0 ? changedFiles : undefined;
   const result = await runVerifyGatesUseCase({
@@ -288,6 +289,7 @@ const runCandidateVerify = async (
     mode: 'fail-fast',
     ...(scope !== undefined ? { scope } : {}),
     ...(opts.verifyTimeoutMs !== undefined ? { defaultTimeoutMs: opts.verifyTimeoutMs } : {}),
+    ...(baseline !== undefined ? { baseline } : {}),
     // Same confirm-on-red as the serial post-verify, so a flake doesn't reject a candidate.
     confirmFailedGateOnce: { treeFingerprint: () => computeWorkProductFingerprint(deps.gitRunner, opts.cwd) },
     clock: deps.clock,
@@ -298,7 +300,7 @@ const runCandidateVerify = async (
       }),
     logger: deps.logger,
   });
-  return result.run.outcome;
+  return result.run;
 };
 
 /**
@@ -314,18 +316,20 @@ const buildCandidateRecord = async (
   candidateDir: AbsolutePath,
   stashMessage: string,
   spawn: Extract<SpawnOutcome, { readonly kind: 'ok' }>,
+  held: HeldReproduction | undefined,
   signal: AbortSignal | undefined
 ): Promise<Result<BestOfNCandidateRecord, DomainError>> => {
   await persistDiffPatch(deps, opts.cwd, candidateDir);
-  const captured = await captureDiffMeta(deps, opts.cwd);
-  const verifyOutcome = captured.hadDiff
-    ? await runCandidateVerify(deps, opts, captured.changedFiles, signal)
-    : 'skipped';
+  const captured = await captureDiffMeta(deps, opts.cwd, held);
+  const verified: VerifyBaseline = captured.hadDiff
+    ? await runCandidateVerify(deps, opts, captured.verifyScope, input.baseline, signal)
+    : { outcome: 'skipped' };
+  const verifyOutcome = verified.outcome;
   // Restore the tree to baseline REGARDLESS of the verify outcome (or a mid-verify abort) — the
   // candidate's diff is now safely captured on disk. A FAILED restore is fatal (see
   // `restoreBaseline`'s docstring): the tree would still carry this candidate's diff, poisoning
   // whatever the next candidate samples.
-  const restored = await restoreBaseline(deps, opts.cwd, stashMessage);
+  const restored = await restoreBaseline(deps, opts.cwd, input, stashMessage, held);
   if (!restored.ok) return Result.error(restored.error);
   if (signal?.aborted === true) {
     return Result.error(
@@ -337,7 +341,7 @@ const buildCandidateRecord = async (
       })
     );
   }
-  const attribution = input.preOutcome !== undefined ? attributeVerify(input.preOutcome, verifyOutcome) : undefined;
+  const attribution = input.baseline !== undefined ? attributeVerifyRun(input.baseline, verified) : undefined;
   const texts = candidateSignalTexts(spawn.signals);
   const summary = composeCandidateSummary({
     hadDiff: captured.hadDiff,
@@ -374,18 +378,20 @@ const candidateUseCase = async (
   const candidateDir = AbsolutePath.parse(join(String(input.workspaceRoot), 'candidates', String(input.index)));
   if (!candidateDir.ok) return Result.error(candidateDir.error);
 
+  const held = await holdReproduction(opts.cwd, input.reproduction);
   const spawnOutcome = await runCandidateSession(deps, opts, taskId, input, candidateDir.value, signal);
+  await putReproductionBack(deps, opts.cwd, held, taskId);
   if (spawnOutcome.kind !== 'ok') {
     // Best-effort-turned-fail-loud restore even on a fatal/skip exit: a mid-spawn abort or an
     // invalid-signals spawn can still leave partial writes; this is the SAME `restoreBaseline` the
     // success path uses below, so a failed restore fails the whole candidate loop here too rather
     // than silently leaving the tree dirty for whatever runs next.
-    const restored = await restoreBaseline(deps, opts.cwd, stashMessage);
+    const restored = await restoreBaseline(deps, opts.cwd, input, stashMessage, held);
     if (!restored.ok) return Result.error(restored.error);
     return spawnOutcome.kind === 'fatal' ? Result.error(spawnOutcome.error) : Result.ok(undefined);
   }
 
-  return buildCandidateRecord(deps, opts, input, candidateDir.value, stashMessage, spawnOutcome, signal);
+  return buildCandidateRecord(deps, opts, input, candidateDir.value, stashMessage, spawnOutcome, held, signal);
 };
 
 /**
@@ -423,8 +429,6 @@ const bestOfNOneCandidateLeaf = (
           message: `best-of-n-candidate-${String(taskId)}: ctx.taskWorkspaceRoot is undefined`,
         });
       }
-      const reproduction =
-        ctx.reproductionArtifact !== undefined ? renderReproductionBody(ctx.reproductionArtifact) : undefined;
       // Same feed-forward bundle a normal generator turn gets — see `CandidateLeafInput`'s docstring.
       const feedForward = composeGeneratorFeedForward(ctx, ctx.currentTask, taskId, {
         cwd: opts.cwd,
@@ -432,6 +436,7 @@ const bestOfNOneCandidateLeaf = (
         plateauThreshold: deps.config.harness.plateauThreshold,
       });
       const priorCritique = latestCritique(ctx.currentTask);
+      const baseline = preVerifyBaseline(ctx.currentTask, ctx.lastPreVerifyOutcome);
       return {
         task: ctx.currentTask,
         sprintId: ctx.sprintId,
@@ -440,8 +445,8 @@ const bestOfNOneCandidateLeaf = (
         // (successful records only) — so a failed candidate's slot is never re-tried.
         index: (ctx.bestOfNSampledCount ?? 0) + 1,
         priorAttempts: renderPriorAttemptsSection(ctx.currentTask.attempts),
-        ...(ctx.lastPreVerifyOutcome !== undefined ? { preOutcome: ctx.lastPreVerifyOutcome } : {}),
-        ...(reproduction !== undefined ? { reproduction } : {}),
+        ...(baseline !== undefined ? { baseline } : {}),
+        ...(ctx.reproductionArtifact !== undefined ? { reproduction: ctx.reproductionArtifact } : {}),
         ...(priorCritique !== undefined ? { priorCritique } : {}),
         ...(isPlateauBreakAttempt(ctx.currentTask) ? { plateauBreak: true } : {}),
         ...feedForward,

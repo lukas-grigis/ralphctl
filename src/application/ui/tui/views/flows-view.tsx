@@ -14,7 +14,7 @@ import { Card } from '@src/application/ui/tui/components/card.tsx';
 import { ActionMenu, type MenuItem } from '@src/application/ui/tui/components/action-menu.tsx';
 import { LoadingRow } from '@src/application/ui/tui/components/async-rows.tsx';
 import { StatusChip, sprintStatusKind } from '@src/application/ui/tui/components/status-chip.tsx';
-import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
+import { glyphs, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { flowRegistry, type FlowEntry } from '@src/application/registry.ts';
 import { evaluateTriggers } from '@src/application/registry-triggers.ts';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
@@ -22,6 +22,7 @@ import { useSelection } from '@src/application/ui/tui/runtime/selection-context.
 import { useAppStateSnapshot } from '@src/application/ui/tui/runtime/use-app-state-snapshot.ts';
 import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import { useFlowLauncher } from '@src/application/ui/tui/runtime/use-flow-launcher.ts';
+import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
 import { useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
 import { SprintPipeline } from '@src/application/ui/tui/components/sprint-pipeline.tsx';
@@ -50,10 +51,12 @@ interface OrientationCardProps {
  * which collapsed `planned`/`active` and ignored the ticket count in `draft` — so it disagreed
  * with Home on four of seven states and recommended `implement` where nothing was runnable.
  *
- * The `v show all` toggle hint is demoted to a secondary dim line below the card.
+ * The `v show all` toggle hint is demoted to a secondary dim line below the card; a short terminal
+ * drops it, since the footer lists the same key and the menu needs the rows.
  */
 const OrientationCard = ({ snapshot, showAll }: OrientationCardProps): React.JSX.Element => {
   const { project, sprint } = snapshot;
+  const short = useShortTerminal();
   const { steps } = buildNextSteps(nextStepsInputFromSnapshot(snapshot));
   const nextSteps = <NextStepList steps={steps} prefix={`${glyphs.emDash} next: `} />;
   const showAllHint = (
@@ -91,7 +94,7 @@ const OrientationCard = ({ snapshot, showAll }: OrientationCardProps): React.JSX
         <StatusChip label={sprint.status.toUpperCase()} kind={sprintStatusKind(sprint.status)} />
       </Box>
       {nextSteps}
-      {showAllHint}
+      {!short && showAllHint}
     </Card>
   );
 };
@@ -154,6 +157,7 @@ const useFlowMenuItems = ({ state, launch, showAll }: UseFlowMenuItemsArgs): rea
 export const FlowsView = (): React.JSX.Element => {
   const ui = useOverlayState();
   const selection = useSelection();
+  const gap = useShortTerminal() ? 0 : spacing.section;
   const [showAll, setShowAll] = useState<boolean>(false);
   useViewHints([
     { keys: '↑/↓', label: 'move' },
@@ -189,7 +193,12 @@ export const FlowsView = (): React.JSX.Element => {
   });
 
   return (
-    <ViewShell title="Flows" subtitle="Pick a flow to run" suppressScrollArrows>
+    <ViewShell
+      title="Flows"
+      subtitle="Pick a flow to run"
+      suppressScrollArrows
+      {...(launchError !== undefined ? { feedback: `${glyphs.cross} ${launchError}` } : {})}
+    >
       {ui.helpOpen ? (
         <HelpOverlay />
       ) : state.kind !== 'ok' ? (
@@ -197,19 +206,12 @@ export const FlowsView = (): React.JSX.Element => {
       ) : (
         <Box flexDirection="column">
           <SprintPipeline snapshot={state.value} />
-          <Box marginTop={spacing.section}>
+          <Box marginTop={gap}>
             <OrientationCard snapshot={state.value} showAll={showAll} />
           </Box>
           <Box marginTop={spacing.section}>
             <ActionMenu items={items} active={!ui.modalOpen} />
           </Box>
-          {launchError !== undefined && (
-            <Box paddingX={spacing.indent} marginTop={spacing.section}>
-              <Text color={inkColors.error}>
-                {glyphs.bullet} {launchError}
-              </Text>
-            </Box>
-          )}
         </Box>
       )}
     </ViewShell>

@@ -1,29 +1,20 @@
 import { Result } from '@src/domain/result.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import { InvalidStateError } from '@src/domain/value/error/invalid-state-error.ts';
 import { StorageError } from '@src/domain/value/error/storage-error.ts';
-import { gitGetCurrentBranch } from '@src/integration/io/git-operations.ts';
 import { GIT_HOOK_TIMEOUT_MS } from '@src/integration/io/git-runner.ts';
+import { withAuthHint } from '@src/integration/scm/git-auth-hint.ts';
 import type { Element } from '@src/application/chain/element.ts';
 import { leaf } from '@src/application/chain/build/leaf.ts';
 
 import type { CreatePrCtx } from '@src/application/flows/create-pr/ctx.ts';
 import type { CreatePrDeps } from '@src/application/flows/create-pr/deps.ts';
 import { assertSprintEligible } from '@src/application/flows/create-pr/eligibility.ts';
-
-// git runs without a terminal to prompt on, so missing credentials must come from a helper or agent.
-// Only ssh's key rejection — a hook's own "Permission denied" (a non-executable script) is no credential issue.
-const AUTH_FAILURE_RE =
-  /terminal prompts disabled|could not read (?:username|password)|authentication failed|permission denied \([\w,-]*publickey|host key verification failed/i;
-const AUTH_HINT =
-  ' — configure a git credential helper (e.g. `gh auth setup-git`) or load your key into an SSH agent; ralphctl cannot answer a credential prompt';
-
-const pushFailureMessage = (output: string): string =>
-  `git push failed: ${output}${AUTH_FAILURE_RE.test(output) ? AUTH_HINT : ''}`;
+import { type PrBranches, resolvePrBranches } from '@src/application/flows/create-pr/head-branch.ts';
 
 interface PushBranchInput {
   readonly sprintId: CreatePrCtx['input']['sprintId'];
   readonly cwd: AbsolutePath;
+  readonly base?: string;
 }
 
 /**
@@ -32,19 +23,20 @@ interface PushBranchInput {
  * Why: `gh pr create` / `glab mr create` both require the head branch to exist on the
  * remote — when ralphctl runs in a non-TTY spawn the platform CLI can't prompt the user
  * to push, so the call fails opaquely. This leaf surfaces and fixes that failure mode by
- * doing a plain `git push -u origin <branch>` first.
+ * doing a plain `git push -u origin` of that one branch first.
  *
- * Drift guard: the leaf reads the current branch via `git rev-parse --abbrev-ref HEAD` and
- * refuses to push when the working tree is sitting on something other than the sprint's
- * recorded branch — preventing a misconfigured cwd from pushing the wrong ref under the
- * sprint's name.
+ * Guard ({@link resolvePrBranches}): refuses to push when the working tree is sitting on something
+ * other than the sprint's recorded branch, and refuses every base branch, however it was reached. A
+ * sprint that stayed on the current branch (stored `''`) pins nothing, so the checked-out branch is
+ * pushed. The resolved names ride `ctx.headBranch` and `ctx.baseBranch` so the PR opens from exactly the branch that was
+ * pushed.
  *
- * Plain `git push -u origin <branch>` — no `--force`, no `--force-with-lease`. If the
+ * Plain push — no `--force`, no `--force-with-lease`. If the
  * remote has diverged (someone else pushed to the same ref), the harness must surface the
  * failure rather than overwrite remote history.
  */
 export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =>
-  leaf<CreatePrCtx, PushBranchInput, void>('push-branch', {
+  leaf<CreatePrCtx, PushBranchInput, PrBranches | undefined>('push-branch', {
     useCase: {
       async execute(input, signal) {
         // Gate before any remote side effect or AI spend.
@@ -55,26 +47,26 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
 
         const execLoaded = await deps.sprintExecutionRepo.findById(input.sprintId);
         if (!execLoaded.ok) return Result.error(execLoaded.error);
-        const branch = execLoaded.value.branch;
-        if (branch === null) {
+        const stored = execLoaded.value.branch;
+        if (stored === null) {
           // The create-pr leaf carries the canonical "no branch" guard and will surface a
           // more descriptive InvalidStateError. Pre-empting it here would be redundant; the
           // push leaf simply has nothing to push and short-circuits.
           return Result.ok(undefined);
         }
 
-        const current = await gitGetCurrentBranch(deps.gitRunner, input.cwd);
-        if (!current.ok) return Result.error(current.error);
-        if (current.value !== branch) {
-          return Result.error(
-            new InvalidStateError({
-              entity: 'sprint-execution',
-              currentState: 'wrong-branch',
-              attemptedAction: 'create-pr',
-              message: `create-pr: checked out '${current.value}' but sprint branch is '${branch}' — switch first`,
-            })
-          );
-        }
+        const branches = await resolvePrBranches(
+          deps.gitRunner,
+          {
+            cwd: input.cwd,
+            sprint: sprint.value,
+            stored,
+            ...(input.base !== undefined ? { base: input.base } : {}),
+          },
+          signal
+        );
+        if (!branches.ok) return Result.error(branches.error);
+        const branch = branches.value.head;
 
         deps.eventBus.publish({
           type: 'log',
@@ -84,7 +76,9 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
           at: deps.clock(),
         });
 
-        const pushed = await deps.gitRunner.run(input.cwd, ['push', '-u', 'origin', branch], {
+        // Both sides spelled out: with `push.default=upstream` a bare name goes to the branch it tracks, often the trunk.
+        const refspec = `refs/heads/${branch}:refs/heads/${branch}`;
+        const pushed = await deps.gitRunner.run(input.cwd, ['push', '-u', 'origin', refspec], {
           timeoutMs: GIT_HOOK_TIMEOUT_MS,
           ...(signal !== undefined ? { signal } : {}),
         });
@@ -93,7 +87,7 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
           return Result.error(
             new StorageError({
               subCode: 'io',
-              message: pushFailureMessage((pushed.value.stderr || pushed.value.stdout).trim()),
+              message: `git push failed: ${withAuthHint((pushed.value.stderr || pushed.value.stdout).trim())}`,
             })
           );
         }
@@ -106,10 +100,15 @@ export const createPushBranchLeaf = (deps: CreatePrDeps): Element<CreatePrCtx> =
           at: deps.clock(),
         });
 
-        return Result.ok(undefined);
+        return Result.ok(branches.value);
       },
     },
-    input: (c) => ({ sprintId: c.input.sprintId, cwd: c.input.cwd }),
-    output: (c) => c,
+    input: (c) => ({
+      sprintId: c.input.sprintId,
+      cwd: c.input.cwd,
+      ...(c.input.base !== undefined ? { base: c.input.base } : {}),
+    }),
+    output: (c, branches) =>
+      branches !== undefined ? { ...c, headBranch: branches.head, baseBranch: branches.base } : c,
     label: 'Push branch',
   });

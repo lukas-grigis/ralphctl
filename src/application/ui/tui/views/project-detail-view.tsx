@@ -8,7 +8,7 @@
  * project's sprints.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, useInput } from 'ink';
 import { ViewShell } from '@src/application/ui/tui/components/view-shell.tsx';
 import { LoadErrorRow, LoadingRow } from '@src/application/ui/tui/components/async-rows.tsx';
@@ -29,19 +29,23 @@ import { useDeps } from '@src/application/ui/tui/runtime/deps-context.tsx';
 import { useAsyncLoad } from '@src/application/ui/tui/runtime/use-async-load.ts';
 import type { AsyncLoadState } from '@src/application/ui/tui/runtime/use-async-load.ts';
 import { useRouter, useViewProps } from '@src/application/ui/tui/runtime/router.tsx';
-import { useOverlayState, type OverlayApi } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
+import {
+  type OverlayApi,
+  useOverlayState,
+  useSessionScratch,
+} from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { useSelection } from '@src/application/ui/tui/runtime/selection-context.tsx';
 import { useViewHints } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { useSessionManager } from '@src/application/ui/tui/runtime/sessions-context.tsx';
 import { usePromptQueue } from '@src/application/ui/tui/prompts/prompt-context.tsx';
-import { createInkInteractivePrompt } from '@src/application/ui/tui/prompts/ink-interactive-prompt.ts';
 import { useStorage } from '@src/application/ui/tui/runtime/storage-context.tsx';
-import { getRunInTerminal } from '@src/application/ui/tui/runtime/run-in-terminal.ts';
-import { openFlowSession } from '@src/application/ui/tui/runtime/open-flow-session.ts';
-import { launchFlow } from '@src/application/ui/shared/launcher.ts';
-import { loadAppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import { HelpOverlay } from '@src/application/ui/tui/components/help-overlay.tsx';
 import { Body } from '@src/application/ui/tui/views/project-detail-internals/field-groups.tsx';
+import {
+  type DetectFlowId,
+  type LaunchDetectFlowCtx,
+  launchDetectFlow,
+} from '@src/application/ui/tui/views/project-detail-internals/launch-detect-flow.ts';
 
 interface ProjectDetailProps extends Readonly<Record<string, unknown>> {
   readonly projectId: ProjectId;
@@ -145,48 +149,9 @@ const buildFieldEdit = (args: BuildFieldEditArgs): OpenEditPromptInput => {
   };
 };
 
-interface LaunchPerRepoFlowCtx {
-  readonly deps: ReturnType<typeof useDeps>;
-  readonly queue: ReturnType<typeof usePromptQueue>;
-  readonly storage: ReturnType<typeof useStorage>;
-  readonly sessions: ReturnType<typeof useSessionManager>;
-  readonly router: ReturnType<typeof useRouter>;
-  readonly mountedRef: ReturnType<typeof useIsMounted>;
-  readonly setFeedback: (message: string | undefined) => void;
-}
-
-/**
- * Launch the `detect-scripts` / `detect-skills` one-shot flow scoped to a single repository.
- * `c`/`S` don't claim the global key-mute, so the operator can navigate away (unmounting this
- * view) while the launcher resolves — the mounted-ref guard skips the post-await view-local
- * writes (setFeedback / session open) so neither fires into an unmounted tree.
- */
-const launchPerRepoFlow = async (
-  ctx: LaunchPerRepoFlowCtx,
-  project: Project | undefined,
-  flowId: 'detect-scripts' | 'detect-skills',
-  target: Repository
-): Promise<void> => {
-  if (project === undefined) return;
-  const { deps, queue, storage, sessions, router, mountedRef, setFeedback } = ctx;
-  setFeedback(undefined);
-  const snapshot = await loadAppStateSnapshot(deps, { projectId: project.id });
-  const interactive = createInkInteractivePrompt(queue, deps.eventBus);
-  const result = await launchFlow(
-    { app: deps, interactive, storage, runInTerminal: getRunInTerminal() },
-    flowId,
-    snapshot,
-    { repositoryId: target.id }
-  );
-  if (!mountedRef.current) return;
-  if (!result.ok) {
-    setFeedback(`${glyphs.cross} ${result.reason}`);
-    return;
-  }
-  openFlowSession({ sessions, router }, result, flowId);
-};
-
-interface ProjectDetailShortcutArgs extends LaunchPerRepoFlowCtx {
+interface ProjectDetailShortcutArgs extends LaunchDetectFlowCtx {
+  /** Held from the key press until the launch settles, so a second press can't queue a second question. */
+  readonly launchInFlightRef: React.RefObject<boolean>;
   readonly ui: OverlayApi;
   readonly selection: ReturnType<typeof useSelection>;
   readonly edit: ReturnType<typeof useEditField>;
@@ -203,7 +168,7 @@ interface ProjectDetailShortcutArgs extends LaunchPerRepoFlowCtx {
  * Keymap hook for the project-detail view — encapsulates every `useInput` chord (add repo, mark
  * current, edit field, flat-cursor navigation, per-repo CRUD + detect flows, sprints shortcut)
  * so the orchestrator only has to wire state and setters. Mirrors `useSprintDetailShortcuts` on
- * the sibling sprint-detail view. Extends {@link LaunchPerRepoFlowCtx} — `args` doubles as that
+ * the sibling sprint-detail view. Extends {@link LaunchDetectFlowCtx} — `args` doubles as that
  * context for the two detect-flow chords, so no separate object needs assembling.
  */
 const useProjectDetailShortcuts = (args: ProjectDetailShortcutArgs): void => {
@@ -233,10 +198,19 @@ const useProjectDetailShortcuts = (args: ProjectDetailShortcutArgs): void => {
     a: (p) => router.push({ id: 'add-repository', props: { projectId: p.id } }),
     m: markCurrent,
   };
-  const repoActions: Readonly<Record<'d' | 'c' | 'S', (repo: Repository) => void>> = {
+  const detect = async (flowId: DetectFlowId, repo: Repository): Promise<void> => {
+    if (args.launchInFlightRef.current) return;
+    args.launchInFlightRef.current = true;
+    try {
+      await launchDetectFlow(args, project, flowId, repo);
+    } finally {
+      args.launchInFlightRef.current = false;
+    }
+  };
+  const repoActions: Readonly<Record<'d' | 'c' | 't', (repo: Repository) => void>> = {
     d: (repo) => args.setConfirmRemove(repo),
-    c: (repo) => void launchPerRepoFlow(args, project, 'detect-scripts', repo),
-    S: (repo) => void launchPerRepoFlow(args, project, 'detect-skills', repo),
+    c: (repo) => void detect('detect-scripts', repo),
+    t: (repo) => void detect('detect-skills', repo),
   };
 
   useInput((input, key) => {
@@ -260,12 +234,11 @@ const useProjectDetailShortcuts = (args: ProjectDetailShortcutArgs): void => {
     // Repo-scoped chords look up their handler in `repoActions` instead of repeating the "is a
     // repo row focused" guard for each chord.
     if (focused?.kind === 'repo' && input in repoActions) {
-      repoActions[input as 'd' | 'c' | 'S'](focused.repo);
+      repoActions[input as 'd' | 'c' | 't'](focused.repo);
       return;
     }
     if (input === 'r') {
-      // The hint has advertised `r — sprints` since this view shipped, but no handler ever
-      // existed. Plain navigation: the Sprints list scopes to the current selection (press
+      // Plain navigation: the Sprints list scopes to the current selection (press
       // `m` first to scope it to the viewed project).
       router.push({ id: 'sprints' });
     }
@@ -327,24 +300,28 @@ interface ProjectDetailHintsArgs {
 
 /**
  * Hints share one source of truth with their handlers. The view drives a flat field cursor
- * (`↑/↓` / `j/k`) and edits the focused row (`e` / `↵`), plus the per-repo CRUD chords. `e edit
- * field` gates on there being an editable focused row, so the footer never advertises a no-op
- * edit on an empty field list. `d`/`c`/`S` act on the focused row only when it is a repo.
+ * (`↑/↓` / `j/k`) and edits the focused row (`e` / `↵`), plus the per-repo CRUD chords. `edit`
+ * gates on there being an editable focused row, so the footer never advertises a no-op edit on an
+ * empty field list. `d`/`c`/`t` act on the focused repo; the project's own chords (`m`/`a`/`r`) are
+ * always live but only listed on the project row, so either strip fits one 80-column line uncut.
  */
 const useProjectDetailHints = ({ project, selectionProjectId, focused }: ProjectDetailHintsArgs): void => {
   const focusedRepo = focused?.kind === 'repo';
   useViewHints([
     { keys: '↑/↓', label: 'move' },
-    { keys: '↵', label: 'confirm/select' },
+    { keys: '↵/e', label: 'edit', enabledWhen: focused !== undefined },
     // Surface the `m` chord only while the viewed project is not already current — once they
     // match the action is a no-op and the hint adds noise (mirrors sprint-detail).
-    { keys: 'm', label: 'current', enabledWhen: project !== undefined && selectionProjectId !== project.id },
-    { keys: 'e', label: 'edit field', enabledWhen: focused !== undefined },
-    { keys: 'a', label: 'add repo' },
-    { keys: 'd', label: 'remove repo', enabledWhen: focusedRepo },
+    {
+      keys: 'm',
+      label: 'current',
+      enabledWhen: project !== undefined && selectionProjectId !== project.id && !focusedRepo,
+    },
+    { keys: 'a', label: 'add repo', enabledWhen: !focusedRepo },
+    { keys: 'r', label: 'sprints', enabledWhen: !focusedRepo },
+    { keys: 'd', label: 'remove', enabledWhen: focusedRepo },
     { keys: 'c', label: 'detect scripts', enabledWhen: focusedRepo },
-    { keys: 'S', label: 'detect skills', enabledWhen: focusedRepo },
-    { keys: 'r', label: 'sprints' },
+    { keys: 't', label: 'detect skills', enabledWhen: focusedRepo },
   ]);
 };
 
@@ -355,7 +332,6 @@ interface DetailContentProps {
   readonly onRemoveSubmit: (repo: Repository, value: boolean) => void;
   readonly onRemoveCancel: () => void;
   readonly focused: Field | undefined;
-  readonly feedback: string | undefined;
 }
 
 /** The view's single content slot — help overlay, load states, the remove-repo confirm, or the
@@ -368,7 +344,6 @@ const DetailContent = ({
   onRemoveSubmit,
   onRemoveCancel,
   focused,
-  feedback,
 }: DetailContentProps): React.JSX.Element => {
   if (helpOpen) return <HelpOverlay />;
   if (state.kind === 'loading' || state.kind === 'idle') return <LoadingRow label="Loading…" />;
@@ -388,7 +363,7 @@ const DetailContent = ({
       />
     );
   }
-  return <Body project={state.value} focused={focused} feedback={feedback} />;
+  return <Body project={state.value} focused={focused} />;
 };
 
 export const ProjectDetailView = (): React.JSX.Element => {
@@ -419,6 +394,8 @@ export const ProjectDetailView = (): React.JSX.Element => {
   // The guard skips the post-await view-local writes (setFeedback / reload) so they never fire into an
   // unmounted tree.
   const mountedRef = useIsMounted();
+  const scratch = useSessionScratch();
+  const launchInFlightRef = useRef(false);
 
   const project = state.kind === 'ok' ? state.value : undefined;
 
@@ -448,10 +425,13 @@ export const ProjectDetailView = (): React.JSX.Element => {
     setCursorIdx,
     setConfirmRemove,
     setFeedback,
+    scratch,
+    launchInFlightRef,
     mountedRef,
     reload,
   });
 
+  const shownFeedback = feedback ?? edit.feedback;
   const removeCtx: RemoveRepoConfirmedArgs = {
     project,
     projectRepo: deps.projectRepo,
@@ -462,7 +442,12 @@ export const ProjectDetailView = (): React.JSX.Element => {
   };
 
   return (
-    <ViewShell title="Project" subtitle={state.kind === 'ok' ? state.value.displayName : 'loading'}>
+    <ViewShell
+      title="Project"
+      subtitle={state.kind === 'ok' ? state.value.displayName : 'loading'}
+      suppressScrollArrows={state.kind === 'ok'}
+      {...(shownFeedback !== undefined ? { feedback: shownFeedback } : {})}
+    >
       <DetailContent
         helpOpen={ui.helpOpen}
         state={state}
@@ -470,7 +455,6 @@ export const ProjectDetailView = (): React.JSX.Element => {
         onRemoveSubmit={(repo, value) => void handleRemoveConfirmed(removeCtx, repo, value)}
         onRemoveCancel={() => setConfirmRemove(undefined)}
         focused={focused}
-        feedback={feedback ?? edit.feedback}
       />
     </ViewShell>
   );

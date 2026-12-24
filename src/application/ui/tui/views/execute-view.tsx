@@ -9,7 +9,8 @@
  *   - `layout.tsx`              — responsive column switcher (3 / 2 / compact / 1)
  *   - `log-panel.tsx`           — bottom Recent-log panel + buffer-cap rationale
  *   - `tasks-panel-host.tsx`    — TasksPanel adapter folding verificationCriteria mapping
- *   - `result-footer.tsx`       — settled ResultCard / running spinner
+ *   - `run-result.tsx`          — outcome + next steps, first on the page once the run has settled
+ *   - `settled-task-list.tsx`   — collapsed task rows of a settled run
  *   - `section.tsx`             — shared SectionHeader / Section helpers
  *   - `use-baseline-health-data.ts`  — 3 s polling of SprintExecution + Task list
  *   - `use-bucketed-tasks.ts`        — bucketTaskSignals + monotonic round overlay
@@ -20,6 +21,7 @@
  *   - `use-pinned-sprint-context.ts` — pin availability probe, focused-run context, selection converge
  *   - `use-run-sprint-context.ts`    — the three pin-derived hooks in one call
  *   - `use-run-forensics.ts`         — existence-checked post-mortem paths for a failed run
+ *   - `use-settle-to-home.ts`        — create-sprint goes straight Home when it completes on screen
  *   - `use-settled-next-steps.ts`    — session data → `buildNextSteps` input bag
  *   - `responsive-layout.ts`     — width-regime + row-cap derivation
  *
@@ -31,13 +33,14 @@
  * Local keys:
  *   c — open the cancel-scope picker (1 = cancel attempt, 2 = cancel whole flow)
  *   D — detach (return to home; the runner keeps running in the background)
- *   r — (settled only) reset to Flows so the launch triggers are re-evaluated
+ *   r — (settled only) Flows on top of Home, so the launch triggers are re-evaluated
+ *   space — (settled only) open the focused task's card; esc closes it
  *   v — open the focused task's evaluation verdict (owned by the Tasks panel's keymap)
  *
  * ↑ / ↓ (and j / k, PgUp / PgDn, g / G) belong to the Tasks panel cursor, not to the page: the
- * ViewShell passes `suppressScrollArrows`, so the page ScrollRegion yields every scroll key. The
- * page still scrolls by mouse wheel, and every section is row-capped so nothing hides below the
- * fold — see `responsive-layout.ts` and `result-footer.tsx`.
+ * ViewShell passes `suppressScrollArrows`, so the page ScrollRegion yields every scroll key, except
+ * while a settled run's task card is open: it has no cursor, so they scroll it instead. The page still scrolls by mouse wheel, and every section is row-capped so nothing hides below the
+ * fold — see `responsive-layout.ts` and `run-result.tsx`.
  */
 
 import React, { useMemo } from 'react';
@@ -78,6 +81,7 @@ import type { BucketedDerivation } from '@src/application/ui/tui/views/execute-v
 import type { CancelHandlers } from '@src/application/ui/tui/views/execute-view-internals/use-cancel-handlers.ts';
 import type { NextSteps } from '@src/application/ui/shared/next-steps.ts';
 import { flowIdToTitle, titleSubject } from '@src/application/ui/shared/flow-title.ts';
+import { ROUTE_LABELS } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
 import { useRunSprintContext } from '@src/application/ui/tui/views/execute-view-internals/use-run-sprint-context.ts';
 
 import { ExecuteBody } from '@src/application/ui/tui/views/execute-view-internals/body.tsx';
@@ -87,6 +91,7 @@ import { useActiveTaskSummary } from '@src/application/ui/tui/views/execute-view
 import { resolveResponsiveLayout } from '@src/application/ui/tui/views/execute-view-internals/responsive-layout.ts';
 import { useExecuteInput } from '@src/application/ui/tui/views/execute-view-internals/use-execute-input.ts';
 import { useTickingClock } from '@src/application/ui/tui/runtime/use-ticking-clock.ts';
+import { useSettleToHome } from '@src/application/ui/tui/views/execute-view-internals/use-settle-to-home.ts';
 import {
   useExecuteCancel,
   useExecuteProgress,
@@ -230,7 +235,7 @@ const deriveTasksPanel = ({
 
 /** Rendered when `sessionId` has no matching entry in the registry (e.g. it was removed). */
 const SessionNotFoundNotice = (): React.JSX.Element => (
-  <ViewShell title="Implement" subtitle="(session not found)">
+  <ViewShell title={ROUTE_LABELS.execute} subtitle="(session not found)">
     <Box paddingX={spacing.indent}>
       <Text dimColor>The session id was not found in the registry. It may have been removed.</Text>
     </Box>
@@ -244,7 +249,10 @@ const computeAttemptElapsedMs = (attemptStartedAt: number | undefined, now: numb
 interface UseExecuteRunControlsInput {
   readonly descriptor: SessionDescriptor | undefined;
   readonly modalOpen: boolean;
+  readonly escapeClaimed: boolean;
   readonly router: RouterApi;
+  /** Gates the settled `space open task` hint. */
+  readonly hasTasks: boolean;
   /** Gates the settled `g progress` hint — the global chord no-ops without a sprint to open. */
   readonly hasPinnedSprint: boolean;
   /** Gates the `v evaluation` hint — the chord no-ops until some task has recorded a verdict. */
@@ -278,7 +286,9 @@ export interface ExecuteRunControls {
 const useExecuteRunControls = ({
   descriptor,
   modalOpen,
+  escapeClaimed,
   router,
+  hasTasks,
   hasPinnedSprint,
   hasEvaluation,
   hasBlockedTask,
@@ -296,7 +306,10 @@ const useExecuteRunControls = ({
     cancelScopeOpen,
     setCancelScopeOpen,
     modalOpen,
+    escapeClaimed,
     router,
+    succeeded: descriptor?.status === 'completed',
+    hasTasks,
     hasPinnedSprint,
     hasEvaluation,
     hasBlockedTask,
@@ -354,6 +367,7 @@ const ExecuteViewFrame = ({
   const elapsed = fmtElapsed(descriptor.startedAt, endedAt);
   // A run parked on a prompt reads WAITING: the operator, not the run, is the bottleneck.
   const waiting = runControls.isRunning && flow.awaiting.has(sessionId);
+  const taskOpen = !runControls.isRunning && ui.escapeClaimed;
   const statusLabel = waiting ? 'waiting' : descriptor.status;
 
   return (
@@ -361,13 +375,10 @@ const ExecuteViewFrame = ({
       title={flowIdToTitle(descriptor.flowId)}
       subtitle={titleSubject(descriptor.flowId, descriptor.title)}
       compactBanner
-      // The Tasks panel owns ↑/↓ (and j/k) as its card / row cursor — without this the page
-      // ScrollRegion moved the whole viewport on the same keypress that moved the cursor. Every
-      // section on this page is row-capped against the terminal height (see
-      // `responsive-layout.ts` for the rail / tasks / log budgets and `result-footer.tsx`
-      // for the settled card), so yielding the paging keys costs no reachable content; the
-      // mouse wheel still scrolls the page regardless of this flag.
-      suppressScrollArrows
+      // The task cursor owns ↑/↓, so every section here is row-capped against the terminal height
+      // (`responsive-layout.ts`, `run-result.tsx`). An open task on a settled run is the one tall,
+      // cursor-less thing on the page, so it gets the scroll keys back.
+      suppressScrollArrows={!taskOpen}
       right={<StatusChip label={statusLabel} kind={waiting ? 'warning' : runnerStatusKind(descriptor.status)} />}
     >
       {ui.helpOpen ? (
@@ -392,6 +403,7 @@ const ExecuteViewFrame = ({
           onCancelFlow={cancelHandlers.onCancelFlow}
           onDismissCancelScope={cancelHandlers.onDismiss}
           nextSteps={nextSteps}
+          taskOpen={taskOpen}
           awaiting={flow.awaiting}
           {...bucketedTasks}
           {...tasksPanelDerivation}
@@ -409,7 +421,7 @@ export const ExecuteView = (): React.JSX.Element => {
 
   // Each Execute view is scoped to its session's pinned sprint so concurrent runs remain
   // independent of each other and of the mutable global selection.
-  const descriptor = session?.descriptor;
+  const descriptor = useSettleToHome(session?.descriptor, router);
   const pinnedSprintId = descriptor?.pinnedSprintId as SprintId | undefined;
 
   // Everything derived from the pin: the availability probe + focused-run context + selection
@@ -425,14 +437,17 @@ export const ExecuteView = (): React.JSX.Element => {
 
   // `v` — the panel supplies the focused card id; this resolves the overlay target.
   const evaluation = useEvaluationChord({ sprintId: pinnedSprintId, taskState, openEvaluation: ui.openEvaluation });
+  // A stale pin, or a flow that shows its steps instead, leaves no task list on screen to answer space / v / u.
+  const hasTaskList = !pinnedSprintStale && (descriptor?.taskNames?.size ?? 0) > 0;
   const runControls = useExecuteRunControls({
     descriptor,
     modalOpen: ui.modalOpen,
+    escapeClaimed: ui.escapeClaimed,
     router,
+    hasTasks: hasTaskList,
     hasPinnedSprint: pinnedSprintId !== undefined,
-    hasEvaluation: evaluation.hasAny,
-    // A stale pin unmounts the `TasksPanelHost` that owns `u`, so the hint goes with it.
-    hasBlockedTask: !pinnedSprintStale && (taskState?.some((t) => t.status === 'blocked') ?? false),
+    hasEvaluation: hasTaskList && evaluation.hasAny,
+    hasBlockedTask: hasTaskList && (taskState?.some((t) => t.status === 'blocked') ?? false),
   });
 
   const { flow, bucketedTasks } = useExecuteProgress(descriptor, sessionId, eventBus, chainEvents, signals);
@@ -463,7 +478,7 @@ export const ExecuteView = (): React.JSX.Element => {
   // Early-return for "no session in registry" must come AFTER every hook above so the Hook
   // call order is identical across renders. Hooks below this line do not exist — every Hook
   // the view needs has already run.
-  if (!session || descriptor === undefined) return <SessionNotFoundNotice />;
+  if (descriptor === undefined) return <SessionNotFoundNotice />;
 
   const tasksPanelDerivation = deriveTasksPanel({
     pinnedSprintStale,

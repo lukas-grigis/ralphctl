@@ -95,6 +95,8 @@ export interface JournalEntryInput {
   readonly durationMs?: number;
   readonly warning?: JournalWarning;
   readonly escalation?: JournalEscalation;
+  /** What the repository's commit hook printed when it refused this attempt's work. */
+  readonly commitRejection?: string;
   readonly changes: readonly string[];
   readonly decisions: readonly string[];
   readonly learnings: readonly LearningEntry[];
@@ -188,6 +190,15 @@ const warningSentence = (warning: JournalWarning): string => {
   }
 };
 
+const HOOK_OUTPUT_MAX_CHARS = 300;
+
+/** One line that keeps the end of a long output, where checks print their verdict. */
+const commitRejectionSentence = (output: string): string => {
+  const line = output.replace(/\s+/g, ' ').trim();
+  const shown = line.length > HOOK_OUTPUT_MAX_CHARS ? `…${line.slice(1 - HOOK_OUTPUT_MAX_CHARS)}` : line;
+  return `The repository's commit hook refused the commit, so nothing was committed${shown.length > 0 ? `: ${shown}` : '.'}`;
+};
+
 /** A malformed exit retries on the same model without a ladder rung, so it gets its own sentence. */
 const remedySentence = (
   verdict: JournalVerdict,
@@ -260,6 +271,7 @@ const appendContinuationState = (lines: string[], continuation: JournalContinuat
 const appendOutcomeDetail = (lines: string[], input: JournalEntryInput): void => {
   const bullets: string[] = [];
   if (input.warning !== undefined) bullets.push(warningSentence(input.warning));
+  if (input.commitRejection !== undefined) bullets.push(commitRejectionSentence(input.commitRejection));
   const remedy = remedySentence(input.verdict, input.escalation, input.warning);
   if (remedy !== undefined) bullets.push(remedy);
   if (input.correctiveNudges !== undefined) bullets.push(correctiveNudgesSentence(input.correctiveNudges));

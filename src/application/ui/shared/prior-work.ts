@@ -1,5 +1,5 @@
 /**
- * The unblock-time question about a task's quarantined rejected diff: probe git for the stash, build the
+ * The unblock-time question about a task's earlier work in git stash: probe git for the stash, build the
  * question copy, ask it through the `InteractivePrompt` port. Pure copy + one best-effort git read; the
  * use case that records the answer never touches git.
  */
@@ -78,13 +78,18 @@ const stoppedFor = (task: Task): string | undefined => {
   if (task.status !== 'blocked') return undefined;
   if (task.blockCause === 'generator-self-block') return 'a missing answer';
   if (task.blockCause === 'operator-cancelled') return YOUR_CANCEL;
+  if (task.blockCause === 'commit-rejected') return 'a commit hook';
   return undefined;
 };
 
 const suggestionLine = (task: Task, recommended: PriorWorkChoice): string =>
   recommended === 'continue'
     ? `suggested: continue ${glyphs.emDash} it stopped for ${stoppedFor(task) ?? YOUR_CANCEL}, not on quality`
-    : `suggested: start fresh ${glyphs.emDash} the diff failed review and its critique was archived`;
+    : `suggested: start fresh ${glyphs.emDash} ${
+        task.attempts.at(-1)?.evaluation?.status === 'failed'
+          ? 'the diff failed review and its critique was archived'
+          : 'this work never passed every check and may be unfinished'
+      }`;
 
 const fileRow = (f: StashFileStat): string =>
   f.binary === true
@@ -124,7 +129,7 @@ export const priorWorkQuestion = (
   probe: PresentProbe,
   recommended: PriorWorkChoice
 ): { readonly message: string; readonly choices: ReadonlyArray<Choice<PriorWorkChoice>> } => {
-  const header = `Unblock "${task.name}" ${glyphs.emDash} what should its next attempt do with the rejected diff?`;
+  const header = `Unblock "${task.name}" ${glyphs.emDash} what should its next attempt do with the earlier work?`;
   return {
     message: [header, '', ...questionBody(task, probe, recommended)].join('\n'),
     choices: recommended === 'continue' ? [CONTINUE, FRESH] : [FRESH, CONTINUE],
@@ -173,8 +178,8 @@ export const askBulkPriorWork = async (
   const present = rows.flatMap((r) => (r.probe.kind === 'present' ? [{ task: r.task, probe: r.probe }] : []));
   if (present.length === 0) return Result.ok(new Map());
   const message =
-    `Unblock ${String(totalStuck)} stuck task${totalStuck === 1 ? '' : 's'} ${glyphs.emDash} ${String(present.length)} left a rejected diff in git stash. ` +
-    'Tick the ones whose next attempt\nshould continue from it; the rest start fresh and their diff stays in the stash.';
+    `Unblock ${String(totalStuck)} stuck task${totalStuck === 1 ? '' : 's'} ${glyphs.emDash} ${String(present.length)} left earlier work in git stash. ` +
+    'Tick the ones whose next attempt\nshould continue from it; the rest start fresh and theirs stays in the stash.';
   const choices = present.map(({ task, probe }): Choice<string> => ({
     label: bulkRowLabel(task, probe),
     value: String(task.id),
@@ -200,8 +205,17 @@ export const askBulkPriorWork = async (
   );
 };
 
+/** An unreadable stash still says what comes next: only recorded work nobody declined is restored. */
+export const restoresUnread = (fact: QuarantinedDiff | undefined): boolean =>
+  fact !== undefined && fact.nextAttempt !== 'fresh';
+
+export const unreadStashOutcome = (restores: boolean): string =>
+  restores
+    ? 'earlier work there would be restored on the next attempt'
+    : 'next attempt starts fresh and any earlier work stays there';
+
 /**
- * The toast clause saying what the next attempt does with the rejected diff, or `undefined` when
+ * The toast clause saying what the next attempt does with the earlier work, or `undefined` when
  * there was no stash to speak of. `warn` marks the probe-failed case, which must not read as a clean success.
  */
 export const priorWorkClause = (
@@ -210,15 +224,15 @@ export const priorWorkClause = (
 ): { readonly text: string; readonly warn: boolean } | undefined => {
   if (probe.kind === 'unknown') {
     return {
-      text: `couldn't read git stash (${probe.error}); a rejected diff there would be restored on the next attempt`,
+      text: `couldn't read git stash (${probe.error}); ${unreadStashOutcome(restoresUnread(fact))}`,
       warn: true,
     };
   }
   if (probe.kind === 'none') return undefined;
   if (fact?.nextAttempt === 'continue') {
-    return { text: `next attempt continues from its rejected diff (${formatDiffStat(probe.stat)})`, warn: false };
+    return { text: `next attempt continues from its earlier work (${formatDiffStat(probe.stat)})`, warn: false };
   }
-  return { text: 'next attempt starts fresh; its rejected diff stays in git stash', warn: false };
+  return { text: 'next attempt starts fresh; its earlier work stays in git stash', warn: false };
 };
 
 /** The toast for an Esc at the prior-work question — nothing was written. */

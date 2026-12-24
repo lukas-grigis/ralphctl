@@ -48,10 +48,13 @@ import {
   type SprintDetailHandlers,
 } from '@src/application/ui/tui/views/sprint-detail-internals/detail-handlers.ts';
 import { buildShortcutsActions } from '@src/application/ui/tui/views/sprint-detail-internals/detail-shortcuts-actions.ts';
+import type { PublishPlan } from '@src/application/ui/tui/views/sprint-detail-internals/publish-ticket.ts';
 import type { SprintDetailContentProps } from '@src/application/ui/tui/views/sprint-detail-internals/detail-content.tsx';
 
 export interface SprintDetailProps extends Readonly<Record<string, unknown>> {
   readonly sprintId: SprintId;
+  /** Opened to unblock: start on the first blocked task, so `u` works at once. */
+  readonly focusBlocked?: boolean;
 }
 
 interface FocusedSelection {
@@ -117,6 +120,7 @@ interface UseFocusModelArgs {
   readonly loaded: boolean;
   /** Feeds the third `focusedStuckTask` case — a `todo` task stranded on a `review` sprint. */
   readonly sprintStatus: Sprint['status'] | undefined;
+  readonly focusBlocked: boolean;
 }
 
 export interface FocusModel extends FocusedSelection {
@@ -139,7 +143,7 @@ export interface FocusModel extends FocusedSelection {
  * not unmounted) so it never double-handles a keypress once the override engages.
  */
 const useFocusModel = (args: UseFocusModelArgs): FocusModel => {
-  const { focusList, ticketsEditable, modalOpen, loaded, sprintStatus } = args;
+  const { focusList, ticketsEditable, modalOpen, loaded, sprintStatus, focusBlocked } = args;
   const { rows } = useBreakpoint();
   const focusVisibleRows = Math.max(8, sectionWindowCards(rows) * 2);
   // Id-stable cursor over the flat focus list. Items are keyed as `ticket:<id>` / `task:<id>`
@@ -148,6 +152,12 @@ const useFocusModel = (args: UseFocusModelArgs): FocusModel => {
   const getFocusItemId = useMemo(() => focusItemId, []);
 
   const [jumpOverrideIdx, setJumpOverrideIdx] = useState<number | undefined>(undefined);
+  const [seedPending, setSeedPending] = useState(focusBlocked);
+  // During render, not in an effect: the first painted list already has the cursor on the blocked task.
+  if (seedPending && loaded) {
+    setSeedPending(false);
+    setJumpOverrideIdx(nextBlockedIndex(focusList, -1));
+  }
 
   const { focusedIndex: listCursorIdx } = useListWindow<FocusItem>({
     items: focusList,
@@ -211,7 +221,6 @@ const buildDetailHints = (args: BuildDetailHintsArgs): readonly ViewHint[] => {
   const canPublish = focusedTicketRow !== undefined && sprint?.status !== 'done';
   return [
     { keys: '↑/↓', label: 'move' },
-    { keys: 'n', label: 'flows' },
     { keys: '↵/o', label: inDetail ? 'toggle' : 'expand' },
     // `esc/q` collapses all expanded cards; only shown while in detail mode so the hint
     // doesn't compete with the global `esc → back` behavior when nothing is expanded.
@@ -219,10 +228,14 @@ const buildDetailHints = (args: BuildDetailHintsArgs): readonly ViewHint[] => {
     { keys: 'a', label: 'add', enabledWhen: ticketsEditable },
     { keys: 'e', label: 'edit', enabledWhen: canEdit },
     { keys: 'd', label: 'remove', enabledWhen: ticketsEditable },
-    { keys: 'p', label: 'publish', enabledWhen: canPublish },
+    {
+      keys: 'p',
+      label: focusedTicketRow?.link === undefined ? 'create issue' : 'comment on issue',
+      enabledWhen: canPublish,
+    },
     // Surface the `m` chord only when this sprint is not already the current one — once
     // they match, the action is a no-op and the hint adds noise. Suppressed while a
-    // stuck task or ticket is focused so `u unblock` / `p publish` stay on one 100-column
+    // stuck task or ticket is focused so `u unblock` / `p create issue` stay on one 100-column
     // line without competing for horizontal space.
     {
       keys: 'm',
@@ -276,7 +289,7 @@ const useSprintDetailData = (): SprintDetailData => {
   const deps = useDeps();
   const router = useRouter();
   const ui = useOverlayState();
-  const { sprintId } = useViewProps<SprintDetailProps>();
+  const { sprintId, focusBlocked } = useViewProps<SprintDetailProps>();
   const selection = useSelection();
 
   const { state, project, reload } = useSprintBundle({ sprintId, deps });
@@ -299,6 +312,7 @@ const useSprintDetailData = (): SprintDetailData => {
     modalOpen: ui.modalOpen,
     loaded: state.kind === 'ok',
     sprintStatus: sprint?.status,
+    focusBlocked: focusBlocked === true,
   });
 
   return {
@@ -321,6 +335,7 @@ interface BuildSprintDetailResultArgs {
   readonly ui: OverlayApi;
   readonly confirmRemove: Ticket | undefined;
   readonly setConfirmRemove: (ticket: Ticket | undefined) => void;
+  readonly confirmPublish: PublishPlan | undefined;
   readonly project: Project | undefined;
   readonly focusList: readonly FocusItem[];
   readonly focus: FocusModel;
@@ -339,6 +354,7 @@ const buildSprintDetailResult = (args: BuildSprintDetailResultArgs): UseSprintDe
     ui,
     confirmRemove,
     setConfirmRemove,
+    confirmPublish,
     project,
     focusList,
     focus,
@@ -363,6 +379,8 @@ const buildSprintDetailResult = (args: BuildSprintDetailResultArgs): UseSprintDe
       confirmRemove,
       onCancelRemove: () => setConfirmRemove(undefined),
       onRemoveConfirmed: (target, confirmed) => void handlers.handleRemoveConfirmed(target, confirmed),
+      confirmPublish,
+      onPublishConfirmed: (plan, confirmed) => void handlers.handlePublishConfirmed(plan, confirmed),
       project,
       focusList,
       cursorIdx: focus.cursorIdx,
@@ -403,6 +421,7 @@ export const useSprintDetailBody = (): UseSprintDetailBodyResult => {
 
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmRemove, setConfirmRemove] = useState<Ticket | undefined>(undefined);
+  const [confirmPublish, setConfirmPublish] = useState<PublishPlan | undefined>(undefined);
   const [feedback, setFeedback] = useState<string | undefined>(undefined);
   const inDetail = openIds.size > 0;
 
@@ -416,15 +435,7 @@ export const useSprintDetailBody = (): UseSprintDetailBodyResult => {
   const queue = usePromptQueue();
   useSprintStatusChipSync(sprint, selection);
 
-  useViewHints(
-    buildDetailHints({
-      inDetail,
-      ticketsEditable,
-      sprint,
-      currentSprintId: selection.sprintId,
-      focus,
-    })
-  );
+  useViewHints(buildDetailHints({ inDetail, ticketsEditable, sprint, currentSprintId: selection.sprintId, focus }));
 
   const handlers = buildSprintDetailHandlers({
     sprint,
@@ -438,12 +449,13 @@ export const useSprintDetailBody = (): UseSprintDetailBodyResult => {
     unblockTask: useUnblockTask().unblockOne,
     project,
     setConfirmRemove,
+    setConfirmPublish,
     publishInFlightRef,
   });
 
   useSprintDetailShortcuts({
     modalOpen: ui.modalOpen,
-    confirmRemoveActive: confirmRemove !== undefined,
+    confirmActive: confirmRemove !== undefined || confirmPublish !== undefined,
     sprint,
     inDetail,
     ticketsEditable,
@@ -480,6 +492,7 @@ export const useSprintDetailBody = (): UseSprintDetailBodyResult => {
     ui,
     confirmRemove,
     setConfirmRemove,
+    confirmPublish,
     project,
     focusList,
     focus,

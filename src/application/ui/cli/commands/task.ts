@@ -9,7 +9,12 @@ import {
 } from '@src/domain/entity/task-prior-work.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import { formatDiffStat } from '@src/domain/value/diff-stat.ts';
-import { probeTaskQuarantine, type QuarantineProbe } from '@src/application/ui/shared/prior-work.ts';
+import {
+  probeTaskQuarantine,
+  type QuarantineProbe,
+  restoresUnread,
+  unreadStashOutcome,
+} from '@src/application/ui/shared/prior-work.ts';
 import { TaskId } from '@src/domain/value/id/task-id.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
@@ -19,6 +24,7 @@ import {
   SPRINT_OPTION_DESC,
   SPRINT_OPTION_FLAGS,
   type SprintOpt,
+  unblockCommand,
 } from '@src/application/ui/cli/resolve-sprint-selection.ts';
 import { unblockTaskLocked } from '@src/application/ui/shared/unblock-task-locked.ts';
 import { evaluationArtifactSprintPath, latestRecordedEvaluation } from '@src/business/task/evaluation-artifact.ts';
@@ -28,7 +34,7 @@ import { messageOf } from '@src/domain/value/error/error-message.ts';
 
 const listTasksAction = async (opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot);
+  const sprintId = await resolveSprintForCli(opts.sprint, storage.stateRoot, deps.sprintRepo);
   if (sprintId === undefined) return;
   const result = await deps.taskRepo.findBySprintId(sprintId);
   if (!okOrFail(result)) return;
@@ -37,13 +43,20 @@ const listTasksAction = async (opts: SprintOpt): Promise<void> => {
     return;
   }
   for (const t of result.value) {
-    process.stdout.write(`${formatTaskLine(t)}\n`);
+    process.stdout.write(`${formatTaskLine(t, String(sprintId))}\n`);
   }
 };
 
 const showTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const result = await deps.taskRepo.findById(sprintId, taskId);
@@ -57,7 +70,14 @@ const showTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void>
  */
 const evaluationTaskAction = async (rawTaskId: string, opts: SprintOpt): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const loaded = await deps.taskRepo.findById(sprintId, taskId);
@@ -107,6 +127,7 @@ interface PriorWorkPlan {
 
 const CAUSE_PHRASE: Partial<Record<BlockCause, string>> = {
   'budget-exhausted': 'an attempt-budget block',
+  'commit-rejected': 'a commit hook refusal',
   'generator-self-block': 'a self-block',
   'operator-cancelled': 'an operator cancel',
   'post-verify-regression': 'a post-verify regression',
@@ -146,18 +167,25 @@ const planPriorWork = async (
 };
 
 const STARTS_FRESH = 'starts fresh';
-const CONTINUES = 'continues from the rejected diff';
+const CONTINUES = 'continues from the earlier work';
 
 const describeChoice = (fact: QuarantinedDiff | undefined): string =>
   fact?.nextAttempt === 'fresh'
     ? STARTS_FRESH
     : fact?.nextAttempt === 'continue'
       ? CONTINUES
-      : 'restores the rejected diff (no choice recorded)';
+      : 'restores the earlier work (no choice recorded)';
 
 const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<void> => {
   const { deps, storage } = await bootstrapApp();
-  const ids = await resolveSprintAndIdForCli(opts.sprint, storage.stateRoot, rawTaskId, TaskId.parse, 'task');
+  const ids = await resolveSprintAndIdForCli(
+    opts.sprint,
+    storage.stateRoot,
+    deps.sprintRepo,
+    rawTaskId,
+    TaskId.parse,
+    'task'
+  );
   if (ids === undefined) return;
   const { sprintId, id: taskId } = ids;
   const loaded = await deps.taskRepo.findById(sprintId, taskId);
@@ -177,8 +205,8 @@ const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<
     `unblocked task '${sanitizeDisplayText(result.value.task.name, DISPLAY_TEXT_MAX_CHARS)}' (${taskRef})\n`
   );
   const sprintRef = String(sprintId);
-  writePriorWorkReport(plan, loaded.value, opts.priorWork, sprintRef, taskRef);
-  const retry = `ralphctl task unblock --sprint ${sprintRef} ${taskRef}`;
+  writePriorWorkReport(plan, loaded.value, result.value.quarantinedDiff, opts.priorWork, sprintRef, taskRef);
+  const retry = unblockCommand(sprintRef, taskRef);
   // A settled sprint coming back open changes what the operator can do with it (a closed one holds the project
   // again), so it is reported, never left to a log line the CLI doesn't render.
   const reopened = result.value.sprintReopened;
@@ -211,6 +239,7 @@ const unblockTaskAction = async (rawTaskId: string, opts: UnblockOpts): Promise<
 const writePriorWorkReport = (
   plan: PriorWorkPlan,
   before: Task,
+  after: QuarantinedDiff | undefined,
   flag: PriorWorkChoice | undefined,
   sprintRef: string,
   taskRef: string
@@ -220,20 +249,18 @@ const writePriorWorkReport = (
     process.stderr.write(
       flag !== undefined
         ? `note: couldn't read git stash (${probe.error}) — recorded --prior-work ${flag} anyway\n`
-        : `note: couldn't read git stash (${probe.error}); a rejected diff there would be restored on the next attempt\n`
+        : `note: couldn't read git stash (${probe.error}); ${unreadStashOutcome(restoresUnread(after))}\n`
     );
     return;
   }
   if (probe.kind === 'none') {
     if (flag !== undefined) {
-      process.stderr.write(
-        'note: no rejected diff in git stash for this task — --prior-work has nothing to apply to\n'
-      );
+      process.stderr.write('note: no earlier work in git stash for this task — --prior-work has nothing to apply to\n');
     }
     return;
   }
   const choice = plan.decision?.choice ?? 'fresh';
-  process.stdout.write(`rejected diff in git stash: ${probe.stashMessage} — ${formatDiffStat(probe.stat)}\n`);
+  process.stdout.write(`earlier work in git stash: ${probe.stashMessage} — ${formatDiffStat(probe.stat)}\n`);
   if (before.status === 'todo') {
     const now = choice === 'fresh' ? STARTS_FRESH : CONTINUES;
     process.stdout.write(`next attempt: ${now} (was: ${describeChoice(before.quarantinedDiff)})\n`);
@@ -248,9 +275,7 @@ const writePriorWorkReport = (
   process.stdout.write(`next attempt: ${effect}\n`);
   if (plan.defaulted) {
     const verb = other === 'continue' ? 'to continue from it instead' : 'to start fresh instead';
-    process.stdout.write(
-      `      ${verb}: ralphctl task unblock --sprint ${sprintRef} ${taskRef} --prior-work ${other}\n`
-    );
+    process.stdout.write(`      ${verb}: ${unblockCommand(sprintRef, taskRef)} --prior-work ${other}\n`);
   }
 };
 
@@ -283,14 +308,14 @@ export const registerTaskCommand = (program: Command): void => {
     .addOption(
       new Option(
         '--prior-work <choice>',
-        'what the next attempt does with its quarantined rejected diff (default depends on why it stopped)'
+        'what the next attempt does with its earlier work in git stash (default depends on why it stopped)'
       ).choices(['continue', 'fresh'])
     )
     .action(unblockTaskAction);
 };
 
 /** `task list`'s one line per task. */
-const formatTaskLine = (t: Task): string => {
+const formatTaskLine = (t: Task, sprintRef: string): string => {
   const orderStr = String(t.order).padStart(3, ' ');
   const show = (text: string): string => sanitizeDisplayText(text, DISPLAY_TEXT_MAX_CHARS);
   const head = `${orderStr}.  ${String(t.id)}  [${t.status.padEnd(8)}]  ${show(t.name)}`;
@@ -298,10 +323,10 @@ const formatTaskLine = (t: Task): string => {
   if (t.status === 'todo' && fact !== undefined) {
     const next =
       fact.nextAttempt === 'fresh'
-        ? 'starts fresh — rejected diff stays in git stash'
+        ? 'starts fresh — earlier work stays in git stash'
         : fact.nextAttempt === 'continue'
-          ? 'continues from the rejected diff'
-          : 'restores the rejected diff in git stash (no choice recorded)';
+          ? 'continues from the earlier work'
+          : 'restores the earlier work in git stash (no choice recorded)';
     return `${head}\n       next attempt: ${next}`;
   }
   if (t.status !== 'blocked') return head;
@@ -315,6 +340,6 @@ const formatTaskLine = (t: Task): string => {
     lines.push(`       stash: ${fact.stashMessage}${stat}`);
   }
   const flagHint = fact !== undefined ? ' [--prior-work continue|fresh]' : '';
-  lines.push(`       recover with: ralphctl task unblock ${String(t.id)}${flagHint}`);
+  lines.push(`       recover with: ${unblockCommand(sprintRef, String(t.id))}${flagHint}`);
   return lines.join('\n');
 };

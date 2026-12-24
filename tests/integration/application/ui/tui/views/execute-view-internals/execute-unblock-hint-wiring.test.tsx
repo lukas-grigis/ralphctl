@@ -64,18 +64,24 @@ const depsWithTasks = (tasks: readonly Task[], sprint: Sprint = makeReviewSprint
     },
   }) as unknown as AppDeps;
 
-/** The footer hint strip — identified by `re-run`, which only the settled hint set publishes. */
-const hintStrip = (frame: string): string => frame.split('\n').find((line) => line.includes('re-run')) ?? '';
+/** The footer hint strip — identified by `r flows`, which only the settled hint set publishes. */
+const hintStrip = (frame: string): string => frame.split('\n').find((line) => line.includes('r flows')) ?? '';
 
-const renderSettled = async (sessionId: string, tasks: readonly Task[], sprint: Sprint = makeReviewSprint()) => {
+const renderSettled = async (
+  sessionId: string,
+  tasks: readonly Task[],
+  sprint: Sprint = makeReviewSprint(),
+  opts: { readonly flowId?: string } = {}
+) => {
   const sessions = createSessionManager();
   sessions.register({
     runner: fakeRunner(sessionId, 'completed'),
-    flowId: 'implement',
+    flowId: opts.flowId ?? 'implement',
     title: 'Implement — Unblock Hint',
     pinnedProjectId: PROJECT_ID,
     pinnedSprintId: SPRINT_ID,
     pinnedSprintLabel: 'Demo Sprint',
+    ...(opts.flowId === undefined ? { taskNames: new Map(tasks.map((t) => [String(t.id), t.name])) } : {}),
   });
 
   const { result } = renderView(<ExecuteView />, {
@@ -83,7 +89,7 @@ const renderSettled = async (sessionId: string, tasks: readonly Task[], sprint: 
     initial: { id: 'execute', props: { sessionId } },
     sessions,
   });
-  await waitForViewReady(result, (f) => f.includes('re-run'));
+  await waitForViewReady(result, (f) => f.includes('r flows'));
   return result;
 };
 
@@ -97,18 +103,45 @@ describe('ExecuteView — settled-run `u unblock` hint wiring', () => {
 
     const strip = hintStrip(result.lastFrame() ?? '');
     expect(strip).toContain('home');
-    expect(strip).toContain('re-run');
+    expect(strip).toContain('r flows');
     expect(strip).toContain('unblock');
+  });
+
+  it('names neither u nor v on a run that shows steps instead of tasks', async () => {
+    const evaluated = {
+      ...blockedTask('graded, then stuck'),
+      attempts: [{ n: 1, status: 'failed', finishedAt: null, evaluation: { status: 'failed', file: 'evaluation.md' } }],
+    } as unknown as Task;
+    const result = await renderSettled('r-hint-steps', [evaluated], makeReviewSprint(), { flowId: 'close-sprint' });
+    // The next-step row proves the poll has landed the blocked, evaluated task.
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('unblock 1 blocked task'), {
+      label: 'the polled task list has reached the settled card',
+    });
+    const strip = hintStrip(result.lastFrame() ?? '');
+    expect(strip).toContain('progress');
+    expect(strip).not.toContain('evaluation');
+    expect(strip).not.toContain('unblock');
+  });
+
+  it('names v on a settled run whose task list holds an evaluated task', async () => {
+    const evaluated = {
+      ...makeTodoTask({ name: 'graded' }),
+      attempts: [{ n: 1, status: 'failed', finishedAt: null, evaluation: { status: 'failed', file: 'evaluation.md' } }],
+    } as unknown as Task;
+    const result = await renderSettled('r-hint-evaluated', [evaluated]);
+    await waitForPredicate(() => hintStrip(result.lastFrame() ?? '').includes('evaluation'), {
+      label: 'settled hint strip advertises `v evaluation`',
+    });
   });
 
   it('omits the hint when no task is blocked', async () => {
     // An ACTIVE sprint so the settled card's Next-steps block prints a `taskState`-DERIVED line:
-    // `run implement · 1 task pending` only exists once the poll has landed a resumable task
+    // `run implement · 1 task to build and review` only exists once the poll has landed a resumable task
     // (before that the same row reads "no task is left to run"). Waiting for the strip itself
     // would settle on the first paint, where `taskState` is still undefined — i.e. the negative
     // below would pass against a build that never wires the flag at all.
     const result = await renderSettled('r-hint-clean', [makeTodoTask({ name: 'still runnable' })], makeActiveSprint());
-    await waitForPredicate(() => (result.lastFrame() ?? '').includes('task pending'), {
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('task to build'), {
       label: 'the polled task list has reached the settled card',
     });
 

@@ -1,4 +1,4 @@
-/** Human-readable section title per flow id. */
+/** Human-readable title per flow id, in sentence case like every other screen title. */
 const FLOW_TITLES: Record<string, string> = {
   implement: 'Implement',
   refine: 'Refine',
@@ -7,14 +7,14 @@ const FLOW_TITLES: Record<string, string> = {
   review: 'Review',
   'create-pr': 'Create PR',
   readiness: 'Readiness',
-  'detect-scripts': 'Detect Scripts',
-  'detect-skills': 'Detect Skills',
-  'create-sprint': 'Create Sprint',
-  'close-sprint': 'Close Sprint',
-  'add-ticket': 'Add Ticket',
-  'remove-ticket': 'Remove Ticket',
-  'export-context': 'Export Context',
-  'export-requirements': 'Export Requirements',
+  'detect-scripts': 'Detect scripts',
+  'detect-skills': 'Detect skills',
+  'create-sprint': 'Create sprint',
+  'close-sprint': 'Close sprint',
+  'add-ticket': 'Add ticket',
+  'remove-ticket': 'Remove ticket',
+  'export-context': 'Export context',
+  'export-requirements': 'Export requirements',
   doctor: 'Doctor',
   settings: 'Settings',
 };

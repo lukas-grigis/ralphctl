@@ -54,7 +54,7 @@ export const launchIdeate = async (ctx: LaunchContext): Promise<LaunchResult> =>
       toPlanReviewTasks(proposedTasks, snapshot.project?.repositories ?? []),
       findings
     );
-    const answered = await deps.interactive.askConfirm({ message });
+    const answered = await deps.interactive.askConfirm({ message, escLabel: 'reject' });
     return { accept: answered.ok && answered.value };
   };
   const element: Element<IdeateCtx> = createIdeateFlow(

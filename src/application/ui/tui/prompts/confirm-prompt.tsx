@@ -21,6 +21,8 @@ export interface ConfirmPromptProps {
    * move the cursor before committing.
    */
   readonly defaultYes?: boolean;
+  /** What Esc does here, shown after `esc` in the hint row. Defaults to "cancel". */
+  readonly escLabel?: string;
 }
 
 export const ConfirmPrompt = ({
@@ -28,6 +30,7 @@ export const ConfirmPrompt = ({
   onSubmit,
   onCancel,
   defaultYes = true,
+  escLabel = 'cancel',
 }: ConfirmPromptProps): React.JSX.Element => {
   const [yes, setYes] = useState(defaultYes);
 
@@ -60,7 +63,7 @@ export const ConfirmPrompt = ({
         <Text> </Text>
         <Pill on={!yes} label="No" />
       </Box>
-      <Text dimColor>↵ submit · y/n quick · esc cancel</Text>
+      <Text dimColor>↵ submit · y/n quick · esc {escLabel}</Text>
     </Box>
   );
 };

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Result } from '@src/domain/result.ts';
 import { AbsolutePath } from '@src/domain/value/absolute-path.ts';
 import { AbortError } from '@src/domain/value/error/abort-error.ts';
+import { ParseError } from '@src/domain/value/error/parse-error.ts';
 import { RateLimitError } from '@src/domain/value/error/rate-limit-error.ts';
 import { MigrationGapError } from '@src/domain/value/error/migration-gap-error.ts';
 import { StorageError } from '@src/domain/value/error/storage-error.ts';
@@ -268,6 +269,74 @@ describe('validateSignalsFileWithCorrectiveRetry', () => {
     );
     expect(result.ok).toBe(true);
     expect(correctiveSeen).toContain('not valid JSON');
+  });
+
+  it('moves each rejected file aside before its nudge and names the saved copy', async () => {
+    writeFileSync(signalsPath, BAD_SHAPE);
+    const secondDraft = '{ not json';
+    const seen: Array<{ corrective: string; signalsPresent: boolean }> = [];
+    const result = await validateSignalsFileWithCorrectiveRetry(
+      {
+        outputDir: unwrapPath(tmp),
+        logger: noopLogger,
+        correctiveRetries: 2,
+        selfContainedContext: 'ctx',
+        reinvoke: async (corrective: Prompt, attempt: number) => {
+          seen.push({ corrective, signalsPresent: existsSync(signalsPath) });
+          writeFileSync(signalsPath, attempt === 1 ? secondDraft : VALID);
+          return Result.ok(undefined);
+        },
+      },
+      contract
+    );
+    expect(result.ok).toBe(true);
+    expect(seen.map((s) => s.signalsPresent)).toEqual([false, false]);
+    const saved = [join(tmp, 'signals.rejected-1.json'), join(tmp, 'signals.rejected-2.json')];
+    expect(saved.map((p) => readFileSync(p, 'utf8'))).toEqual([BAD_SHAPE, secondDraft]);
+    expect(seen[0]?.corrective).toContain(saved[0]);
+    expect(seen[1]?.corrective).toContain(saved[1]);
+    expect(seen[1]?.corrective).not.toContain(saved[0]);
+    expect(readFileSync(signalsPath, 'utf8')).toBe(VALID);
+  });
+
+  it('repeats the problems of the saved copy when a nudge writes nothing', async () => {
+    writeFileSync(signalsPath, BAD_SHAPE);
+    const seen: string[] = [];
+    const result = await validateSignalsFileWithCorrectiveRetry(
+      {
+        outputDir: unwrapPath(tmp),
+        logger: noopLogger,
+        correctiveRetries: 2,
+        selfContainedContext: 'ctx',
+        reinvoke: async (corrective: Prompt) => {
+          seen.push(corrective);
+          return Result.ok(undefined);
+        },
+      },
+      contract
+    );
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toContain('schema validation');
+    expect(seen[1]).toContain(join(tmp, 'signals.rejected-1.json'));
+    expect(result.ok ? undefined : result.error).toBeInstanceOf(ParseError);
+  });
+
+  it('names no saved copy when the file was never written', async () => {
+    let correctiveSeen = '';
+    await validateSignalsFileWithCorrectiveRetry(
+      {
+        outputDir: unwrapPath(tmp),
+        logger: noopLogger,
+        correctiveRetries: 1,
+        selfContainedContext: 'ctx',
+        reinvoke: async (corrective: Prompt) => {
+          correctiveSeen = corrective;
+          return Result.ok(undefined);
+        },
+      },
+      contract
+    );
+    expect(correctiveSeen).not.toContain('signals.rejected');
   });
 
   it('self-blocks on a non-correctable spawn error surfaced by the corrective re-invoke', async () => {

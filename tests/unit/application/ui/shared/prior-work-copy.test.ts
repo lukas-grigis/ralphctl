@@ -31,41 +31,41 @@ describe('priorWorkNotice', () => {
     expect(priorWorkNotice(t, 'execute')).toEqual({
       tone: 'dim',
       icon: 'i',
-      text: 'rejected diff kept in git stash · 5 files +142 -38 · u decides what the next attempt does',
+      text: 'earlier work kept in git stash · 5 files +142 -38 · u decides what the next attempt does',
     });
     expect(priorWorkNotice(t, 'sprint-detail')?.text).toContain('u unblocks and decides what the next attempt does');
   });
 
   it('blocked: no u clause while u is unavailable (a run is live)', () => {
     expect(priorWorkNotice(blocked(fact()), 'execute', { unblockKey: false })?.text).toBe(
-      'rejected diff kept in git stash · 5 files +142 -38'
+      'earlier work kept in git stash · 5 files +142 -38'
     );
   });
 
   it('todo: fresh / continue / legacy', () => {
     expect(priorWorkNotice(todo(fact({ nextAttempt: 'fresh' })))?.text).toBe(
-      'next attempt starts fresh · rejected diff stays in git stash (5 files +142 -38)'
+      'next attempt starts fresh · earlier work stays in git stash (5 files +142 -38)'
     );
     expect(priorWorkNotice(todo(fact({ nextAttempt: 'continue' })))?.text).toBe(
-      'next attempt continues from the rejected diff · 5 files +142 -38'
+      'next attempt continues from the earlier work · 5 files +142 -38'
     );
     expect(priorWorkNotice(todo(fact()))?.text).toBe(
-      'next attempt restores the rejected diff in git stash (no choice recorded)'
+      'next attempt restores the earlier work in git stash (no choice recorded)'
     );
   });
 
   it('attempt stamps', () => {
     expect(priorWorkNotice(running({ kind: 'restored', stashMessage: 'm', stat }))?.text).toBe(
-      'continued from earlier rejected work · 5 files +142 -38'
+      'continued from earlier work · 5 files +142 -38'
     );
     expect(priorWorkNotice(running({ kind: 'kept-by-choice', stashMessage: 'm' }))?.text).toBe(
-      'started fresh by choice · rejected diff still in git stash'
+      'started fresh by choice · earlier work still in git stash'
     );
     const n = priorWorkNotice(
       running({ kind: 'not-restored', stashMessage: 'm', reason: 'dirty-tree', uncommittedPaths: 3 })
     );
     expect(n?.tone).toBe('warning');
-    expect(n?.text).toBe('earlier rejected work not restored — tree had 3 uncommitted changes; still in git stash');
+    expect(n?.text).toBe('earlier work not restored — tree had 3 uncommitted changes; still in git stash');
   });
 
   it.each([

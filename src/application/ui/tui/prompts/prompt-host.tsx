@@ -78,6 +78,10 @@ export const PromptHost = ({ queue }: PromptHostProps): React.JSX.Element | null
   );
 };
 
+/** Esc rejects the ask, and an unanswered ask ends the run waiting on it, so the hint says so. */
+const escLabelFor = (prompt: PendingPrompt): string =>
+  prompt.escLabel ?? (prompt.sessionId !== undefined ? 'cancel run' : 'cancel');
+
 const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Element => {
   // A stale prompt's handler can fire once more before unmount; never let it answer the next head.
   const isLive = (): boolean => queue.head?.id === prompt.id;
@@ -87,6 +91,7 @@ const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Elem
   const cancel = (): void => {
     if (isLive()) queue.rejectHead(new Error('cancelled by user'));
   };
+  const escLabel = escLabelFor(prompt);
 
   switch (prompt.kind) {
     case 'text':
@@ -97,6 +102,7 @@ const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Elem
           {...(prompt.validate !== undefined ? { validate: prompt.validate } : {})}
           onSubmit={submit}
           onCancel={cancel}
+          escLabel={escLabel}
         />
       );
     case 'textarea':
@@ -106,6 +112,7 @@ const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Elem
           {...(prompt.initial !== undefined ? { initial: prompt.initial } : {})}
           onSubmit={submit}
           onCancel={cancel}
+          escLabel={escLabel}
         />
       );
     case 'confirm':
@@ -115,10 +122,19 @@ const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Elem
           {...(prompt.defaultValue !== undefined ? { defaultYes: prompt.defaultValue } : {})}
           onSubmit={submit}
           onCancel={cancel}
+          escLabel={escLabel}
         />
       );
     case 'choice':
-      return <SelectPrompt message={prompt.message} options={prompt.options} onSubmit={submit} onCancel={cancel} />;
+      return (
+        <SelectPrompt
+          message={prompt.message}
+          options={prompt.options}
+          onSubmit={submit}
+          onCancel={cancel}
+          escLabel={escLabel}
+        />
+      );
     case 'multi-choice':
       return (
         <MultiSelectPrompt
@@ -127,6 +143,7 @@ const renderPrompt = (prompt: PendingPrompt, queue: PromptQueue): React.JSX.Elem
           {...(prompt.initial !== undefined ? { initialSelectedValues: prompt.initial } : {})}
           onSubmit={submit}
           onCancel={cancel}
+          escLabel={escLabel}
         />
       );
   }

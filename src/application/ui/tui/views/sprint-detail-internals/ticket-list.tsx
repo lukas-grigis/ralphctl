@@ -15,6 +15,7 @@ import { StatusChip, taskStatusKind, ticketStatusKind } from '@src/application/u
 import { computeListWindow, OverflowRow } from '@src/application/ui/tui/components/windowed-list.tsx';
 import { glyphs, spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import { useBreakpoint } from '@src/application/ui/tui/runtime/use-breakpoint.ts';
+import { plural } from '@src/application/ui/shared/plural.ts';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
 import type { Task } from '@src/domain/entity/task.ts';
 import type { Ticket } from '@src/domain/entity/ticket.ts';
@@ -117,7 +118,7 @@ const TicketCard = ({
   >
     <Box>
       <Text dimColor>
-        {glyphs.bullet} {String(taskCount)} task{taskCount === 1 ? '' : 's'}
+        {glyphs.bullet} {plural(taskCount, 'task')}
       </Text>
       {ticket.link !== undefined && (
         <Text dimColor>

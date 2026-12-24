@@ -34,6 +34,7 @@ import {
   composeGeneratorHints,
   type GeneratorHintsInput,
 } from '@src/application/flows/implement/leaves/_shared/generator-hints.ts';
+import { listEarlierCommits } from '@src/application/flows/implement/leaves/_shared/earlier-commits.ts';
 import { positiveCountCarry } from '@src/application/flows/implement/leaves/_shared/nudge-count-carry.ts';
 import { attemptUsageCarry } from '@src/application/flows/implement/leaves/_shared/attempt-usage-carry.ts';
 import {
@@ -186,6 +187,8 @@ const buildEvaluatorPrompt = async (
     readonly generatorHints: string;
     /** Pre-composed reproduction body — see `EvaluatorInput.reproduction`'s docstring. */
     readonly reproduction: string | undefined;
+    /** This task's own commits from earlier attempts, which the uncommitted diff leaves out. */
+    readonly earlierCommits: readonly string[];
     /** Force the FULL prompt even on a resumed thread — the stale-resume `coldPrompt`. */
     readonly forceFull?: boolean;
   }
@@ -197,6 +200,7 @@ const buildEvaluatorPrompt = async (
     // Threaded only when non-empty so the `<generator_hints>` placeholder collapses cleanly.
     ...(args.generatorHints.length > 0 ? { generatorHints: args.generatorHints } : {}),
     ...(args.reproduction !== undefined ? { reproduction: args.reproduction } : {}),
+    earlierCommits: args.earlierCommits,
   };
 
   if (args.priorEvaluatorSessionId !== undefined && args.forceFull !== true) {
@@ -230,6 +234,15 @@ const EVALUATOR_GROUNDING = [
   'work, never this message.',
 ] as const;
 
+const evaluatorGrounding = (earlierCommits: readonly string[]): readonly string[] =>
+  earlierCommits.length === 0
+    ? EVALUATOR_GROUNDING
+    : [
+        ...EVALUATOR_GROUNDING,
+        'Earlier attempts at this task already committed work that this diff does not show. Review those',
+        `commits as part of it: ${earlierCommits.map((sha) => `\`git show ${sha}\``).join(', ')}.`,
+      ];
+
 /**
  * Build this turn's `callEvaluate` — selects + builds the prompt, then hands the rest of the turn
  * to {@link runRoleTurn} (persist prompt, spawn, validate with bounded corrective nudges, render
@@ -260,6 +273,8 @@ const makeEvaluatorCallEvaluate =
         ? await buildEvaluatorReproductionSection(deps.cwd, args.input.reproductionArtifact)
         : undefined;
 
+    const earlierCommits = await listEarlierCommits(deps.gitRunner, deps.cwd, task);
+
     const buildTurnPrompt = (forceFull: boolean): Promise<Result<Prompt, BuildPromptError>> =>
       buildEvaluatorPrompt(deps, {
         task,
@@ -269,6 +284,7 @@ const makeEvaluatorCallEvaluate =
         priorEvaluatorSessionId: args.input.priorEvaluatorSessionId,
         generatorHints: args.input.generatorHints,
         reproduction,
+        earlierCommits,
         forceFull,
       });
 
@@ -295,7 +311,7 @@ const makeEvaluatorCallEvaluate =
       selfContainedContext: selfContainedGrounding(
         args.input.workspaceRoot,
         outputContractSection,
-        EVALUATOR_GROUNDING
+        evaluatorGrounding(earlierCommits)
       ),
       // Publish every validated signal onto the one harness-signal channel.
       onSignals: (signals) => {

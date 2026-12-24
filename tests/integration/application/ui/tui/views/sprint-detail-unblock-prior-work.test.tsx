@@ -1,5 +1,5 @@
 /**
- * Sprint-detail `u` on a blocked task whose rejected diff sits in git stash: the operator is asked what the
+ * Sprint-detail `u` on a blocked task whose earlier work sits in git stash: the operator is asked what the
  * next attempt does with it (through the real prompt queue + host), the answer is persisted on the task, and
  * Esc writes nothing. Git is scripted — only the stash listing matters here.
  */
@@ -82,13 +82,13 @@ const openQuestion = async (result: ReturnType<typeof setup>['result']): Promise
   await waitForPredicate(() => (result.lastFrame() ?? '').includes('what should its next attempt do'));
 };
 
-describe('SprintDetailView — u asks about the rejected diff in git stash', () => {
+describe('SprintDetailView — u asks about the earlier work in git stash', () => {
   it('renders the question at 100 columns with the recommended option first', async () => {
     const { result, updated } = setup();
     await openQuestion(result);
 
     const frame = result.lastFrame() ?? '';
-    expect(frame).toContain('Unblock "Add retry" — what should its next attempt do with the rejected diff?');
+    expect(frame).toContain('Unblock "Add retry" — what should its next attempt do with the earlier work?');
     expect(frame).toContain('kept in git stash:');
     expect(frame).toContain('3 files +129 -21');
     expect(frame).toContain('suggested: start fresh');
@@ -107,7 +107,7 @@ describe('SprintDetailView — u asks about the rejected diff in git stash', () 
     expect(updated[0]?.status).toBe('todo');
     expect(updated[0]?.quarantinedDiff?.nextAttempt).toBe('fresh');
     expect(flat(result.lastFrame() ?? '')).toContain(
-      '✓ unblocked "Add retry" — next attempt starts fresh; its rejected diff stays in git stash'
+      '✓ unblocked "Add retry" — next attempt starts fresh; its earlier work stays in git stash'
     );
   });
 
@@ -117,11 +117,11 @@ describe('SprintDetailView — u asks about the rejected diff in git stash', () 
     result.stdin.write(DOWN);
     await tick(30);
     result.stdin.write(ENTER);
-    await waitForPredicate(() => (result.lastFrame() ?? '').includes('continues from its rejected diff'));
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('continues from its earlier work'));
 
     expect(updated[0]?.quarantinedDiff?.nextAttempt).toBe('continue');
     expect(flat(result.lastFrame() ?? '')).toContain(
-      '✓ unblocked "Add retry" — next attempt continues from its rejected diff (3 files +129 -21)'
+      '✓ unblocked "Add retry" — next attempt continues from its earlier work (3 files +129 -21)'
     );
   });
 

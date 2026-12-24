@@ -72,6 +72,7 @@ export const useRunSprintContext = ({
     pinnedSprint,
     pinnedSprintId,
     taskState,
+    pullRequestUrl: executionState?.pullRequestUrl ?? undefined,
     sprintRepo: deps.sprintRepo,
   });
 

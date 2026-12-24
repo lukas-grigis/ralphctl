@@ -148,7 +148,8 @@ const handleInsertionKey = (key: Key, input: string, insertAtCursor: InsertAtCur
 export interface TextPromptProps {
   readonly message: string;
   readonly onSubmit: (value: string) => void;
-  readonly onCancel: () => void;
+  /** Esc. Receives the unsubmitted text, so a wizard can step back without dropping it. */
+  readonly onCancel: (value: string) => void;
   readonly initial?: string;
   /**
    * Label shown after `esc` in the hint row. Defaults to "cancel"; wizards that interpret Esc
@@ -190,7 +191,7 @@ export const TextPrompt = ({
 
   usePromptInput((input, key) => {
     if (key.escape) {
-      onCancel();
+      onCancel(bufRef.current);
       return;
     }
     if (key.return) {

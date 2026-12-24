@@ -2,9 +2,14 @@ import { Result } from '@src/domain/result.ts';
 import type { Logger } from '@src/business/observability/logger.ts';
 import type { EventBus } from '@src/business/observability/event-bus.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import type { Attribution, VerifyRun, VerifyRunOutcome } from '@src/domain/entity/attempt.ts';
-import { attributeVerify, runVerifyGatesUseCase } from '@src/business/task/run-verify-script.ts';
-import type { RunVerifyScriptOutput } from '@src/business/task/run-verify-script.ts';
+import type { Attribution, VerifyRun } from '@src/domain/entity/attempt.ts';
+import {
+  attributeVerifyRun,
+  type RunVerifyScriptOutput,
+  runVerifyGatesUseCase,
+  type VerifyBaseline,
+} from '@src/business/task/run-verify-script.ts';
+import { preVerifyBaseline } from '@src/application/flows/implement/leaves/_shared/verify-run-summary.ts';
 import { normalizeVerifyGates, type VerifyGate } from '@src/domain/entity/repository.ts';
 import { gitDiffFootprint } from '@src/integration/io/git-operations.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
@@ -48,6 +53,9 @@ const SPAWN_ERROR_OUTCOME = 'spawn-error';
  *  - pre=failed,  post=failed  → `'baseline-broken'` — pre-existing failure; don't blame AI.
  *  - pre=spawn-error           → attribution skipped — unknown baseline state.
  *
+ * With several verify gates each gate is compared with its own pre result, and one break is enough for
+ * `'regressed'` (see `attributeVerifyRun`).
+ *
  * Ctx side effects mirror the original leaf so `settle-attempt` and `commit-task` continue
  * to read the same fields:
  *
@@ -77,14 +85,21 @@ const SPAWN_ERROR_OUTCOME = 'spawn-error';
  * budget exhausts this leaf stops setting the retry flag and the same red verify blocks the task —
  * a human then intervenes (today's behaviour, now reserved for genuine budget exhaustion).
  *
+ * ## A turn that already blocked itself
+ *
+ * When the attempt arrives here with a block reason (the generator asked a question, or a turn wrote no
+ * usable signals), the script still runs and its row is stored, but the outcome changes nothing: the
+ * reason stays, and no retry is granted. A re-run can't answer the question, and replacing the reason
+ * with "verify failed" would hide it from the operator.
+ *
  * Other attributions keep today's behaviour exactly: `clean` / `fixed-baseline` (post green → no
  * block), `baseline-broken` (escape hatch → no block, preserve verdict), and `undefined` (raw red
  * with no pre-verify evidence → block, no retry).
  *
  * ## Confirm-on-red (flaky gates)
  *
- * Unless the baseline was already red (`preOutcome === 'failed'` — that red never blocks, so a
- * re-run would be wasted), a gate that exits non-zero on its own is re-run ONCE on the same tree
+ * Unless the gate was already red in the baseline (that red never blocks, so a re-run would be
+ * wasted), a gate that exits non-zero on its own is re-run ONCE on the same tree
  * (see `confirmFailedGateOnce` on the use case) — a red run that changed the tree's work-product
  * fingerprint (an auto-fixer, codegen) is not re-run and its red stands. A red that does not reproduce is a flake: the row
  * is `'success'` with `flakyFailure` stamped, attribution is `'clean'`, a warn names the gate, and
@@ -120,7 +135,8 @@ export interface PostTaskVerifyLeafOpts {
   /**
    * Structured per-module verify gates. When present AND non-empty, the leaf runs THESE via
    * the multi-gate executor in `fail-fast` mode, SCOPED to the attempt's diff footprint (only
-   * gates whose `pathPrefix` matches a changed path). Footprint failure / empty → run ALL gates.
+   * gates whose `pathPrefix` matches a changed path). A gate that was already red doesn't stop the
+   * run. Footprint failure / empty → run ALL gates.
    * Absent → the leaf normalises `verifyScript` to a single catch-all gate (one code path). The
    * `'regressed'` attribution semantics are unchanged: a scoped red post on a green pre is still
    * `regressed`, because every post-executed gate also ran in pre's full set.
@@ -139,7 +155,7 @@ export interface PostTaskVerifyLeafOpts {
 interface LeafInput {
   readonly task: InProgressTask;
   readonly sprintId: SprintId;
-  readonly preOutcome?: VerifyRunOutcome;
+  readonly baseline?: VerifyBaseline;
   /**
    * True when the task was blocked BEFORE any gen-eval turn ran — i.e. pre-task-verify
    * hard-blocked (non-interactive red baseline / operator skip) and the loop's `shouldContinue`
@@ -269,7 +285,7 @@ const buildZeroTurnSkippedResult = (deps: Pick<PostTaskVerifyLeafDeps, 'clock'>,
  * but ONLY when the repo actually configured structured gates. The legacy single catch-all gate
  * matches every path, so computing a footprint for it is wasted git work; leave `scope` undefined
  * (all-run subset = the one gate). When gates ARE configured we compute the footprint and pass it
- * as scope; fail-fast stops at the first red scoped gate. CRITICAL fallback: a footprint failure
+ * as scope; fail-fast stops at the first scoped gate that rejects the work. CRITICAL fallback: a footprint failure
  * or an empty result runs ALL gates (scope undefined) — we never silently skip a gate.
  *
  * Reports `coveredAllGates` alongside the run so the caller can record WHETHER this outcome is
@@ -278,7 +294,7 @@ const buildZeroTurnSkippedResult = (deps: Pick<PostTaskVerifyLeafDeps, 'clock'>,
 const runPostVerifyGates = async (
   deps: PostTaskVerifyLeafDeps,
   opts: PostTaskVerifyLeafOpts,
-  preOutcome: VerifyRunOutcome | undefined,
+  baseline: VerifyBaseline | undefined,
   signal?: AbortSignal
 ): Promise<RunVerifyScriptOutput & { readonly coveredAllGates: boolean }> => {
   const gates = normalizeVerifyGates(opts.verifyScript, opts.verifyGates);
@@ -291,12 +307,10 @@ const runPostVerifyGates = async (
     mode: 'fail-fast',
     ...(scope !== undefined ? { scope } : {}),
     ...(opts.timeoutMs !== undefined ? { defaultTimeoutMs: opts.timeoutMs } : {}),
-    // Confirm a red once on the same tree so a flake isn't attributed `regressed`. Skipped on a
-    // red baseline: a `baseline-broken` red never blocks, so the re-run would be pure cost. The
-    // fingerprint keeps a gate that rewrote the tree on its red run from passing a re-run.
-    ...(preOutcome !== 'failed'
-      ? { confirmFailedGateOnce: { treeFingerprint: () => computeWorkProductFingerprint(deps.gitRunner, opts.cwd) } }
-      : {}),
+    ...(baseline !== undefined ? { baseline } : {}),
+    // Confirm a red once on the same tree so a flake isn't attributed `regressed`. The fingerprint
+    // keeps a gate that rewrote the tree on its red run from passing a re-run.
+    confirmFailedGateOnce: { treeFingerprint: () => computeWorkProductFingerprint(deps.gitRunner, opts.cwd) },
     clock: deps.clock,
     // Thread the chain abort signal so a Ctrl-C mid-verify kills the child promptly instead
     // of stranding the repo lock for the full verifyTimeout. `runVerifyShell` collapses the
@@ -314,7 +328,7 @@ const runPostVerifyGates = async (
 
 /**
  * Append the {@link VerifyRun} row to the attempt, stamp {@link Attribution} when both pre and
- * post outcomes are known (`attributeVerify` returns undefined for a spawn-error/skipped pre —
+ * post outcomes are known (`attributeVerifyRun` returns undefined for a spawn-error/skipped pre —
  * the field stays unset), and persist the updated task. A persist failure is logged but does not
  * fail the leaf — the audit row already lives on the in-memory task carried forward on ctx.
  */
@@ -327,7 +341,7 @@ const recordVerifyRun = async (
   let updated = appendAttemptVerifyRun(input.task, run);
   if (!updated.ok) return Result.error(updated.error);
 
-  const attribution = input.preOutcome !== undefined ? attributeVerify(input.preOutcome, run.outcome) : undefined;
+  const attribution = input.baseline !== undefined ? attributeVerifyRun(input.baseline, run) : undefined;
   if (attribution !== undefined) {
     const stamped = setAttemptAttribution(updated.value, attribution);
     if (!stamped.ok) return Result.error(stamped.error);
@@ -414,7 +428,7 @@ const createPostTaskVerifyExecute =
     const { run, rawOutput, spawnErrorMessage, coveredAllGates } = await runPostVerifyGates(
       deps,
       opts,
-      input.preOutcome,
+      input.baseline,
       signal
     );
 
@@ -472,12 +486,13 @@ const resolveLeafInput = (ctx: ImplementCtx, taskId: TaskId): LeafInput => {
   // it to ≥1 on its first turn, so `genEvalTurn === undefined` is precisely "zero turns ran" —
   // the pre-task-verify hard-block case. A turn-1 generator self-block has `genEvalTurn === 1`
   // and falls through to the real verify script.
+  const baseline = preVerifyBaseline(ctx.currentTask, ctx.lastPreVerifyOutcome);
   const preVerifyBlockedZeroTurn = ctx.lastBlockReason !== undefined && ctx.genEvalTurn === undefined;
   return {
     task: ctx.currentTask,
     sprintId: ctx.sprintId,
     preVerifyBlockedZeroTurn,
-    ...(ctx.lastPreVerifyOutcome !== undefined ? { preOutcome: ctx.lastPreVerifyOutcome } : {}),
+    ...(baseline !== undefined ? { baseline } : {}),
   };
 };
 
@@ -500,8 +515,12 @@ const projectLeafOutput = (ctx: ImplementCtx, out: LeafOutput, opts: PostTaskVer
   //   - fixed-baseline  — no block (post is green)
   //   - baseline-broken — no block (escape hatch; preserve AI's verdict)
   //   - undefined       — BLOCK on raw red post (no pre-verify evidence to clear it)
+  //
+  // A block reason already on ctx outranks all of this: the turn stopped for something a re-run
+  // can't supply (an answer, a config fix), and half-done edits failing verify are its consequence.
+  const alreadyBlocked = ctx.lastBlockReason !== undefined;
   const isRed = out.run.outcome === 'failed' || out.run.outcome === SPAWN_ERROR_OUTCOME;
-  const shouldBlock = isRed && out.attribution !== 'baseline-broken';
+  const shouldBlock = isRed && out.attribution !== 'baseline-broken' && !alreadyBlocked;
   const blockReason = shouldBlock
     ? out.attribution === 'regressed'
       ? `verify script regressed baseline (exit=${String(out.run.exitCode)}); harness will not commit on red`
@@ -515,7 +534,7 @@ const projectLeafOutput = (ctx: ImplementCtx, out: LeafOutput, opts: PostTaskVer
   // by the block guard; the retry-diff quarantine stashes the rejected diff). On the last
   // allowed attempt `budgetRemains` is false → block only, matching today's behaviour. The
   // running attempt counts as spent (start-attempt appended it), so a 3rd-of-3 attempt blocks.
-  const grantRetry = out.attribution === 'regressed' && budgetRemains(out.task, opts.maxAttempts);
+  const grantRetry = !alreadyBlocked && out.attribution === 'regressed' && budgetRemains(out.task, opts.maxAttempts);
   return {
     ...ctx,
     currentTask: out.task,
@@ -523,7 +542,8 @@ const projectLeafOutput = (ctx: ImplementCtx, out: LeafOutput, opts: PostTaskVer
     lastVerifyResult: verifyResult,
     // Carry the (cwd, outcome, coverage) tuple onto ctx so the NEXT task's pre-task-verify can
     // short-circuit when this post ran green over EVERY gate AND its working tree is still
-    // clean. The pre-task-verify leaf re-checks the tree itself via `git status --porcelain` —
+    // clean at the commit `commit-task` stamps on it (`verifiedHead`): a green tree that was set
+    // aside instead of committed proves nothing about HEAD. The pre-task-verify leaf re-checks both;
     // this field only asserts "these gates ran here and got this outcome." `coveredAllGates`
     // is false for a diff-scoped run, whose green says nothing about the gates it skipped.
     // Survives `settle-attempt` (which clears per-attempt fields only).

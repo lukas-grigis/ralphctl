@@ -5,6 +5,7 @@ import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
+import type { UpdateTask } from '@src/domain/repository/task/update-task.ts';
 import type { Logger } from '@src/business/observability/logger.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import type { VerifyRun } from '@src/domain/entity/attempt.ts';
@@ -18,6 +19,7 @@ import {
   isRedVerifyRetry,
   quarantineRetryDiffLeaf,
   retryStashMessage,
+  setsAsideRetryDiff,
 } from '@src/application/flows/implement/leaves/quarantine-retry-diff.ts';
 import { REJECTED_DIFF_PATCH_MAX_BYTES } from '@src/application/flows/implement/leaves/verify-log.ts';
 
@@ -61,6 +63,8 @@ const fakeGit = (opts?: {
   return { runner, calls };
 };
 
+const taskRepo: UpdateTask = { update: () => Promise.resolve(Result.ok(undefined)) };
+
 const recordingWriteFile = (fail = false): { writeFile: WriteFile; writes: Array<[string, string]> } => {
   const writes: Array<[string, string]> = [];
   const writeFile: WriteFile = (path, content) => {
@@ -102,6 +106,26 @@ describe('isRedVerifyRetry — composed-case guard', () => {
   });
 });
 
+describe('setsAsideRetryDiff — which granted retries start from a clean tree', () => {
+  const task = makeInProgressTaskWithRunningAttempt();
+  const retry: ImplementCtx = { sprintId: SPRINT_ID, currentTask: task, lastShouldFailAttempt: true };
+  const crash = { kind: 'crashed', reason: 'killed' } as const;
+
+  it('fires for a red verify and for a generator that died, while an attempt is left', () => {
+    expect(setsAsideRetryDiff(2)({ ...retry, lastBlockReason: 'regressed' })).toBe(true);
+    expect(setsAsideRetryDiff(2)({ ...retry, lastExit: { ...crash, role: 'generator' } })).toBe(true);
+  });
+
+  it('leaves the diff for the blocked-diff quarantine on the last attempt', () => {
+    expect(setsAsideRetryDiff(1)({ ...retry, lastBlockReason: 'regressed' })).toBe(false);
+    expect(setsAsideRetryDiff(1)({ ...retry, lastExit: { ...crash, role: 'generator' } })).toBe(false);
+  });
+
+  it('stays silent when only the reviewer died — that work is committed', () => {
+    expect(setsAsideRetryDiff(2)({ ...retry, lastExit: crash })).toBe(false);
+  });
+});
+
 describe('quarantineRetryDiffLeaf', () => {
   const ctxFor = (dirtyTask = makeInProgressTaskWithRunningAttempt()): ImplementCtx => ({
     sprintId: SPRINT_ID,
@@ -117,7 +141,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const task = makeInProgressTaskWithRunningAttempt();
     const { runner, calls } = fakeGit({ dirty: true });
     const { writeFile } = recordingWriteFile();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
 
     const out = await el.execute(ctxFor(task));
 
@@ -131,7 +155,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const task = makeInProgressTaskWithRunningAttempt();
     const { runner } = fakeGit({ dirty: true });
     const { writeFile, writes } = recordingWriteFile();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
 
     expect((await el.execute(ctxFor(task))).ok).toBe(true);
     expect(writes).toEqual([
@@ -164,7 +188,7 @@ describe('quarantineRetryDiffLeaf', () => {
       expect(task.attempts).toHaveLength(1);
       const { runner } = fakeGit({ dirty: true });
       const { writeFile, writes } = recordingWriteFile();
-      const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+      const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
 
       expect((await el.execute(ctxFor(task))).ok).toBe(true);
       expect(writes.map(([path]) => path)).toEqual([
@@ -176,7 +200,7 @@ describe('quarantineRetryDiffLeaf', () => {
       const task = unwrap(appendAttemptVerifyRun(revived(), redPost));
       const { runner } = fakeGit({ dirty: true });
       const { writeFile, writes } = recordingWriteFile();
-      const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+      const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
       expect((await el.execute(ctxFor(task))).ok).toBe(true);
 
       const retry = unwrap(startNextAttempt(unwrap(failCurrentAttempt(task, FIXED_LATER, 'failed')), FIXED_LATER));
@@ -197,7 +221,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const { runner } = fakeGit({ dirty: true, patch: 'x'.repeat(REJECTED_DIFF_PATCH_MAX_BYTES + 1) });
     const { writeFile, writes } = recordingWriteFile();
     const { logger, warns } = warnLogger();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile, taskRepo }, OPTS, task.id);
 
     expect((await el.execute(ctxFor(task))).ok).toBe(true);
     expect(writes).toEqual([]);
@@ -209,7 +233,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const { runner } = fakeGit({ dirty: true, showFails: true });
     const { writeFile, writes } = recordingWriteFile();
     const { logger, warns } = warnLogger();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile, taskRepo }, OPTS, task.id);
 
     expect((await el.execute(ctxFor(task))).ok).toBe(true);
     expect(writes).toEqual([]);
@@ -221,7 +245,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const { runner } = fakeGit({ dirty: true });
     const { writeFile } = recordingWriteFile(true);
     const { logger, warns } = warnLogger();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger, writeFile, taskRepo }, OPTS, task.id);
 
     expect((await el.execute(ctxFor(task))).ok).toBe(true);
     expect(warns).toHaveLength(1);
@@ -231,7 +255,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const task = makeInProgressTaskWithRunningAttempt();
     const { runner } = fakeGit({ fail: true });
     const { writeFile, writes } = recordingWriteFile();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
 
     const out = await el.execute(ctxFor(task));
     expect(out.ok).toBe(true);
@@ -242,7 +266,7 @@ describe('quarantineRetryDiffLeaf', () => {
     const task = makeInProgressTaskWithRunningAttempt();
     const { runner } = fakeGit({ dirty: false });
     const { writeFile, writes } = recordingWriteFile();
-    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile }, OPTS, task.id);
+    const el = quarantineRetryDiffLeaf({ gitRunner: runner, logger: noopLogger, writeFile, taskRepo }, OPTS, task.id);
 
     const out = await el.execute(ctxFor(task));
     expect(out.ok).toBe(true);

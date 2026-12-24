@@ -5,6 +5,7 @@
  * Why a context instead of prop drilling: ViewShell renders the StatusBar; intermediate
  * components don't know which keys their leaf children care about. A small registry let us keep
  * StatusBar dumb (it just renders the current set) and views explicit (one `useViewHints` call).
+ * A view never clears its hints for a prompt: StatusBar hides them all while one owns the keyboard.
  */
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';

@@ -8,7 +8,7 @@ import type { FlowManifest } from '@src/application/registry.ts';
  *
  * PR creation is intentionally separate (`create-pr` flow). Closing a sprint via review does
  * NOT open a PR — that's a deliberate downstream step the user runs only when they want the
- * branch published. A sprint can sit on its `ralphctl/<id>` branch forever after `done` if
+ * branch published. A sprint can sit on its `ralphctl/<slug>-<id>` branch forever after `done` if
  * the user prefers a stale-branch workflow over published reviews.
  */
 export const reviewManifest: FlowManifest = {

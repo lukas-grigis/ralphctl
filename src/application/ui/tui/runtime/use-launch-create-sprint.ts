@@ -10,6 +10,7 @@
  * The reseat / pinned-sprint wiring is identical across all three; only the feedback channel and
  * the no-project gating wording differ, so both are injected. The register + start + route tail
  * is composed via {@link openFlowSession} (mode defaults to `push`, matching every call site).
+ * A run that completes on screen goes straight Home (`use-settle-to-home.ts`); one that fails stays.
  *
  * The returned function is `useCallback`-stable so home-view can list it in a `useMemo`
  * dependency array (the menu builder closes over it) without re-running the memo every render.

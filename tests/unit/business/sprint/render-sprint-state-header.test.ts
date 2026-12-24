@@ -46,6 +46,11 @@ describe('renderSprintStateHeader', () => {
     expect(out).toContain('- PR: —');
   });
 
+  it('names the current branch when the sprint stayed on it, and a dash when none is chosen yet', () => {
+    expect(base({ branch: '' })).toContain('- Branch: (the current branch)');
+    expect(base({ branch: null })).toContain('- Branch: —');
+  });
+
   it('renders the PR url when present', () => {
     const out = base({ pullRequestUrl: 'https://example.test/pr/1' });
     expect(out).toContain('- PR: https://example.test/pr/1');

@@ -49,6 +49,8 @@ export interface RecordQuarantineProps {
   readonly stat?: DiffStat;
   /** Entries now under the message, when the leaf could count them. */
   readonly entries?: number;
+  /** Commit id of the entry just pushed, when the leaf could read it. */
+  readonly entry?: string;
   readonly taskRepo: UpdateTask;
   readonly logger: Logger;
 }
@@ -73,7 +75,7 @@ export const recordQuarantineUseCase = async (
     );
   }
 
-  const updated = withQuarantinedDiff(props.task, props.stashMessage, props.stat, props.entries);
+  const updated = withQuarantinedDiff(props.task, props.stashMessage, props.stat, props.entries, props.entry);
   if (updated === props.task) {
     log.debug('quarantine pointer already recorded; skipping re-write', {
       taskId: props.task.id,

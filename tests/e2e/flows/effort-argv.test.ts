@@ -28,7 +28,7 @@ import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
 import { createInMemoryEventBus } from '@src/integration/observability/in-memory-event-bus.ts';
 import { absolutePath, FIXED_LATER, makeReviewSprint } from '@tests/fixtures/domain.ts';
-import { okGit } from '@tests/fixtures/git-result.ts';
+import { lsRemoteDefault, okGit } from '@tests/fixtures/git-result.ts';
 import { noopLogger } from '@tests/fixtures/noop-logger.ts';
 import { makeProviderSpawn, type ProviderSpawnCall } from '@tests/fixtures/provider-spawn-fake.ts';
 import { emptySkillSource, noopSkillsAdapter } from '@tests/fixtures/skills-fakes.ts';
@@ -115,6 +115,7 @@ describe('create-pr — effort reaches the provider argv', () => {
     const gitRunner: GitRunner = {
       async run(_cwd, args) {
         if (args[0] === 'rev-parse') return okGit('feature/effort\n');
+        if (args[0] === 'ls-remote') return lsRemoteDefault('main');
         return okGit('');
       },
     };

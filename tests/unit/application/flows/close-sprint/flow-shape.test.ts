@@ -45,6 +45,7 @@ describe('createCloseSprintFlow — chain-topology fence', () => {
       'confirm-blocked-tasks-gate',
       'confirm-blocked-tasks',
       'refresh-memory-mirror',
+      'offer-distill',
       'distill-learnings-step',
       'transition-sprint-to-done',
       'progress-journal-close',

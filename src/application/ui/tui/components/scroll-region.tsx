@@ -30,14 +30,28 @@
  * below the fold. Cards published through {@link useScrollAnchor} are kept inside the viewport
  * automatically, so the cursor can never walk off-screen — see that hook for the mechanics.
  *
+ * A menu that is not windowed also publishes each row through {@link useScrollRow}. The region
+ * then prints the standard `▴ N more` / `▾ N more` cues over its first / last line for rows that
+ * are cut off, and yields the arrow keys, because a page with menu rows has a cursor of its own.
+ *
  * Mouse tracking is also gated on `disabled`: while a prompt is open the SGR enable sequence
  * is withdrawn so wheel events stop emitting `\x1b[<64;…M` / `\x1b[<65;…M` bytes onto stdin,
  * which would otherwise leak through Ink's input parser into TextPrompt / TextAreaPrompt as
  * stray printable characters (`M`, `;`, digits).
  */
 
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Box, type DOMElement, type Key, measureElement, useInput, useStdin, useStdout } from 'ink';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { Box, type DOMElement, type Key, measureElement, Text, useInput, useStdin, useStdout } from 'ink';
+import { OverflowRow } from '@src/application/ui/tui/components/windowed-list.tsx';
 
 export interface ScrollRegionProps {
   readonly children: React.ReactNode;
@@ -52,6 +66,12 @@ export interface ScrollRegionProps {
    */
   readonly suppressArrows?: boolean;
 }
+
+/**
+ * Where the focused element sits in its list. Reaching the first one also brings back whatever the
+ * page shows above the list; reaching the last one brings up whatever it shows below.
+ */
+export type ScrollAnchorEdge = 'first' | 'last';
 
 /**
  * Registry the {@link ScrollRegion} exposes to its subtree so a view that owns its own list
@@ -69,7 +89,8 @@ export interface ScrollRegionProps {
  * registers on focus / deregisters on blur, so the last focused element wins.
  */
 interface ScrollAnchorRegistry {
-  readonly register: (node: DOMElement | null) => void;
+  readonly register: (node: DOMElement | null, edge?: ScrollAnchorEdge) => void;
+  readonly addRow: (node: DOMElement) => () => void;
 }
 
 const ScrollAnchorContext = createContext<ScrollAnchorRegistry | undefined>(undefined);
@@ -88,17 +109,31 @@ const ScrollAnchorContext = createContext<ScrollAnchorRegistry | undefined>(unde
  * the SAME commit as the cursor move. Registering in a plain `useEffect` runs after that pass,
  * which left the region revealing the previous anchor — one keypress behind, forever.
  */
-export const useScrollAnchor = (active: boolean): React.RefObject<DOMElement | null> => {
+export const useScrollAnchor = (active: boolean, edge?: ScrollAnchorEdge): React.RefObject<DOMElement | null> => {
   const ref = useRef<DOMElement | null>(null);
   const registry = useContext(ScrollAnchorContext);
   const register = registry?.register;
   useLayoutEffect(() => {
     if (!active || register === undefined) return undefined;
-    register(ref.current);
+    register(ref.current, edge);
     return () => {
       register(null);
     };
-  }, [active, register]);
+  }, [active, edge, register]);
+  return ref;
+};
+
+/**
+ * Count this element as one list row for the overflow cues. Attach the ref to the row's own box,
+ * without any section header, so its first line is the row's label.
+ */
+export const useScrollRow = (): React.RefObject<DOMElement | null> => {
+  const ref = useRef<DOMElement | null>(null);
+  const addRow = useContext(ScrollAnchorContext)?.addRow;
+  useLayoutEffect(() => {
+    if (addRow === undefined || ref.current === null) return undefined;
+    return addRow(ref.current);
+  }, [addRow]);
   return ref;
 };
 
@@ -126,7 +161,7 @@ const offsetWithin = (node: DOMElement, container: DOMElement): number | undefin
 /**
  * Smallest offset change that brings `[top, top + height)` fully inside the viewport — scroll up
  * when the anchor sits above the fold, down when it sits below, and leave the offset alone when
- * it is already visible.
+ * it is already visible. `inset` keeps that many lines free at both ends for the overflow cues.
  *
  * An anchor TALLER than the viewport (an expanded card on a short terminal) can't fit; aligning
  * its top is the useful answer there — the operator reads a card from the top down. Below the
@@ -137,14 +172,35 @@ const offsetWithin = (node: DOMElement, container: DOMElement): number | undefin
 const revealOffset = (args: {
   readonly top: number;
   readonly height: number;
+  readonly edge: ScrollAnchorEdge | undefined;
   readonly offset: number;
   readonly viewport: number;
+  readonly max: number;
+  readonly inset: number;
 }): number => {
-  const { top, height, offset, viewport } = args;
-  if (top < offset) return top;
-  const bottom = top + height;
-  if (bottom > offset + viewport) return Math.min(top, bottom - viewport);
+  const { top, height, edge, offset, viewport, max, inset } = args;
+  const topAligned = Math.max(0, top - inset);
+  const bottomAligned = top + height + inset - viewport;
+  if (edge === 'first' && bottomAligned <= 0) return 0;
+  if (edge === 'last') return Math.min(topAligned, max);
+  if (topAligned < offset) return topAligned;
+  if (bottomAligned > offset) return Math.min(topAligned, bottomAligned, max);
   return offset;
+};
+
+/** Rows cut off at each end of the viewport, and the line width a cue has to blank out. */
+interface OverflowCues {
+  readonly above: number;
+  readonly below: number;
+  readonly width: number;
+}
+
+const NO_CUES: OverflowCues = { above: 0, below: 0, width: 0 };
+
+/** Rows starting before `limit` (or, when `after`, from `limit` on), counting the line the cue itself covers. */
+const countHidden = (tops: readonly number[], limit: number, after: boolean): number => {
+  const beyond = (edge: number): number => tops.filter((top) => (after ? top >= edge : top < edge)).length;
+  return beyond(limit) === 0 ? 0 : beyond(after ? limit - 1 : limit + 1);
 };
 
 /** Where the anchor sits inside the scrolled content — the inputs a reveal decision depends on. */
@@ -152,6 +208,7 @@ interface AnchorPlacement {
   readonly node: DOMElement;
   readonly top: number;
   readonly height: number;
+  readonly viewport: number;
 }
 
 /**
@@ -159,15 +216,24 @@ interface AnchorPlacement {
  * no laid-out position yet. `top` is measured against the content box, whose own `marginTop` is
  * the scroll offset, so a scroll alone never changes a placement.
  */
-const placementOf = (anchor: DOMElement | null, content: DOMElement | null): AnchorPlacement | undefined => {
+const placementOf = (
+  anchor: DOMElement | null,
+  content: DOMElement | null,
+  viewport: number
+): AnchorPlacement | undefined => {
   if (anchor === null || content === null) return undefined;
   const top = offsetWithin(anchor, content);
   if (top === undefined) return undefined;
-  return { node: anchor, top, height: measureElement(anchor).height };
+  return { node: anchor, top, height: measureElement(anchor).height, viewport };
 };
 
 const samePlacement = (a: AnchorPlacement | undefined, b: AnchorPlacement | undefined): boolean =>
-  a !== undefined && b !== undefined && a.node === b.node && a.top === b.top && a.height === b.height;
+  a !== undefined &&
+  b !== undefined &&
+  a.node === b.node &&
+  a.top === b.top &&
+  a.height === b.height &&
+  a.viewport === b.viewport;
 
 /** Three terminal rows per wheel notch — feels right for most trackpads / mice. */
 const WHEEL_STEP = 3;
@@ -254,6 +320,76 @@ const useWheelScroll = (args: {
   }, [stdin, stdout, isRawModeSupported, disabled, setOffset, maxOffset]);
 };
 
+/** One overflow cue drawn over the first / last viewport line; the blank text hides what is under it. */
+const CueLine = ({
+  direction,
+  count,
+  width,
+}: {
+  readonly direction: 'above' | 'below';
+  readonly count: number;
+  readonly width: number;
+}): React.JSX.Element => {
+  const edge = direction === 'above' ? { top: 0 } : { bottom: 0 };
+  return (
+    <>
+      <Box position="absolute" left={0} {...edge}>
+        <Text>{' '.repeat(width)}</Text>
+      </Box>
+      <Box position="absolute" left={0} {...edge}>
+        <OverflowRow direction={direction} count={count} />
+      </Box>
+    </>
+  );
+};
+
+/** Holds what descendants publish: the element to keep visible and the rows to count for the cues. */
+const useAnchorRegistry = (): {
+  readonly anchorRef: React.RefObject<{
+    readonly node: DOMElement;
+    readonly edge: ScrollAnchorEdge | undefined;
+  } | null>;
+  readonly rowsRef: React.RefObject<Set<DOMElement>>;
+  readonly registry: ScrollAnchorRegistry;
+} => {
+  // The element the viewport should keep visible, published by `useScrollAnchor` from whichever
+  // card currently holds the view's list cursor. A ref, because the layout effect below reads it in
+  // the commit that moved the focus, which is exactly when the new position is measurable.
+  const anchorRef = useRef<{ readonly node: DOMElement; readonly edge: ScrollAnchorEdge | undefined } | null>(null);
+  const rowsRef = useRef<Set<DOMElement>>(new Set());
+  // A cursor owned by a descendant re-renders only that subtree, so registering has to re-run the measure pass here.
+  const [, remeasure] = useReducer((n: number) => n + 1, 0);
+  const register = useCallback((node: DOMElement | null, edge?: ScrollAnchorEdge) => {
+    anchorRef.current = node === null ? null : { node, edge };
+    if (node !== null) remeasure();
+  }, []);
+  const addRow = useCallback((node: DOMElement) => {
+    rowsRef.current.add(node);
+    remeasure();
+    return () => {
+      rowsRef.current.delete(node);
+      remeasure();
+    };
+  }, []);
+  const registry = React.useMemo<ScrollAnchorRegistry>(() => ({ register, addRow }), [register, addRow]);
+  return { anchorRef, rowsRef, registry };
+};
+
+const measureCues = (args: {
+  readonly rows: ReadonlySet<DOMElement>;
+  readonly content: DOMElement | null;
+  readonly offset: number;
+  readonly viewport: number;
+  readonly width: number;
+}): OverflowCues => {
+  const { rows, content, offset, viewport, width } = args;
+  if (content === null || rows.size === 0) return NO_CUES;
+  const tops = [...rows].flatMap((row) => offsetWithin(row, content) ?? []);
+  const above = countHidden(tops, offset, false);
+  const below = countHidden(tops, offset + viewport, true);
+  return above === 0 && below === 0 ? NO_CUES : { above, below, width };
+};
+
 export const ScrollRegion = ({
   children,
   disabled = false,
@@ -263,18 +399,11 @@ export const ScrollRegion = ({
   const sizeRef = useRef<{ viewport: number; content: number }>({ viewport: 0, content: 0 });
   const viewportRef = useRef<DOMElement | null>(null);
   const contentRef = useRef<DOMElement | null>(null);
-  // The element the viewport should keep visible, published by `useScrollAnchor` from whichever
-  // card currently holds the view's list cursor. A ref (not state) so registering does not
-  // re-render the whole subtree on every cursor move — the layout effect below reads it after
-  // the commit that moved the focus, which is exactly when the new position is measurable.
-  const anchorRef = useRef<DOMElement | null>(null);
-  const register = useCallback((node: DOMElement | null) => {
-    anchorRef.current = node;
-  }, []);
-  const anchorRegistry = React.useMemo<ScrollAnchorRegistry>(() => ({ register }), [register]);
+  const { anchorRef, rowsRef, registry } = useAnchorRegistry();
+  const [cues, setCues] = useState<OverflowCues>(NO_CUES);
   // The anchor placement the last reveal pass looked at. Reveal only runs when the placement
-  // differs — a different card, or the same card moved or resized — so a render caused purely by
-  // an offset change (a mouse-wheel scroll, or reveal's own scroll) leaves the offset alone.
+  // differs — a different card, the same card moved or resized, a resized viewport — so a render
+  // caused purely by an offset change (a mouse-wheel scroll, or reveal's own scroll) leaves the offset alone.
   const revealedRef = useRef<AnchorPlacement | undefined>(undefined);
 
   // Memoised because `useWheelScroll` lists it as a dependency: `maxOffset` only reads a ref, so
@@ -288,8 +417,9 @@ export const ScrollRegion = ({
   // "every render → setOffset → render" looping does NOT apply here: setOffset fires only to
   // clamp down (offset > max; once clamped, offset ≤ max on the next render) or to reveal a
   // changed anchor placement (recorded before the scroll, so the render it causes sees the same
-  // placement and does nothing). Measurement reads Yoga computed heights which change only
-  // when layout changes; reading them is side-effect-free and cheap.
+  // placement and does nothing). setCues fires only when a count changed, and the cues are drawn
+  // over the content, so showing one never changes what is measured. Measurement reads Yoga
+  // computed heights which change only when layout changes; reading them is side-effect-free and cheap.
   //
   // Hidden-subtree guard: a document overlay (progress `g` / evaluation `v`) hides the active
   // view with `display: "none"` while keeping it MOUNTED, and a hidden subtree measures 0 rows.
@@ -301,7 +431,9 @@ export const ScrollRegion = ({
   // banner appearing) still measures > 0 and still clamps.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    const viewport = viewportRef.current ? measureElement(viewportRef.current).height : 0;
+    const { height: viewport, width } = viewportRef.current
+      ? measureElement(viewportRef.current)
+      : { height: 0, width: 0 };
     if (viewport === 0) return;
     sizeRef.current = {
       viewport,
@@ -316,12 +448,30 @@ export const ScrollRegion = ({
     // laid out at its new position. An unchanged placement means nothing about the focus moved,
     // so whatever brought the offset here — typically the wheel — wins. Losing the anchor clears
     // the record, so a card that regains focus is revealed again even though it never moved.
-    const placement = placementOf(anchorRef.current, contentRef.current);
-    if (samePlacement(placement, revealedRef.current)) return;
-    revealedRef.current = placement;
-    if (placement === undefined) return;
-    const next = revealOffset({ top: placement.top, height: placement.height, offset, viewport });
-    if (next !== offset) setOffset(Math.min(next, max));
+    const placement = placementOf(anchorRef.current?.node ?? null, contentRef.current, viewport);
+    if (!samePlacement(placement, revealedRef.current)) {
+      revealedRef.current = placement;
+      const next =
+        placement === undefined
+          ? offset
+          : revealOffset({
+              top: placement.top,
+              height: placement.height,
+              edge: anchorRef.current?.edge,
+              offset,
+              viewport,
+              max,
+              inset: rowsRef.current.size > 0 ? 1 : 0,
+            });
+      if (next !== offset) {
+        setOffset(next);
+        return;
+      }
+    }
+    const nextCues = measureCues({ rows: rowsRef.current, content: contentRef.current, offset, viewport, width });
+    if (nextCues.above !== cues.above || nextCues.below !== cues.below || nextCues.width !== cues.width) {
+      setCues(nextCues);
+    }
   });
 
   useInput(
@@ -330,7 +480,7 @@ export const ScrollRegion = ({
       // The view owns its own list cursor — leave every scroll key (↑ ↓ PageUp PageDown
       // Ctrl+b/f/u/d g G, plus k/j if the view binds them) for its handler so a single press
       // doesn't double-act (cursor move AND page scroll). Mouse-wheel scroll below is untouched.
-      if (suppressArrows) return;
+      if (suppressArrows || rowsRef.current.size > 0) return;
       const layout = computeLayout(0, sizeRef.current.viewport, sizeRef.current.content);
       if (layout.max === 0) return;
       const action = SCROLL_KEY_ACTIONS.find((candidate) => candidate.matches(input, key));
@@ -349,8 +499,10 @@ export const ScrollRegion = ({
       {/* Inner: renders content at its natural height (flexShrink=0); marginTop=-offset
           shifts it up, the viewport's overflow=hidden does the clipping. */}
       <Box ref={contentRef} flexDirection="column" marginTop={-offset} flexShrink={0}>
-        <ScrollAnchorContext.Provider value={anchorRegistry}>{children}</ScrollAnchorContext.Provider>
+        <ScrollAnchorContext.Provider value={registry}>{children}</ScrollAnchorContext.Provider>
       </Box>
+      {cues.above > 0 && <CueLine direction="above" count={cues.above} width={cues.width} />}
+      {cues.below > 0 && <CueLine direction="below" count={cues.below} width={cues.width} />}
     </Box>
   );
 };

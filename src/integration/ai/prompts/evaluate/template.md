@@ -87,6 +87,8 @@ all at the end; the `criteria` array and dimension findings are where each verdi
   <project_tooling>{{PROJECT_TOOLING}}</project_tooling>
   <prior_progress>{{PRIOR_PROGRESS}}</prior_progress>
 
+{{EARLIER_COMMITS_SECTION}}
+
 {{REPRODUCTION_SECTION}}
 
 {{GENERATOR_HINTS_SECTION}}
@@ -98,8 +100,11 @@ all at the end; the `criteria` array and dimension findings are where each verdi
   Phase 2, one overflow log in that same output directory (never inside the repository).
 - Do not run `git stash`, `git add`, or `git commit` — those are write operations.
 - Do not run setup or migration commands — your session is read-only except for `signals.json`.
-- The working tree is expected to be dirty: the harness commits the generator's output after this evaluator
-  passes, not before. A dirty tree is normal; do not treat it as a Completeness failure.
+- Expect uncommitted changes: the harness commits an attempt's work only after your review has ended. A dirty
+  tree is normal; do not treat it as a Completeness failure.
+- If an `<earlier_commits>` block is present, earlier attempts at this same task already committed the work it
+  lists. Being committed does not mean it was approved. The change you grade is those commits and the
+  uncommitted diff taken together, and a clean tree then only means this attempt had nothing left to change.
 - **Evidence requirement.** Every PASS claim requires a concrete observation. "Looks correct", "appears
   complete", and "no issues found" are not observations — they are the absence of investigation.
 - If a `<generator_hints>` block is present, its notes are unverified generator claims — useful as environment
@@ -137,12 +142,15 @@ Run deterministic checks first — they are authoritative and cheap.
    regardless of how clean the code looks. If a command's result looks flaky — it disagrees with what the code plainly does — re-run it
    once; if the two runs disagree, record the inconsistency itself as evidence, never a clean PASS. Do not
    stop here — continue grading all criteria so the generator receives a full critique.
-2. **Inspect the working tree** — run a shell command to list files the generator touched. The tree is
-   expected to be dirty at this point; a dirty tree is not a failure.
-3. **Inspect the generator's changes** — run a shell command to view the uncommitted diff. This is your
-   primary view of what was implemented. The history will not show this task's work because no commit exists
-   yet.
-4. **Audit the diff for verification tampering** — apply the tampering rule in `<grading_rules>`.
+2. **Inspect the working tree** — run a shell command to list the changed and new files that are not
+   committed yet.
+3. **Inspect every change made for this task** — view the uncommitted diff, and read new files directly
+   because the diff leaves them out. If an `<earlier_commits>` block is present, also view each commit it
+   lists (`git show <commit>`). Grade the code as it stands now, since a later change may already have
+   corrected an earlier one. Without that block, treat the uncommitted diff as the whole change. Any other
+   commit in the history is not part of the change you grade.
+4. **Audit the whole change for verification tampering** — apply the tampering rule in `<grading_rules>` to
+   the uncommitted diff and to every commit in `<earlier_commits>`.
 
 ### Phase 2 — Per-criterion assessment
 
@@ -460,28 +468,64 @@ Verdict: `status: "failed"`, critique:
 
 </example>
 
-<example id="4" label="FAIL — clean tree means no work was done this round; grade failed, not malformed">
+<example id="4" label="FAIL — clean tree and no earlier commits means no work was done; grade failed, not malformed">
 
 Task: "Refactor the payment module to use the new retry library"
 
-Situation: the working tree is clean — no uncommitted changes visible. The verify script exits 0. The
-generator's prior commit message claims the work is done, but the harness has not committed for this round
-yet (dirty-tree is the expected state; clean-tree means the generator wrote nothing this round).
+Situation: the working tree is clean and the prompt carries no `<earlier_commits>` block, so no attempt at
+this task has left any work. The verify script exits 0. The generator's notes claim the refactor is done.
 
-Phase 1: shell inspection shows no uncommitted changes. The diff is empty, and
+Phase 1: shell inspection shows no uncommitted changes, there is no earlier commit to review, and
 `src/payments/gateway.ts` still wraps its calls in the old hand-rolled retry loop.
 
 Phase 2: C1 auto criterion — test command exits 0 but this only confirms existing tests pass.
 
 Correctness cannot be assessed — there are no changes to review. Completeness fails: no evidence the steps
-were executed this round.
+were executed.
 
 Verdict: `status: "failed"`, critique:
 
-- [Completeness] the working tree is clean — no uncommitted changes visible, and
-  `src/payments/gateway.ts` still uses the old hand-rolled retry loop, so the generator produced no output
-  this round; it should execute the declared task steps and leave the resulting changes uncommitted in the
-  working tree so the next evaluator round has a diff to review; look at `src/payments/gateway.ts`.
+- [Completeness] the working tree is clean, no earlier commit exists for this task, and
+  `src/payments/gateway.ts` still uses the old hand-rolled retry loop, so no work was done; it should execute
+  the declared task steps and leave the resulting changes uncommitted in the working tree; look at
+  `src/payments/gateway.ts`.
+
+</example>
+
+<example id="5" label="FAIL — clean tree with an earlier commit: the commit is the change, and it is graded in full">
+
+Task: "Reject expired coupons at checkout"
+
+Criteria:
+
+- [C1] (auto) run the project's test suite filtered to the coupon module — all tests pass.
+- [C2] (manual) — a coupon past its expiry date is rejected with the project's standard error.
+
+Situation: the working tree is clean and `<earlier_commits>` lists one commit. The clean tree is not a
+finding: an earlier attempt committed its work and this attempt changed nothing further.
+
+Phase 1: ran C1's test command directly — exit 0, 9 tests green. Viewed the listed commit: it adds the expiry
+check at `src/coupons/validate.ts:27`, and it also removes the assertion on the error code at
+`tests/coupons.test.ts:58`.
+
+Phase 2:
+
+- C1: exits 0, but only because the commit removed the assertion on the error code — FAIL.
+- C2: ran checkout with an expired coupon — it is rejected, but with a generic 500 instead of the standard
+  error — FAIL.
+
+Completeness passes because the commit contains the declared steps. Correctness fails on C1 and C2.
+
+Verdict: `status: "failed"`, critique:
+
+- [Correctness · C1] the earlier commit removed the error-code assertion at `tests/coupons.test.ts:58`, so the
+  suite no longer checks what the criterion relies on; it should restore the assertion and make it pass; look
+  at `tests/coupons.test.ts:58`.
+- [Correctness · C2] an expired coupon returns a generic 500; it should return the project's standard error;
+  look at `src/coupons/validate.ts:27`.
+
+Had the commit left the test alone and returned the standard error, this round would pass on the same clean
+tree.
 
 </example>
 

@@ -1,5 +1,5 @@
 /**
- * Smoke tests for SprintDetailView's phase-aware workspace layout. Verifies the "Next phase"
+ * Smoke tests for SprintDetailView's phase-aware workspace layout. Verifies the "Next step"
  * card per status and that the ticket panel leads when draft, tasks otherwise.
  */
 
@@ -51,13 +51,13 @@ const makeSprint = (overrides: Partial<Sprint>): Sprint =>
 const initial = sprintDetailEntry(FIXED_SPRINT_ID);
 
 describe('SprintDetailView — phase workspace', () => {
-  it('draft sprint with no tickets suggests "Add tickets"', async () => {
+  it('draft sprint with no tickets suggests adding a ticket', async () => {
     const sprint = makeSprint({ status: 'draft', tickets: [] });
     const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(sprint, []), initial });
-    await waitForViewReady(result, (f) => f.includes('Add tickets'));
+    await waitForViewReady(result, (f) => f.includes('add a ticket'));
     const frame = result.lastFrame() ?? '';
-    expect(frame).toContain('Next phase');
-    expect(frame).toContain('Add tickets');
+    expect(frame).toContain('Next step');
+    expect(frame).toContain('add a ticket');
   });
 
   it('draft sprint with pending tickets suggests "Refine"', async () => {
@@ -69,8 +69,8 @@ describe('SprintDetailView — phase workspace', () => {
       ],
     });
     const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(sprint, []), initial });
-    await waitForViewReady(result, (f) => f.includes('Refine 2 pending ticket(s)'));
-    expect(result.lastFrame() ?? '').toContain('Refine 2 pending ticket(s)');
+    await waitForViewReady(result, (f) => f.includes('Refine — clarify 2 pending tickets'));
+    expect(result.lastFrame() ?? '').toContain('Refine — clarify 2 pending tickets');
   });
 
   it('planned sprint with todo tasks suggests "Implement"; tickets always lead, tasks follow', async () => {
@@ -99,9 +99,9 @@ describe('SprintDetailView — phase workspace', () => {
       } as never,
     ];
     const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(sprint, tasks), initial });
-    await waitForViewReady(result, (f) => f.includes('Implement 2 resumable task(s)'));
+    await waitForViewReady(result, (f) => f.includes('Implement — 2 tasks to build and review'));
     const frame = result.lastFrame() ?? '';
-    expect(frame).toContain('Implement 2 resumable task(s)');
+    expect(frame).toContain('Implement — 2 tasks to build and review');
     const tasksHeader = frame.indexOf('▣ Tasks');
     const ticketsHeader = frame.indexOf('▣ Tickets');
     expect(tasksHeader).toBeGreaterThan(-1);
@@ -110,14 +110,16 @@ describe('SprintDetailView — phase workspace', () => {
     expect(ticketsHeader).toBeLessThan(tasksHeader);
   });
 
-  it('review sprint suggests opening a pull request', async () => {
+  it('review sprint suggests Review first, then the pull request', async () => {
     const sprint = makeSprint({
       status: 'review',
       tickets: [{ id: 't1' as never, title: 'first', status: 'approved' } as never],
     });
     const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(sprint, []), initial });
-    await waitForViewReady(result, (f) => f.includes('Open a pull request'));
-    expect(result.lastFrame() ?? '').toContain('Open a pull request');
+    await waitForViewReady(result, (f) => f.includes('open a pull request'));
+    const frame = result.lastFrame() ?? '';
+    expect(frame.indexOf('Review — ask for changes')).toBeGreaterThan(-1);
+    expect(frame.indexOf('Review — ask for changes')).toBeLessThan(frame.indexOf('Create PR — open a pull request'));
   });
 
   it('pressing u on a blocked task flips it to todo and surfaces "✓ unblocked"', async () => {
@@ -510,15 +512,15 @@ describe('SprintDetailView — phase workspace', () => {
     expect(updateCalls).toHaveLength(0);
   });
 
-  it("shows 'p publish' hint when a ticket is focused", async () => {
+  it("shows the 'p create issue' hint when a ticket is focused", async () => {
     const ticket = makePendingTicket({ title: 'publish-me' });
     const sprint = { ...makeDraftSprint(), tickets: [ticket] } as unknown as Sprint;
     const { result } = renderView(<SprintDetailView />, { deps: readOnlyDeps(sprint, []), initial });
     await waitForViewReady(result, (f) => f.includes('publish-me'));
-    expect(result.lastFrame() ?? '').toContain('p publish');
+    expect(result.lastFrame() ?? '').toContain('p create issue');
   });
 
-  it("hides the 'p publish' hint when a task is focused", async () => {
+  it("hides the 'p create issue' hint when a task is focused", async () => {
     const sprint = makeSprint({
       status: 'active',
       tickets: [{ id: 't1' as never, title: 'first', status: 'approved' } as never],
@@ -541,7 +543,7 @@ describe('SprintDetailView — phase workspace', () => {
     await tick(40);
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('not-a-ticket');
-    expect(frame).not.toContain('p publish');
+    expect(frame).not.toContain('p create issue');
   });
 
   it('pressing p on a focused ticket with no link creates the issue and stores the link', async () => {
@@ -594,6 +596,8 @@ describe('SprintDetailView — phase workspace', () => {
     const { result } = renderView(<SprintDetailView />, { deps, initial: initialWithId });
     await waitForViewReady(result, (f) => f.includes('ship it'));
     result.stdin.write('p');
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('Create it?'));
+    result.stdin.write('y');
     await waitForPredicate(() => (result.lastFrame() ?? '').includes('created'));
     expect(createCalls).toEqual([{ title: 'ship it', body: '' }]);
     expect(commentCalls).toEqual([]);
@@ -653,6 +657,8 @@ describe('SprintDetailView — phase workspace', () => {
     const { result } = renderView(<SprintDetailView />, { deps, initial: initialWithId });
     await waitForViewReady(result, (f) => f.includes('linked ticket'));
     result.stdin.write('p');
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('Post it?'));
+    result.stdin.write('y');
     await waitForPredicate(() => (result.lastFrame() ?? '').includes('commented'));
     expect(createCalls).toEqual([]);
     expect(commentCalls).toHaveLength(1);
@@ -764,6 +770,8 @@ describe('SprintDetailView — phase workspace', () => {
     const { result } = renderView(<SprintDetailView />, { deps, initial: initialWithId });
     await waitForViewReady(result, (f) => f.includes('double tap'));
     result.stdin.write('p');
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('Create it?'));
+    result.stdin.write('y');
     await waitForPredicate(() => releaseCreate !== undefined);
     result.stdin.write('p');
     await tick(40);
@@ -773,7 +781,7 @@ describe('SprintDetailView — phase workspace', () => {
     expect(createCalls).toBe(1);
   });
 
-  it('hides p publish on a done sprint and pressing p never reaches the tracker', async () => {
+  it('hides p create issue on a done sprint and pressing p never reaches the tracker', async () => {
     const ticket = makeApprovedTicket({ title: 'closed ticket' });
     const sprint = { ...makeDoneSprint(), tickets: [ticket] } as unknown as Sprint;
     let trackerCalls = 0;
@@ -808,7 +816,7 @@ describe('SprintDetailView — phase workspace', () => {
     const initialWithId: ViewEntry = { id: 'sprint-detail', props: { sprintId: sprint.id } };
     const { result } = renderView(<SprintDetailView />, { deps, initial: initialWithId });
     await waitForViewReady(result, (f) => f.includes('closed ticket'));
-    expect(result.lastFrame() ?? '').not.toContain('p publish');
+    expect(result.lastFrame() ?? '').not.toContain('p create issue');
     result.stdin.write('p');
     await tick(40);
     expect(trackerCalls).toBe(0);

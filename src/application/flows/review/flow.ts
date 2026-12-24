@@ -16,7 +16,7 @@ import { ensureFeedbackFileLeaf } from '@src/application/flows/review/leaves/ens
 import { reviewRoundLeaf } from '@src/application/flows/review/leaves/review-round.ts';
 import { transitionSprintToDoneLeaf } from '@src/application/flows/_shared/sprint/transition-to-done.ts';
 import { appendJournalSeparatorLeaf } from '@src/application/flows/_shared/progress/append-journal-separator.ts';
-import { createDistillStep } from '@src/application/flows/_shared/memory/distill-step.ts';
+import { distillSteps } from '@src/application/flows/_shared/memory/offer-distill.ts';
 
 const DEFAULT_MAX_ROUNDS = 50;
 
@@ -64,6 +64,7 @@ export interface CreateReviewFlowOpts {
  *     guard('review-settled', ctx.lastReviewExit === 'terminated', sequential('review-settle', [
  *       load-tasks,                             // feeds the blocked-task gate below
  *       guard('confirm-blocked-tasks-gate', has-blocked-task, confirm-blocked-tasks),
+ *       offer-distill,                          // asks, only when learnings are unpromoted
  *       distill-learnings-step,                 // opt-in; runs on the auto-done path
  *       transition-sprint-to-done,
  *       append-journal-separator,               // records the close in progress.md
@@ -87,8 +88,9 @@ export interface CreateReviewFlowOpts {
  *
  * The distill step sits BEFORE the transition so it runs while the sprint is still `review`
  * (re-runnable on a mid-distill abort) and on the SAME auto-done path the empty-round termination
- * takes. When the user opted out (`distillRequested === false`) the inner `distill-gate` guard
- * skips the body; when `deps.distill` is absent the step is omitted entirely.
+ * takes. `offer-distill` asks right before it, once the feedback is done, and answers "no" on its
+ * own when every learning is already promoted. When the answer is no (`distillRequested === false`)
+ * the inner `distill-gate` guard skips the body; when `deps.distill` is absent both are omitted.
  *
  * Every settle step is wrapped in a `review-settled` guard on `ctx.lastReviewExit === 'terminated'`;
  * an esc-cancelled round (`aborted`) skips them all, so nothing is confirmed, distilled or journaled.
@@ -170,7 +172,7 @@ export const createReviewFlow = (deps: ReviewDeps, opts: CreateReviewFlowOpts): 
           (ctx) => (ctx.tasks ?? []).some((t) => t.status === 'blocked'),
           confirmBlockedTasksLeaf<ReviewCtx>({ interactive: deps.interactive })
         ),
-        ...(deps.distill !== undefined ? [createDistillStep<ReviewCtx>(deps.distill.deps, deps.distill.opts)] : []),
+        ...distillSteps<ReviewCtx>(deps.distill),
         transitionSprintToDoneLeaf<ReviewCtx>({ sprintRepo: deps.sprintRepo, clock: deps.clock, logger: deps.logger }),
         // Records the closing transition in progress.md — mirrors close-sprint's own closing
         // journal entry. Omitted when the launcher didn't resolve a progress file (defensive;

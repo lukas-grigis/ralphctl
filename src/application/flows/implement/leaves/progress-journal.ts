@@ -154,6 +154,8 @@ const renderDoneOutcome = (attempt: Attempt | undefined): string => {
  * attempt starts). Surface the critique that drives the retry when present.
  */
 const renderInProgressOutcome = (attempt: Attempt | undefined): string => {
+  // The refusal drives this retry; a critique on the attempt may be from a round that was later fixed.
+  if (attempt?.commitRejection !== undefined) return 'The commit was refused; the harness is retrying.';
   const critique = attempt?.critique?.trim();
   return critique !== undefined && critique.length > 0
     ? `Attempt did not pass; the harness is retrying. ${critique}`
@@ -229,10 +231,17 @@ const latestAttempt = (task: Task): Attempt | undefined => task.attempts[task.at
  * True when the attempt's warning kind retries WITHOUT burning a model-ladder rung (`malformed` —
  * the evaluator's failure; `crashed` — a transient process death). On those exits the persisted
  * `escalatedFromModel`/`To` stamp reflects a PRIOR climb, so projecting it would misrepresent this
- * attempt's remedy — the caller suppresses the escalation projection when this returns true.
+ * attempt's remedy — the caller suppresses the escalation projection when this returns true. A refused
+ * commit retries on the same model too.
  */
-const ladderBypassed = (warning: AttemptWarning | undefined): boolean =>
-  warning?.kind === 'malformed' || warning?.kind === 'crashed';
+const ladderBypassed = (attempt: Attempt | undefined): boolean =>
+  attempt?.warning?.kind === 'malformed' ||
+  attempt?.warning?.kind === 'crashed' ||
+  attempt?.commitRejection !== undefined;
+
+/** The hook's output, unless the task's block reason already quotes it. */
+const commitRejectionToExplain = (task: Task, attempt: Attempt | undefined): string | undefined =>
+  task.status === 'blocked' && task.blockCause === 'commit-rejected' ? undefined : attempt?.commitRejection?.output;
 
 /** The attempt's own terminal status — `undefined` when there is no settled attempt to report. */
 const toAttemptStatus = (attempt: Attempt | undefined): JournalContinuationState['attemptStatus'] =>
@@ -342,9 +351,10 @@ const buildAttemptSection = (input: JournalInput, totalRounds: number, clock: ()
   const verdict = deriveVerdict(input.task, attempt);
   const warning = attempt?.warning !== undefined ? toJournalWarning(attempt.warning) : undefined;
   const escalation =
-    (verdict === 'escalated' || verdict === 'pass-with-warning') && !ladderBypassed(attempt?.warning)
+    (verdict === 'escalated' || verdict === 'pass-with-warning') && !ladderBypassed(attempt)
       ? toJournalEscalation(input.task)
       : undefined;
+  const commitRejection = commitRejectionToExplain(input.task, attempt);
   const durationMs = attemptDurationMs(attempt);
   const continuation = buildContinuationState(attempt, input.commitSubject, input.bestOfNSummary);
   return renderJournalEntry({
@@ -358,6 +368,7 @@ const buildAttemptSection = (input: JournalInput, totalRounds: number, clock: ()
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(warning !== undefined ? { warning } : {}),
     ...(escalation !== undefined ? { escalation } : {}),
+    ...(commitRejection !== undefined ? { commitRejection } : {}),
     continuation,
     changes: input.changes,
     decisions: input.decisions,

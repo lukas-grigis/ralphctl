@@ -1,20 +1,16 @@
 /**
  * Add-ticket view — interactive wizard that funnels through the `ticket-add` use case so the
- * TUI and CLI share one append path. Walks: link → (fetch + prefill, when an `IssueFetcher`
- * is wired and the URL is non-empty) → title → description → confirm → optional create-issue
- * prompt (default No) when the ticket has no link and the first repository origin resolves.
- * Mirrors the chain-side ordering so the URL becomes the source of truth: enter a GitHub /
- * GitLab issue URL and we pre-fill title + description from the issue body, so the user
- * doesn't copy-paste them by hand. Empty URL skips the fetch and falls back to manual entry.
+ * TUI and CLI share one append path. It opens with one field: plain text is the title, an issue
+ * link is fetched and fills in title and description. Then an optional description, a review, and
+ * (when the ticket has no link and the first repository origin resolves) an offer to create a
+ * tracker issue, default No.
  *
- * This is the ONE canonical "add tickets to a sprint" path (the redundant `add-tickets` chain
- * flow was removed). To keep the user in the flow of adding things, a successful save no longer
- * pops the view immediately: it lands on an `added` step that shows a brief acknowledgement plus
- * a running session count and an "Add another ticket?" confirm. Answering YES resets the machine
- * to a fresh `link` step (preserving the incremented count); answering NO pops the view.
+ * This is the ONE canonical "add tickets to a sprint" path. A successful save lands on an `added`
+ * step with a running session count and an "Add another ticket?" confirm: YES resets to a fresh
+ * first field, NO pops the view. A failed save returns to the review with everything kept.
  *
- * The sprint must be in `draft` (the use case enforces this) — non-draft sprints surface as
- * an error step.
+ * The sprint must be in `draft` (the use case enforces this); a non-draft sprint surfaces as a
+ * failed save.
  *
  * Step machine + per-step prompt views + the review scroll viewport all live under
  * `add-ticket-internals/`; this file owns the side-effects (fetcher dispatch, submit, count).
@@ -26,13 +22,12 @@ import { ViewShell } from '@src/application/ui/tui/components/view-shell.tsx';
 import { useDeps } from '@src/application/ui/tui/runtime/deps-context.tsx';
 import { useRouter, useViewProps } from '@src/application/ui/tui/runtime/router.tsx';
 import { useOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
-import { spacing } from '@src/application/ui/tui/theme/tokens.ts';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import { createTicketAddFlow } from '@src/application/flows/add-ticket/flow.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import { HeaderCard } from '@src/application/ui/tui/views/add-ticket-internals/header-card.tsx';
 import { runFetch, StepView } from '@src/application/ui/tui/views/add-ticket-internals/step-view.tsx';
-import type { Step, TicketDraft } from '@src/application/ui/tui/views/add-ticket-internals/types.ts';
+import { START, type Step, type TicketDraft } from '@src/application/ui/tui/views/add-ticket-internals/types.ts';
 
 interface AddTicketProps extends Readonly<Record<string, unknown>> {
   readonly sprintId: SprintId;
@@ -70,6 +65,8 @@ const createFailedHint = (sprintId: SprintId, ticketId: string | undefined, orph
 const persistTicket = async (deps: AppDeps, sprintId: SprintId, draft: TicketDraft): Promise<PersistOutcome> => {
   const description = draft.description.trim();
   const link = draft.link.trim();
+  // A link answers the tracker question: the ticket already has an issue.
+  const createTrackerIssue = draft.createTrackerIssue === true && link.length === 0;
   const flow = createTicketAddFlow({
     sprintRepo: deps.sprintRepo,
     ...(deps.projectRepo !== undefined ? { projectRepo: deps.projectRepo } : {}),
@@ -81,7 +78,7 @@ const persistTicket = async (deps: AppDeps, sprintId: SprintId, draft: TicketDra
       title: draft.title.trim(),
       ...(description.length > 0 ? { description } : {}),
       ...(link.length > 0 ? { link } : {}),
-      ...(draft.createTrackerIssue === true ? { createTrackerIssue: true } : {}),
+      ...(createTrackerIssue ? { createTrackerIssue: true } : {}),
     },
   });
   if (!result.ok) {
@@ -108,9 +105,9 @@ export const AddTicketView = (): React.JSX.Element => {
   const router = useRouter();
   const ui = useOverlayState();
   const { sprintId } = useViewProps<AddTicketProps>();
-  const [step, setStep] = useState<Step>({ kind: 'link' });
+  const [step, setStep] = useState<Step>(START);
   // Tickets successfully appended during this view session. Drives the success-line counter and
-  // survives the `added` → fresh-`link` loop so each round shows the running total.
+  // survives the `added` → fresh-`start` loop so each round shows the running total.
   const [addedCount, setAddedCount] = useState(0);
 
   const claimPrompt = ui.claimPrompt;
@@ -118,19 +115,17 @@ export const AddTicketView = (): React.JSX.Element => {
 
   const cancel = (): void => router.pop();
 
-  // Run the fetch once we transition into the 'fetching' step. Result advances to either
-  // 'title' (with prefill from the issue) or 'fetch-failed' (user acks then falls back to
-  // manual entry with the URL preserved). When no IssueFetcher is wired, the link step
-  // routes straight to 'title' and this effect never fires.
+  // Run the fetch once we transition into the 'fetching' step; without an IssueFetcher the user
+  // writes the title themselves and the link is kept.
   useEffect(() => {
     if (step.kind !== 'fetching') return;
     const fetcher = deps.issueFetcher;
     if (fetcher === undefined) {
-      setStep({ kind: 'title', link: step.link, titleInitial: '', descriptionInitial: '' });
+      setStep({ kind: 'title', draft: step.draft });
       return;
     }
     let cancelled = false;
-    void runFetch(fetcher, step.link).then((next) => {
+    void runFetch(fetcher, step.draft).then((next) => {
       if (cancelled) return;
       setStep(next);
     });
@@ -140,51 +135,44 @@ export const AddTicketView = (): React.JSX.Element => {
   }, [step, deps.issueFetcher]);
 
   const persist = async (draft: TicketDraft): Promise<void> => {
-    setStep({ kind: 'saving' });
     const outcome = await persistTicket(deps, sprintId, draft);
     if (outcome.kind === 'create-failed') {
       // The ticket itself was saved — only the tracker step failed — so it counts toward the
-      // session total the next `link` step shows.
+      // session total the next `start` step shows.
       setAddedCount((prev) => prev + 1);
       setStep(outcome);
       return;
     }
     if (outcome.kind === 'added') {
       // Stay in the flow: increment the session count and land on the `added` step, which offers
-      // "Add another ticket?". YES resets the machine to a fresh `link` (handled in StepView); NO
-      // pops the view. No side effects inside a state updater — StrictMode / re-runs would double-fire them.
+      // "Add another ticket?". No side effects inside a state updater — StrictMode / re-runs would double-fire them.
       const count = addedCount + 1;
       setAddedCount(count);
       setStep({ kind: 'added', title: draft.title.trim(), count });
       return;
     }
-    setStep(outcome);
+    setStep({ kind: 'confirm', draft, problem: outcome.message });
   };
 
   const submit = async (draft: TicketDraft): Promise<void> => {
+    // Leave the review before the origin lookup, or a second Enter meanwhile adds the ticket twice.
+    setStep({ kind: 'saving' });
     const shouldAsk =
       draft.createTrackerIssue === undefined &&
       draft.link.trim().length === 0 &&
       (await originResolves(deps, sprintId));
     if (shouldAsk) {
-      setStep({
-        kind: 'ask-create',
-        link: draft.link,
-        title: draft.title,
-        description: draft.description,
-      });
+      setStep({ kind: 'ask-create', draft });
       return;
     }
     await persist(draft);
   };
 
   return (
-    <ViewShell title="Add ticket" subtitle="Append a pending ticket to the current sprint.">
+    <ViewShell title="Add ticket" subtitle="One thing you want built in this sprint.">
       <Box flexDirection="column">
         <HeaderCard step={step} addedCount={addedCount} />
-        <Box marginTop={spacing.section} flexDirection="column">
-          <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
-        </Box>
+        <StepView step={step} onChange={setStep} onCancel={cancel} onSubmit={submit} />
       </Box>
     </ViewShell>
   );

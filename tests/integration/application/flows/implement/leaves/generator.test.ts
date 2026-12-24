@@ -606,6 +606,8 @@ describe('generatorLeaf', () => {
     if (result.value.ctx.lastExit?.kind !== 'crashed') return;
     expect(result.value.ctx.lastExit.abortCause).toBe('watchdog-killed');
     expect(result.value.ctx.lastExit.signalOrExitCode).toBe('SIGTERM');
+    // Marks the tree as unreviewed half-work, which the commit guard refuses.
+    expect(result.value.ctx.lastExit.role).toBe('generator');
     // A crash is not a block — finalize decides whether the crash blocks the task.
     expect(result.value.ctx.lastBlockReason).toBeUndefined();
   });

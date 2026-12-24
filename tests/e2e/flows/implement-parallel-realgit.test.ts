@@ -52,7 +52,6 @@ import type { DomainError } from '@src/domain/value/error/domain-error.ts';
 import { writeJsonAtomic } from '@src/integration/io/fs.ts';
 import { gitWorktreeRef, legacyGitWorktreeRef } from '@src/integration/io/git-operations.ts';
 import { gitRescueRef } from '@src/integration/io/git-ref-rescue.ts';
-import { generateBranchName } from '@src/integration/io/branch-name.ts';
 import { createGitRunner, type GitRunner } from '@src/integration/io/git-runner.ts';
 import type { ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
 import { createFileLocker } from '@src/integration/io/file-locker.ts';
@@ -115,7 +114,7 @@ const makeE2eSprint = (overrides: Parameters<typeof makePlannedSprint>[0]): Retu
   ...makePlannedSprint(overrides),
   id: E2E_SPRINT_ID,
 });
-const SPRINT_BRANCH = generateBranchName(E2E_SPRINT_ID);
+const SPRINT_BRANCH = `ralphctl/${String(E2E_SPRINT_ID)}`;
 const FAKE_PROJECT_ID = 'proj-parallel-realgit';
 const FAKE_PROJECT_SLUG = slug('proj-parallel-realgit');
 
@@ -872,12 +871,13 @@ describePosix('parallel implement — real git worktrees', () => {
     expect(worktrees).toHaveLength(1);
     expect(worktrees[0]).toBe(repoPath);
 
-    // The main working tree must be clean (no stash).
+    // The main working tree is clean, and what a branch had already written is in the stash.
     const { execSync } = await import('node:child_process');
     const statusOut = execSync(`git -C "${repoPath}" status --porcelain`, { encoding: 'utf8' });
     expect(statusOut.trim()).toBe('');
-    const stashList = execSync(`git -C "${repoPath}" stash list`, { encoding: 'utf8' });
-    expect(stashList.trim()).toBe('');
+    const stashed = execSync(`git -C "${repoPath}" stash list --format=%s`, { encoding: 'utf8' }).trim().split('\n');
+    const keys = tasks.map((t) => quarantineStashMessage(sprint.id, t.id));
+    expect(stashed.every((subject) => keys.some((key) => subject.endsWith(key)))).toBe(true);
 
     // Sprint must NOT have transitioned to review on abort (it's still active or planned).
     expect(sprintStore.current().status).not.toBe('review');
@@ -1467,10 +1467,11 @@ describePosix('parallel implement — relaunch with a quarantined diff (real git
     cleanupFns.push(() => fixture.cleanup());
     const ticket = makeApprovedTicket({ title: `${name}-ticket` });
     const sprint = makeE2eSprint({ tickets: [ticket] });
-    const task = makeTodoTask({ name, order: 1, ticketId: ticket.id, repositoryId: FIXED_REPOSITORY_ID });
-    const marker = `${String(task.id)}-rejected.txt`;
-    const content = `rejected diff belonging to ${String(task.id)}\n`;
-    const message = quarantineStashMessage(sprint.id, task.id);
+    const unblocked = makeTodoTask({ name, order: 1, ticketId: ticket.id, repositoryId: FIXED_REPOSITORY_ID });
+    const marker = `${String(unblocked.id)}-rejected.txt`;
+    const content = `rejected diff belonging to ${String(unblocked.id)}\n`;
+    const message = quarantineStashMessage(sprint.id, unblocked.id);
+    const task: Task = { ...unblocked, quarantinedDiff: { stashMessage: message } };
     await fixture.repo.writeFile(marker, content);
     await fixture.repo.git('stash', 'push', '-u', '-m', message);
     return { fixture, sprint, task, marker, content, message };

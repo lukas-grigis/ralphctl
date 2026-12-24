@@ -23,6 +23,8 @@ export type RunTaskVerdict = 'passed' | 'failed' | 'malformed';
  *                          `abortCauseFromError`) so the settle that eventually blocks the task
  *                          can stamp WHY the attempt aborted instead of leaving it `unknown`.
  *                          Optional — a legacy / hand-built exit simply attributes nothing.
+ *                          `role: 'generator'` marks a crash that cut the writing turn off, so the
+ *                          tree holds unreviewed half-work that must not be committed.
  *   - `malformed`         — evaluator emitted no terminal verdict; attempt fails with warning.
  *   - `plateau`           — the count-based threshold detector fired (see {@link PlateauSource}
  *                          for the retired sources old persisted attempts may still name).
@@ -37,6 +39,7 @@ export type GenEvalExit =
       readonly reason: string;
       readonly abortCause?: AbortCause;
       readonly signalOrExitCode?: string | number;
+      readonly role?: 'generator';
     }
   | { readonly kind: 'malformed'; readonly detail: string }
   | { readonly kind: 'plateau'; readonly dimensions: readonly string[]; readonly source?: PlateauSource }

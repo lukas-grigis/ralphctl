@@ -124,6 +124,7 @@ describe('quarantine-blocked-diff — real git contamination fence', () => {
     expect(savedA.blockedReason).toBe(a.blockedReason);
     expect(savedA.quarantinedDiff).toStrictEqual({
       stashMessage: message,
+      entry: (await project.git('rev-parse', 'stash@{0}')).trim(),
       stat: { files: 1, insertions: 1, deletions: 0 },
       entries: 1,
     });

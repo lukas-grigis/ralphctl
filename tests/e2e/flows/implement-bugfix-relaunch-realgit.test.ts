@@ -235,13 +235,14 @@ describePosix('bugfix relaunch after an unblock — real git', () => {
     const ticket = makeApprovedTicket({ title: 'crash-ticket' });
     const sprint = makePlannedSprint({ tickets: [ticket] });
     const execution = setExecutionBranch(createSprintExecution({ sprintId: sprint.id }), SPRINT_BRANCH);
-    const task = makeTodoTask({
+    const unblocked = makeTodoTask({
       name: 'fix the null pointer crash',
       order: 1,
       ticketId: ticket.id,
       repositoryId: FIXED_REPOSITORY_ID,
     });
-    const message = quarantineStashMessage(sprint.id, task.id);
+    const message = quarantineStashMessage(sprint.id, unblocked.id);
+    const task: Task = { ...unblocked, quarantinedDiff: { stashMessage: message } };
 
     await repo.writeFile(TEST_PATH, REPRO_TEST);
     await repo.writeFile(SOURCE_PATH, PARTIAL_SOURCE);

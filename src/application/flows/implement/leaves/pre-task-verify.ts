@@ -2,7 +2,7 @@ import { Result } from '@src/domain/result.ts';
 import type { Logger } from '@src/business/observability/logger.ts';
 import type { EventBus } from '@src/business/observability/event-bus.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import type { VerifyRun, VerifyRunOutcome } from '@src/domain/entity/attempt.ts';
+import type { VerifyRun } from '@src/domain/entity/attempt.ts';
 import type { VerifyGate } from '@src/domain/entity/repository.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
 import type { InProgressTask, Task } from '@src/domain/entity/task.ts';
@@ -21,7 +21,7 @@ import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { InteractivePrompt } from '@src/business/interactive/prompt.ts';
-import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
+import type { CarriedVerify, ImplementCtx } from '@src/application/flows/implement/ctx.ts';
 import {
   appendAndPersistPreVerifyRun,
   handleNonFailedOutcome,
@@ -156,17 +156,13 @@ export interface LeafInput {
   readonly execution: SprintExecution;
   /**
    * Carried from `ctx.priorPostVerifyOutcome` — the previous task's post-task-verify result
-   * (cwd + outcome + gate coverage). Drives the carry-baseline short-circuit: when
-   * `outcome === 'success'` AND that run executed every configured gate (`coveredAllGates`)
-   * and the cwd matches `opts.cwd` and the working tree is clean, the leaf returns a synthetic
+   * (cwd + outcome + gate coverage + the commit it proved). Drives the carry-baseline short-circuit:
+   * when `outcome === 'success'` AND that run executed every configured gate (`coveredAllGates`)
+   * and the cwd matches `opts.cwd` and the working tree is clean at `verifiedHead`, the leaf returns a synthetic
    * green {@link VerifyRun} without spawning the verify script. A diff-scoped post run (or a
    * ctx from before the flag existed) is not whole-tree evidence and falls through.
    */
-  readonly priorPostVerifyOutcome?: {
-    readonly cwd: AbsolutePath;
-    readonly outcome: VerifyRunOutcome;
-    readonly coveredAllGates?: boolean;
-  };
+  readonly priorPostVerifyOutcome?: CarriedVerify;
   /**
    * The in-flight task's repository id (`ctx.currentTask.repositoryId`). Matched against
    * {@link LeafInput.setupVerifiedRepoIds} to decide the fresh-setup skip — keyed on repo id, not

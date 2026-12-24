@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Result } from '@src/domain/result.ts';
 import { HomeView } from '@src/application/ui/tui/views/home-view.tsx';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
+import type { Task } from '@src/domain/entity/task.ts';
 import type { Runner } from '@src/application/chain/run/runner.ts';
 import type { LiveSprintOwner } from '@src/business/runs/find-live-sprint-owner.ts';
 import { DEFAULT_SETTINGS } from '@src/business/settings/defaults.ts';
@@ -17,6 +18,7 @@ import {
   makeActiveSprint,
   makeInProgressTaskWithRunningAttempt,
   makeProject,
+  makeTodoTask,
 } from '@tests/fixtures/domain.ts';
 import { renderView, waitForViewReady } from '@tests/integration/application/ui/tui/_harness.tsx';
 import type * as SpinnerModule from '@src/application/ui/tui/runtime/use-spinner-frame.ts';
@@ -31,7 +33,7 @@ const project = makeProject({ displayName: 'Mainline' });
 const sprint = makeActiveSprint();
 const task = makeInProgressTaskWithRunningAttempt();
 
-const depsWith = (owner: LiveSprintOwner | undefined): AppDeps =>
+const depsWith = (owner: LiveSprintOwner | undefined, tasks: readonly Task[] = [task]): AppDeps =>
   ({
     projectRepo: {
       async list() {
@@ -51,7 +53,7 @@ const depsWith = (owner: LiveSprintOwner | undefined): AppDeps =>
     },
     taskRepo: {
       async findBySprintId() {
-        return Result.ok([task]);
+        return Result.ok([...tasks]);
       },
     },
     settingsRepo: {
@@ -105,6 +107,39 @@ describe('Home — needs attention', () => {
     await waitForViewReady(result, (f) => f.includes('WORK'));
     await new Promise((r) => setTimeout(r, 80));
     expect(result.lastFrame() ?? '').not.toContain('[INTERRUPTED]');
+  });
+
+  it('says another process works the sprint instead of offering Implement, even before any task has started', async () => {
+    const deps = depsWith({ pid: 4321, via: 'lock' }, [makeTodoTask()]);
+    const result = mount(undefined, { deps });
+    await waitForViewReady(result, (f) => f.includes('pid 4321'));
+    const frame = (result.lastFrame() ?? '').replace(/\s+/g, ' ');
+    expect(frame).toContain('Another ralphctl (pid 4321) is working on this sprint.');
+    expect(frame).not.toContain('Implement —');
+  });
+
+  it('offers Implement again, with fresh counts, once the other process is gone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let owner: LiveSprintOwner | undefined = { pid: 4321, via: 'lock' };
+    const tasks: Task[] = [makeTodoTask(), makeTodoTask()];
+    const deps = {
+      ...depsWith(undefined),
+      taskRepo: { findBySprintId: async () => Result.ok([...tasks]) },
+      findLiveSprintOwner: { execute: () => Promise.resolve(Result.ok(owner)) },
+    } as unknown as AppDeps;
+    const result = mount(undefined, { deps });
+    const until = async (needle: string): Promise<void> => {
+      for (let i = 0; i < 5000 && !(result.lastFrame() ?? '').includes(needle); i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(result.lastFrame() ?? '').toContain(needle);
+    };
+    await until('pid 4321');
+    owner = undefined;
+    tasks.pop();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await until('▸ Implement — 1 task to build');
+    expect(result.lastFrame() ?? '').not.toContain('pid 4321');
   });
 
   it('lists a run parked on a prompt as [WAITING] and opens it', async () => {

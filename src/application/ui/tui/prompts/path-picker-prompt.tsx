@@ -17,7 +17,7 @@
  *   ~ or h       jump to home directory
  *   t            type a path manually (validates as an existing directory before commit)
  *   .            toggle hidden entries
- *   esc          cancel
+ *   esc          {escLabel}
  *
  * Starts in `initial` when provided; otherwise `process.cwd()`. If neither is readable, the
  * picker falls back to `os.homedir()` so the user is never stuck on an error frame.
@@ -42,6 +42,8 @@ export interface PathPickerPromptProps {
    * Tilde-expanded automatically.
    */
   readonly initial?: string;
+  /** What `esc` does here, for the hint row. Defaults to `cancel`. */
+  readonly escLabel?: string;
 }
 
 interface Entry {
@@ -246,6 +248,7 @@ export const PathPickerPrompt = ({
   onSubmit,
   onCancel,
   initial,
+  escLabel = 'cancel',
 }: PathPickerPromptProps): React.JSX.Element => {
   const [cwd, setCwd] = useState<string>(() => expandHome(initial ?? process.cwd()));
   const [showHidden, setShowHidden] = useState(false);
@@ -311,6 +314,7 @@ export const PathPickerPrompt = ({
           <TextPrompt
             message="Path"
             initial={cwd}
+            escLabel="back"
             onSubmit={(value) => void submitTypedPath(value, { setError, setTyping, onSubmit })}
             onCancel={() => setTyping(false)}
           />
@@ -318,7 +322,7 @@ export const PathPickerPrompt = ({
       ) : (
         <Box paddingX={spacing.indent} marginTop={spacing.section}>
           <Text dimColor>
-            ↵ open/select · ⌫ up · esc cancel · ~ home · t type · . {showHidden ? 'hide' : 'show'} hidden
+            ↵ open/select · ⌫ up · esc {escLabel} · ~ home · t type · . {showHidden ? 'hide' : 'show'} hidden
           </Text>
         </Box>
       )}

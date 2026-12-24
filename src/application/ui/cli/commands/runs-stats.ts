@@ -3,7 +3,7 @@
 import type { Command } from 'commander';
 import type { Sprint } from '@src/domain/entity/sprint.ts';
 import { ProjectId } from '@src/domain/value/id/project-id.ts';
-import { SprintId } from '@src/domain/value/id/sprint-id.ts';
+import { lookupSprintId } from '@src/application/ui/cli/resolve-sprint-selection.ts';
 import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
@@ -98,8 +98,8 @@ const activeSince =
 /** Resolve the sprint population. */
 const resolveScopedSprints = async (deps: StatsDeps, opts: StatsOpts): Promise<ScopeResult> => {
   if (opts.sprint !== undefined) {
-    const id = SprintId.parse(opts.sprint);
-    if (!okOrFail(id, 'invalid sprint id: ')) return { ok: false };
+    const id = await lookupSprintId(opts.sprint, deps.sprintRepo);
+    if (!okOrFail(id)) return { ok: false };
     const found = await deps.sprintRepo.findById(id.value);
     if (!okOrFail(found)) return { ok: false };
     return { ok: true, sprints: [found.value] };

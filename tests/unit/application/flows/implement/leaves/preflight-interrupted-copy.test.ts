@@ -65,7 +65,7 @@ describe('dirty-tree preflight for an interrupted attempt', () => {
     expect(question?.options[0]?.description).toContain('resumed attempt continues');
   });
 
-  it('warns that Reset also destroys the only copy when the interrupted attempt had restored its rejected diff', async () => {
+  it('warns that Reset also destroys the only copy when the interrupted attempt had restored its earlier work', async () => {
     const running = makeInProgressTaskWithRunningAttempt();
     const stamped = stampPriorWorkOutcome(running, { kind: 'restored', stashMessage: 'ralphctl/s/t/blocked-diff' });
     if (!stamped.ok) throw stamped.error;
@@ -77,11 +77,11 @@ describe('dirty-tree preflight for an interrupted attempt', () => {
 
     const [question] = asked;
     expect(question?.prompt).toBe(
-      `Working tree at ${String(CWD)} has 2 uncommitted change(s), likely from interrupted attempt 1 of "${running.name}" — which had restored its earlier rejected diff from git stash, so this tree now holds the only copy. Keep them to resume, or start clean?`
+      `Working tree at ${String(CWD)} has 2 uncommitted change(s), likely from interrupted attempt 1 of "${running.name}" — which had restored its earlier work from git stash, so this tree now holds the only copy. Keep them to resume, or start clean?`
     );
     const reset = question?.options.find((o) => o.value === 'reset');
     expect(reset?.label).toBe('Reset — discard all uncommitted + untracked changes, then proceed');
-    expect(reset?.description).toBe('also destroys that only copy of the restored rejected diff');
+    expect(reset?.description).toBe('also destroys the only copy of that earlier work');
     expect(question?.options[0]?.description).toBe('the resumed attempt continues from them');
   });
 

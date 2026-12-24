@@ -13,6 +13,10 @@ import type { PresetNotices } from '@src/application/flows/settings-apply-preset
 import { PresetBar } from '@src/application/ui/tui/views/preset-bar.tsx';
 import { AiRow, ImplementAiRow } from '@src/application/ui/tui/views/ai-row.tsx';
 import { HarnessRow } from '@src/application/ui/tui/views/harness-row.tsx';
+import type { PresetName } from '@src/business/settings/presets.ts';
+import type { AiProvider, Settings } from '@src/domain/entity/settings.ts';
+import { SettingsOverview } from '@src/application/ui/tui/views/settings-overview.tsx';
+import { SettingsRows } from '@src/application/ui/tui/views/settings-rows.tsx';
 import type { SettingsSection } from '@src/application/ui/tui/views/settings-view-model.ts';
 
 export interface SectionStripProps {
@@ -41,15 +45,54 @@ export interface StoragePaths {
   readonly configRoot: string;
 }
 
+export interface PresetState {
+  readonly active: readonly PresetName[];
+  readonly applied: PresetName | undefined;
+  readonly notices: PresetNotices;
+}
+
 export interface SectionBodyProps {
   readonly section: SettingsSection;
   readonly valueFor: (key: string) => React.ReactNode;
   readonly storage: StoragePaths;
-  readonly presetNotices: PresetNotices;
+  readonly presets: PresetState;
+  readonly settings: Settings;
+  readonly installed: ReadonlySet<AiProvider> | undefined;
+  readonly anchorKey: string | undefined;
 }
 
-export const SectionBody = ({ section, valueFor, storage, presetNotices }: SectionBodyProps): React.JSX.Element => {
+/** The two multi-row sections that are not per-flow AI rows. */
+const OtherSection = ({ title, valueFor, anchorKey }: RowSectionProps): React.JSX.Element => (
+  <Card title={title} tone="primary">
+    <SettingsRows
+      rows={[
+        { key: 'logging.level', label: 'Log level' },
+        { key: 'concurrency.maxParallelTasks', label: 'Concurrency' },
+      ]}
+      valueFor={valueFor}
+      anchorKey={anchorKey}
+    />
+  </Card>
+);
+
+interface RowSectionProps {
+  readonly title: string;
+  readonly valueFor: (key: string) => React.ReactNode;
+  readonly anchorKey: string | undefined;
+}
+
+export const SectionBody = ({
+  section,
+  valueFor,
+  storage,
+  presets,
+  settings,
+  installed,
+  anchorKey,
+}: SectionBodyProps): React.JSX.Element => {
   switch (section.id) {
+    case 'overview':
+      return <SettingsOverview title={section.title} settings={settings} installed={installed} />;
     case 'storage':
       return (
         <Card title={section.title} tone="rule">
@@ -63,33 +106,47 @@ export const SectionBody = ({ section, valueFor, storage, presetNotices }: Secti
         </Card>
       );
     case 'presets':
-      return <PresetBar title={section.title} valueFor={valueFor} notices={presetNotices} />;
+      return (
+        <PresetBar
+          title={section.title}
+          valueFor={valueFor}
+          anchorKey={anchorKey}
+          settings={settings}
+          installed={installed}
+          active={presets.active}
+          notices={presets.notices}
+          appliedPreset={presets.applied}
+        />
+      );
     case 'implement':
-      return <ImplementAiRow title={section.title} valueFor={valueFor} />;
+      return <ImplementAiRow title={section.title} valueFor={valueFor} anchorKey={anchorKey} />;
     case 'harness':
-      return <HarnessRow title={section.title} fields={section.fields} valueFor={valueFor} />;
+      return (
+        <HarnessRow
+          title={section.title}
+          fields={section.fields}
+          valueFor={valueFor}
+          anchorKey={anchorKey}
+          generator={settings.ai.implement.generator.provider}
+        />
+      );
     case 'global':
       return (
         <Card title={section.title} tone="primary">
-          <FieldList fields={[{ label: 'Effort (default)', value: valueFor('ai.effort') }]} />
-        </Card>
-      );
-    case 'other':
-      return (
-        <Card title={section.title} tone="primary">
-          <FieldList
-            fields={[
-              { label: 'Log level', value: valueFor('logging.level') },
-              { label: 'Concurrency', value: valueFor('concurrency.maxParallelTasks') },
-            ]}
+          <SettingsRows
+            rows={[{ key: 'ai.effort', label: 'Effort (default)' }]}
+            valueFor={valueFor}
+            anchorKey={anchorKey}
           />
         </Card>
       );
+    case 'other':
+      return <OtherSection title={section.title} valueFor={valueFor} anchorKey={anchorKey} />;
     case 'refine':
     case 'plan':
     case 'readiness':
     case 'ideate':
     case 'createPr':
-      return <AiRow title={section.title} sectionId={section.id} valueFor={valueFor} />;
+      return <AiRow title={section.title} sectionId={section.id} valueFor={valueFor} anchorKey={anchorKey} />;
   }
 };

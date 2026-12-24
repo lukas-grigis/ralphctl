@@ -41,7 +41,7 @@ const SESSION_DELAY_MS = 60;
 
 /**
  * The answers the tape's keystrokes give: Enter on "Start (use defaults)" and Enter on the
- * branch-strategy question's first row ("keep current branch") — both the first option.
+ * branch question's first row (a new sprint branch) — both the first option.
  */
 const tapePrompt = {
   askConfirm: async () => Result.ok(true as boolean),

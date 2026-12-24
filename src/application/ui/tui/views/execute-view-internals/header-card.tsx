@@ -315,7 +315,7 @@ const HeaderCardImpl = ({
   waitingSince,
 }: HeaderCardProps): React.JSX.Element => (
   <Card
-    title={descriptor.title}
+    title={isRunning ? descriptor.title : 'Run details'}
     tone={
       isRunning
         ? waitingSince !== undefined

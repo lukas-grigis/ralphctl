@@ -153,19 +153,17 @@ disk right before erroring or aborting, which the disjoint fan-in above drops fr
 `AbortError`. A branch holds its own task's `done` write back until the
 fold has landed the commit on the sprint branch (`holdOwnDoneWrite`, `wave-branch.ts`); the fold step then
 persists it, and a fold conflict persists its block before announcing it — so `tasks.json` never says `done`
-for work that exists only on a worktree ref, even across a crash. `restore-blocked-diff.ts` pops that
-same-keyed stash back in, after `pre-task-verify`, only when a generator turn is guaranteed to follow and the
-operator's recorded prior-work decision (`Task.quarantinedDiff.nextAttempt`) isn't `fresh` —
-matched by the message key, never by stash index, so a sibling branch's concurrent push can't shift the
-wrong entry into the wrong worktree. A parallel branch interrupted after that pop but before it commits or
-re-blocks the task re-stashes the restored diff under the same message before its worktree is removed
-(`worktree-teardown.ts`'s `requarantineRestoredDiff`, gated on a stash-entry COUNT snapshotted at branch
-start rather than a boolean, so an older entry an earlier failed restore left under the same key can't
-hide a later one); when that can't be confirmed, the worktree is kept on disk instead. `planImplementWaves`
-(`flows/implement/flow.ts`) returns `Result.error` on an unschedulable task graph (cycle, self-edge, a
-genuinely dangling dependency) rather than an empty wave list, so a bad graph is a reported launch failure,
-not a run that silently does nothing. `maxParallelTasks === 1` (the default) flattens the waves into the
-serial queue — byte-for-byte the prior behaviour.
+for work that exists only on a worktree ref, even across a crash. `restore-blocked-diff.ts` pops the exact stash entry
+`Task.quarantinedDiff.entry` names back in, after `pre-task-verify`, only when a generator turn is guaranteed to follow
+and the operator's recorded prior-work decision (`Task.quarantinedDiff.nextAttempt`) isn't `fresh` —
+matched by the entry's commit id (by message for pointers from older versions), never by stash index, so a sibling
+branch's concurrent push can't shift the wrong entry into the wrong worktree. A parallel branch that is cut short
+stashes what the worktree holds plus its unlanded commits under the same message before it is removed
+(`worktree-teardown.ts`'s `stashInterruptedWork`); when the commits can't be reopened, the push fails or the pointer
+can't be written, the worktree is kept on disk instead. `planImplementWaves` (`flows/implement/flow.ts`) returns
+`Result.error` on an unschedulable task graph (cycle, self-edge, a genuinely dangling dependency) rather than an empty
+wave list, so a bad graph is a reported launch failure, not a run that silently does nothing. `maxParallelTasks === 1`
+(the default) flattens the waves into the serial queue — byte-for-byte the prior behaviour.
 
 Each worktree's `setupScript` is also bracketed by a working-tree check (`worktree-setup-tree.ts`) matched
 against the main checkout's own post-setup answer (`SetupTreeRecord`, carried on `ctx.setupTreeRecords` —
@@ -518,7 +516,7 @@ are imported by the launcher (`application/ui/shared/launch/<flow>.ts`) or the C
 | `add-ticket`          | use-case | yes (`ticket add`)            | TUI Flows menu (draft sprints) + `a` shortcut (Home / sprint detail); backs `ralphctl ticket add`        |
 | `housekeeping`        | use-case | no                            | `AppDeps.housekeeping`: dry-run scan (orphans, stale done sprints, stale runs) + re-verifying purge      |
 | `delete-project`      | use-case | no                            | `AppDeps.projectRemoval`: preview + remove; opt-in cascade deletes sprints and memory before the project |
-| —                     | CLI-only | `ticket publish`              | Create or comment on the tracker for one ticket; sprint-detail `p`; no second prompt                     |
+| —                     | CLI-only | `ticket publish`              | Create or comment on the tracker for one ticket; sprint-detail `p` asks first; the CLI does not          |
 | —                     | CLI-only | `runs list` / `runs prune`    | Inspect and prune per-run forensic artifacts                                                             |
 | —                     | CLI-only | `sprint reopen`               | The one exit from `done`: reopens to `review` (idempotent) so a task blocked at close is reachable again |
 
@@ -670,42 +668,41 @@ and the non-obvious mutators.
   `Sprint` via `ticketId` and DAG edges via `dependsOn` (array of `TaskId`; the planner emits them as
   `blockedBy` and `parseTaskList` resolves them onto `dependsOn`). Carries an `attempts[]` history — each
   `Attempt` has `evaluation`, `verification`, `attribution` (`clean` / `regressed` / `baseline-broken` /
-  `fixed-baseline` from pre/post verify-script comparison; a post gate that failed then passed one confirm re-run
-  attributes `clean` and stamps `VerifyRun.flakyFailure`), optional `abortCause` (`AbortCause` discriminated
-  union), optional `recovering` (a `RecoveryContext` — resume-from-aborted metadata), and optional `priorWork`
-  (`PriorWorkOutcome` — what `restore-blocked-diff` did with the quarantined diff: `restored` / `kept-by-choice` /
-  `not-restored` with a reason). `BlockedTask` adds a structural
-  `blockKind: 'upstream' | 'own'` discriminant — `'upstream'` when the `dependency-gate` parked the task
+  `fixed-baseline` from pre/post verify-script comparison, gate by gate, with each gate's outcome in the optional
+  `VerifyRun.gates`; a post gate that failed then passed one confirm re-run attributes `clean` and stamps
+  `VerifyRun.flakyFailure`), optional `abortCause` (`AbortCause` discriminated union), optional `recovering` (a
+  `RecoveryContext` — resume-from-aborted metadata), and optional `priorWork` (`PriorWorkOutcome` — what
+  `restore-blocked-diff` did with the quarantined diff: `restored` / `kept-by-choice` / `not-restored` with a
+  reason), plus an optional `commitRejection` (what a refusing commit hook printed). `BlockedTask` adds a
+  structural `blockKind: 'upstream' | 'own'` discriminant — `'upstream'` when the `dependency-gate` parked the task
   because a prerequisite was not `done`; `'own'` for evaluator / verify / budget failures. New code reads
-  `isUpstreamBlocked(task)` (checks `blockKind`) — never the `blockedReason` string prefix. Legacy
-  `tasks.json` entries without `blockKind` are migrated at read time. `BlockedTask` also carries optional
-  `blockCause` (a closed enum — `upstream-dependency` / `generator-self-block` / `pre-verify-red` /
-  `post-verify-regression` / `fold-conflict` / `worktree-setup-failure` / `operator-cancelled` /
-  `budget-exhausted` / `unknown`), refining `blockKind` with WHAT specifically happened, and `faultSide`
-  (`model` / `harness` / `environment` / `grader` / `unknown`), saying WHO owns the repair. Both are
-  optional and, when a producer doesn't stamp them explicitly, inferred at read time — `classifyBlock`
-  (`task-lifecycle.ts`) pattern-matches the reason text, preferring definitive crash forensics
-  (`Attempt.abortCause`) over a text guess where available. A generator self-block additionally carries its
-  own structured triage lifted verbatim off the `task-blocked` signal: `blockerClass` (`TaskBlockerClass` —
-  `missing-information` / `ambiguous-request` / `contradictory-information`, `domain/signal.ts`), `question`,
-  and `whatUnblocksMe` — all three absent for every non-self-block path and for a self-block whose signal
-  omitted them. Optional `extraDimensions` is the
-  planner's per-task grading rubric beyond the five floor dimensions (Correctness / Completeness / Safety /
-  Consistency / Robustness — single-sourced from `src/integration/ai/evaluation/_engine/floor-dimensions.ts`). Optional `maxAttempts` overrides the global cap. Optional `escalatedFromModel` /
-  `escalatedToModel` are stamped on first plateau-escalation; optional `escalatedToEffort` stamps a
-  same-model effort-rung bump (generator), and `escalatedToEvaluatorEffort` stamps the evaluator's
-  own lockstep effort bump — both independent of `escalatedToModel` since neither changes the model.
-  Optional `retiredAttempts` (`RetiredRun[]`) archives every prior block → unblock cycle: `unblockTask`
-  (a clean-restart reset, distinct from `resetTaskToTodo`'s crash-recovery resume) moves the `attempts`,
-  `criteriaVerdicts`, and escalation stamps it clears off the live fields into one archived entry here
-  instead of discarding them, so `foldOutcomeStats` (`business/runs/outcome-stats.ts`) keeps counting a
-  retired run's attempts after the reset. A cascade-cleared dependent with nothing of its own archives
-  nothing. Optional `quarantinedDiff` (`QuarantinedDiff`: `stashMessage`, measured `stat`, `entries`, and the
-  operator's `nextAttempt` of `continue` / `fresh` with `decidedAt`) is the structured pointer to the task's
+  `isUpstreamBlocked(task)` (checks `blockKind`) — never the `blockedReason` string prefix. Legacy `tasks.json`
+  entries without `blockKind` are migrated at read time. `BlockedTask` also carries optional `blockCause` (a closed
+  enum — `upstream-dependency` / `generator-self-block` / `pre-verify-red` / `post-verify-regression` /
+  `commit-rejected` / `fold-conflict` / `worktree-setup-failure` / `operator-cancelled` / `budget-exhausted` /
+  `unknown`), refining `blockKind` with WHAT specifically happened, and `faultSide` (`model` / `harness` /
+  `environment` / `grader` / `unknown`), saying WHO owns the repair. Both are optional and, when a producer doesn't
+  stamp them explicitly, inferred at read time — `classifyBlock` (`task-lifecycle.ts`) pattern-matches the reason
+  text, preferring definitive crash forensics (`Attempt.abortCause`) over a text guess where available. A generator
+  self-block additionally carries its own structured triage lifted verbatim off the `task-blocked` signal:
+  `blockerClass` (`TaskBlockerClass` — `missing-information` / `ambiguous-request` / `contradictory-information`,
+  `domain/signal.ts`), `question`, and `whatUnblocksMe` — all three absent for every non-self-block path and for a
+  self-block whose signal omitted them. Optional `extraDimensions` is the planner's per-task grading rubric beyond
+  the five floor dimensions (Correctness / Completeness / Safety / Consistency / Robustness — single-sourced from
+  `src/integration/ai/evaluation/_engine/floor-dimensions.ts`). Optional `maxAttempts` overrides the global cap.
+  Optional `escalatedFromModel` / `escalatedToModel` are stamped on first plateau-escalation; optional
+  `escalatedToEffort` stamps a same-model effort-rung bump (generator), and `escalatedToEvaluatorEffort` stamps the
+  evaluator's own lockstep effort bump — both independent of `escalatedToModel` since neither changes the model.
+  Optional `retiredAttempts` (`RetiredRun[]`) archives every prior block → unblock cycle: `unblockTask` (a
+  clean-restart reset, distinct from `resetTaskToTodo`'s crash-recovery resume) moves the `attempts`,
+  `criteriaVerdicts`, and escalation stamps it clears off the live fields into one archived entry here instead of
+  discarding them, so `foldOutcomeStats` (`business/runs/outcome-stats.ts`) keeps counting a retired run's attempts
+  after the reset. A cascade-cleared dependent with nothing of its own archives nothing. Optional `quarantinedDiff`
+  (`QuarantinedDiff`: `stashMessage`, `entry` (the stash commit id, absent in older files), measured `stat`, `entries`,
+  and the operator's `nextAttempt` of `continue` / `fresh` with `decidedAt`) is the structured pointer to the task's
   rejected diff in git stash — written by `recordQuarantineUseCase`, decided by `unblockTaskUseCase`, read by
   `restore-blocked-diff`, and cleared once a restore consumes the entry. It survives the unblock clean restart;
-  `blockedReason` no longer carries the stash line. Pure rules over it live in
-  `domain/entity/task-prior-work.ts`.
+  `blockedReason` no longer carries the stash line. Pure rules over it live in `domain/entity/task-prior-work.ts`.
 - **`TaskEpisode`** (`src/domain/entity/task-episode.ts`) — an in-memory value type (no
   on-disk persistence in this release) capturing the outcome of one settled task: `taskId`, `sprintId`,
   `goal`, `outcome` (`success | partial | blocked | abandoned`), `keyLearnings`, `timestamp`. Derived

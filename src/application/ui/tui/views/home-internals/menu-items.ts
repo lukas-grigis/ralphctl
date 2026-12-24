@@ -15,6 +15,10 @@ import { plural } from '@src/application/ui/shared/plural.ts';
 import { fmtSpan } from '@src/application/ui/tui/theme/duration.ts';
 import type { InterruptedFacts, InterruptedTask } from '@src/application/ui/shared/interrupted-tasks.ts';
 import { ticketAddManifest } from '@src/application/flows/add-ticket/manifest.ts';
+import {
+  buildNextStepItems,
+  type NextStepItemsInput,
+} from '@src/application/ui/tui/views/home-internals/next-step-items.ts';
 import type { ViewId } from '@src/application/ui/tui/views/view-registry.tsx';
 
 /** The "switch sprint" section groups the loading placeholder, the recent-sprint rows, and the
@@ -35,19 +39,8 @@ export interface WaitingRun {
   readonly since: number;
 }
 
-export interface BuildMenuItemsInput {
+export interface BuildMenuItemsInput extends Omit<NextStepItemsInput, 'implementInterrupted'> {
   readonly hasProject: boolean;
-  /**
-   * Total projects in storage — NOT whether one is selected. The "create your first project" row
-   * gates on this: `hasProject` only says a project is currently picked, so gating the row on it
-   * offered to create a first project to someone who already had several and had merely not
-   * picked one. The state card next to the menu has always drawn this distinction
-   * (`state-card.tsx` renders "N projects in storage. press p to select one"); the menu now
-   * agrees with it.
-   */
-  readonly projectCount: number;
-  /** State.kind === 'ok' — gates the "create your first project" row so it only appears on a loaded empty snapshot. */
-  readonly stateLoaded: boolean;
   /**
    * True while the app-state snapshot is still fetching (covers both `loading` and the
    * pre-fetch `idle` tick). `recentSprints` is always empty during this window — without an
@@ -65,10 +58,7 @@ export interface BuildMenuItemsInput {
   readonly interruptedTasks: readonly InterruptedTask[];
   /** Disk facts per interrupted task id; they arrive after the rows, which render without them. */
   readonly interruptedFacts: ReadonlyMap<string, InterruptedFacts>;
-  /** Epoch ms for the `12m ago` fact. */
-  readonly now: number;
   readonly onResumeImplement: () => void;
-  readonly onOpenRun: (sessionId: string) => void;
   readonly onPushHome: (id: ViewId) => void;
   readonly onPushAddTicket: (sprintId: SprintId) => void;
   readonly onSwitchSprint: (sprint: Sprint) => void;
@@ -81,7 +71,7 @@ const interruptedDetail = (facts: InterruptedFacts | undefined): string => {
     facts?.uncommitted !== undefined && facts.uncommitted > 0 ? plural(facts.uncommitted, 'uncommitted change') : '',
     facts?.resumable === true ? 'session resumable' : '',
     facts?.resumable === false ? 'no session to resume, restarts from the brief' : '',
-    facts?.restoredPriorWork === true ? `holds restored rejected work ${glyphs.emDash} only copy is in the tree` : '',
+    facts?.restoredPriorWork === true ? `holds earlier work ${glyphs.emDash} only copy is in the tree` : '',
   ].filter((p) => p !== '');
   return [...parts, `↵ resumes Implement`].join(` ${glyphs.bullet} `);
 };
@@ -124,23 +114,6 @@ const buildInterruptedItems = (input: BuildMenuItemsInput): readonly MenuItem[] 
     });
   }
   return items;
-};
-
-/** "Create your first project" — only shown once the snapshot has loaded and confirmed storage
- *  holds no project at all; before that, showing it would be a false positive on a still-fetching
- *  state, and gating on the SELECTED project would show it to anyone browsing without a pick. */
-const buildGetStartedItems = (input: BuildMenuItemsInput): readonly MenuItem[] => {
-  if (input.projectCount > 0 || !input.stateLoaded) return [];
-  return [
-    {
-      id: 'create-project',
-      section: 'get started',
-      label: 'Create your first project',
-      description: 'Bind a repository to a project — required before any flow can run.',
-      hotkey: 'c',
-      onSelect: (): void => input.onPushHome('create-project'),
-    },
-  ];
 };
 
 /** The digit quick-switch rows plus their loading placeholder and the create-new-sprint row. */
@@ -189,8 +162,9 @@ const buildSwitchSprintItems = (input: BuildMenuItemsInput): readonly MenuItem[]
 
   // Create-new-sprint row sits in the same "switch sprint" section so it groups with the
   // inline shortcut list. Gated on `hasProject` — without one, the create flow has nothing
-  // to target. The `+` hint mirrors the global hotkey registered in useInput.
-  if (input.hasProject) {
+  // to target. The `+` hint mirrors the global hotkey registered in useInput. Left out while the
+  // NEXT STEP group already offers the first sprint under the same key.
+  if (input.hasProject && !input.steps.some((s) => s.action === 'create-sprint')) {
     items.push({
       id: 'create-sprint',
       section: SWITCH_SPRINT_SECTION,
@@ -326,7 +300,7 @@ const buildNavItems = (input: BuildMenuItemsInput): readonly MenuItem[] => [
 
 export const buildMenuItems = (input: BuildMenuItemsInput): readonly MenuItem[] => [
   ...buildAttentionItems(input),
-  ...buildGetStartedItems(input),
+  ...buildNextStepItems({ ...input, implementInterrupted: input.interruptedTasks.length > 0 }),
   ...buildSwitchSprintItems(input),
   ...buildNavItems(input),
 ];

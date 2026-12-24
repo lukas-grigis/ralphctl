@@ -47,9 +47,8 @@ import type { RegisteredChild } from '@src/integration/ai/providers/_engine/chil
 const FIXED_NOW = (): IsoTimestamp => '2026-08-14T10:00:00.000Z' as IsoTimestamp;
 
 /**
- * Answers every gate without a human. `askChoice` takes the FIRST option, which for the
- * branch-strategy question is "keep current branch" — the sandbox repo is a throwaway `git init`
- * on `main`, so there is nothing to protect by branching.
+ * Answers every gate without a human. `askChoice` takes the FIRST option, the preselected one, so
+ * the branch question resolves to a new sprint branch.
  */
 const scriptedPrompt = {
   askConfirm: async () => Result.ok(true as boolean),

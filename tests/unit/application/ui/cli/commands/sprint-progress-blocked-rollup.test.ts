@@ -8,8 +8,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFsSprintRepository } from '@src/integration/persistence/sprint/repository.ts';
+import { createFsSprintExecutionRepository } from '@src/integration/persistence/sprint-execution/repository.ts';
 import { createFsTaskRepository } from '@src/integration/persistence/task/repository.ts';
 import { markTaskBlocked } from '@src/domain/entity/task-lifecycle.ts';
+import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
 import { makeDraftSprint, makeTodoTask } from '@tests/fixtures/domain.ts';
 import { type CliHome, createCliHome, runCliCaptured } from '@tests/e2e/cli/_harness.ts';
 
@@ -50,7 +52,9 @@ describe('ralphctl sprint progress — blocked-cascade rollup', () => {
     expect(bulletCount).toBe(1);
     expect(result.stdout).toContain('✗ root-task');
     expect(result.stdout).toContain('verify script failed');
-    expect(result.stdout).toContain(`recover with: ralphctl task unblock ${String(root.value.id)}`);
+    expect(result.stdout).toContain(
+      `recover with: ralphctl task unblock --sprint ${String(sprint.id)} ${String(root.value.id)}`
+    );
 
     // Both dependents are named in a rollup line naming the root, not their own bullets.
     expect(result.stdout).toContain('waiting on this');
@@ -99,5 +103,15 @@ describe('ralphctl sprint progress — blocked-cascade rollup', () => {
     const bulletCount = (result.stdout.match(/✗ /g) ?? []).length;
     expect(bulletCount).toBe(2);
     expect(result.stdout).not.toContain('waiting on this');
+  });
+
+  it('names the current branch when the sprint stayed on it', async () => {
+    const sprint = makeDraftSprint();
+    await createFsSprintRepository({ root: cli.paths.dataRoot }).save(sprint);
+    const execution = setExecutionBranch(createSprintExecution({ sprintId: sprint.id }), '');
+    await createFsSprintExecutionRepository({ root: cli.paths.dataRoot }).save(execution);
+
+    const result = await runCliCaptured(cli, ['sprint', 'progress', String(sprint.id)]);
+    expect(result.stdout).toContain('  branch  (the current branch)\n');
   });
 });

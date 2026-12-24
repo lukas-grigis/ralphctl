@@ -25,6 +25,7 @@ import {
 } from '@src/application/flows/implement/leaves/best-of-n-candidate.ts';
 import { persistBestOfNGrantConsumedLeaf } from '@src/application/flows/implement/leaves/best-of-n-grant-consumed.ts';
 import { bestOfNSelectionLeaf } from '@src/application/flows/implement/leaves/best-of-n-selection.ts';
+import { holdsRestoredWork } from '@src/application/flows/implement/leaves/quarantine-retry-diff.ts';
 
 /**
  * Best-of-N execution — the escalation policy's top-of-ladder remedy (on by default) (see
@@ -55,11 +56,15 @@ import { bestOfNSelectionLeaf } from '@src/application/flows/implement/leaves/be
  * SUBSEQUENT attempt of the same task — even a retry after the granted attempt's evaluator failed
  * it — reads `undefined` here and falls through to the normal guard.
  *
+ * An attempt continuing from restored work takes the normal branch: every candidate starts from the
+ * last commit, so sampling would drop that work. The grant waits for an attempt that holds none.
+ *
  * Only safe as the FIRST of the two `attempt-body.ts` outer guards — see
  * {@link hasBestOfNCompositeRun} for why the SECOND one reads a different, stable signal instead
  * of `!isBestOfNGranted`.
  */
-export const isBestOfNGranted = (ctx: ImplementCtx): boolean => ctx.currentTask?.bestOfNGrantedCandidates !== undefined;
+export const isBestOfNGranted = (ctx: ImplementCtx): boolean =>
+  ctx.currentTask?.bestOfNGrantedCandidates !== undefined && !holdsRestoredWork(ctx);
 
 /**
  * True once this attempt's best-of-N composite has executed at least one turn — reads

@@ -213,12 +213,9 @@ describe('parallel path — wave ordering with in_progress prerequisite + depend
     expect(persisted.tasks?.find((t) => t.id === b.id)?.status).toBe('done');
   });
 
-  it('dependent branch does not run when in_progress prerequisite branch fails (wave short-circuit)', async () => {
-    // Arrange: a (in_progress) fails in wave 0 → wave 1 (b) must not run.
-    // runWaves absorbs the non-fatal error in wave 0; the merge reducer receives a 'failed'
-    // outcome and leaves b's task at its base (todo). Wave 1 then runs with b still todo, but
-    // the real concern here is that the WAVE ORDERING fence holds: wave 1 only fires after
-    // wave 0 is fully settled.
+  it('the next wave still runs after a branch fails, and the run ends failed naming that task', async () => {
+    // `runWaves` absorbs the non-fatal error in wave 0, so wave 1 runs once wave 0 has settled (the real
+    // subchain's dependency gate, absent here, is what stops b). The element reports the failure at the end.
     const aBase = makeTodoTask({ name: 'a', order: 1 });
     const a = inProgressOf(aBase);
     const b = makeTodoTask({ name: 'b', order: 2, dependsOn: [a.id] });
@@ -258,11 +255,12 @@ describe('parallel path — wave ordering with in_progress prerequisite + depend
     // Act: wave 0 fails (absorbed), wave 1 runs.
     const result = await element.execute(ctxWith([a, b]));
 
-    // Wave 1 must still run after wave 0 settles (non-fatal failure is absorbed).
-    expect(result.ok).toBe(true);
+    if (result.ok) throw new Error('expected the run to end failed');
+    expect(result.error.error.message).toBe('Task "a" failed: task a failed');
     // b ran in wave 1 (after wave 0's failed branch settled).
     expect(waveLog).toContain('start:b');
-    // a's task was not settled done (failure in wave 0 → b's base task is untouched todo).
+    // The epilogue saved what the waves reached: b settled, a did not.
+    expect(persisted.tasks?.find((t) => t.id === b.id)?.status).toBe('done');
     expect(persisted.tasks?.find((t) => t.id === a.id)?.status).not.toBe('done');
   });
 });

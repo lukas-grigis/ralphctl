@@ -17,6 +17,7 @@ import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-messa
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import { renderQuarantineBreadcrumb } from '@src/business/sprint/journal-structure.ts';
 import type { ImplementCtx } from '@src/application/flows/implement/ctx.ts';
+import { newestStashEntry } from '@src/application/flows/implement/leaves/_shared/stash-entry.ts';
 import type { FoldQueue } from '@src/application/flows/implement/wave-branch.ts';
 
 /**
@@ -96,15 +97,15 @@ export interface QuarantineInput {
 }
 
 /**
- * Size and entry count of what was just stashed under `message`, for the card and the unblock
- * question. Best-effort: a failed inspect records the pointer without them.
+ * Size, entry count and exact entry of what was just stashed under `message`, for the card, the
+ * unblock question and the restore. Best-effort: a failed read records the pointer without them.
  */
-const measureQuarantine = async (
+export const measureQuarantine = async (
   runner: GitRunner,
   cwd: AbsolutePath,
   message: string,
   log: Logger
-): Promise<{ readonly stat?: DiffStat; readonly entries?: number }> => {
+): Promise<{ readonly stat?: DiffStat; readonly entries?: number; readonly entry?: string }> => {
   const inspected = await gitStashInspect(runner, cwd, message);
   if (!inspected.ok) {
     log.warn('could not measure the quarantined diff — recording the pointer without a size', {
@@ -115,7 +116,14 @@ const measureQuarantine = async (
   }
   const { entries, newest } = inspected.value;
   if (newest === undefined) return {};
-  return { stat: newest.stat, entries };
+  const entry = await newestStashEntry(runner, cwd, message);
+  if (!entry.ok) {
+    log.warn('could not read which stash entry was just saved — the pointer names only its message', {
+      stashMessage: message,
+      error: entry.error.message,
+    });
+  }
+  return { stat: newest.stat, entries, ...(entry.ok && entry.value !== undefined ? { entry: entry.value } : {}) };
 };
 
 /**
@@ -179,7 +187,10 @@ export const runQuarantineBlockedDiff = async (
   }
   // `warn`, not `info`: an operator watching logs should see every captured rejected diff on
   // either path, not just the persisted pointer.
-  log.warn('blocked task rejected diff quarantined to git stash', { taskId: String(taskId), stashMessage: message });
+  log.warn('blocked task’s uncommitted work quarantined to git stash', {
+    taskId: String(taskId),
+    stashMessage: message,
+  });
   // Append-only pointer next to the task fact. Shared renderer keeps the breadcrumb in the
   // exact shape the inline cap recognises and pins. Best-effort like everything here.
   const journalLine = renderQuarantineBreadcrumb(recorded.value.name, message);

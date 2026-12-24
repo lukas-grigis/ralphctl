@@ -10,6 +10,8 @@ import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { Task } from '@src/domain/entity/task.ts';
 import { isUpstreamBlocked } from '@src/domain/entity/task-lifecycle.ts';
 import type { ProjectRepository } from '@src/domain/repository/project/project-repository.ts';
+import type { FindById } from '@src/domain/repository/_base/find-by-id.ts';
+import type { SprintExecution } from '@src/domain/entity/sprint-execution.ts';
 import type { SprintRepository } from '@src/domain/repository/sprint/sprint-repository.ts';
 import type { TaskRepository } from '@src/domain/repository/task/task-repository.ts';
 import type { TriggerInputs } from '@src/application/registry-triggers.ts';
@@ -25,6 +27,8 @@ export interface AppStateSnapshot {
   readonly sprintCount: number;
   /** Top 5 non-done sprints of the selected project, newest first (UUIDv7 lex DESC). */
   readonly recentSprints: readonly Sprint[];
+  /** The loaded sprint's pull request, once one was opened. */
+  readonly pullRequestUrl?: string;
 }
 
 const RECENT_SPRINTS_LIMIT = 5;
@@ -81,7 +85,23 @@ export interface LoadSnapshotDeps {
   readonly projectRepo: ProjectRepository;
   readonly sprintRepo: SprintRepository;
   readonly taskRepo: TaskRepository;
+  readonly sprintExecutionRepo?: FindById<SprintExecution, SprintId>;
 }
+
+/** Advice, not state the screen depends on: an unreadable record means "no pull request known". */
+export const loadPullRequestUrl = async (
+  repo: LoadSnapshotDeps['sprintExecutionRepo'],
+  sprintId: SprintId
+): Promise<string | undefined> => {
+  if (repo === undefined) return undefined;
+  try {
+    const execution = await repo.findById(sprintId);
+    return execution.ok ? (execution.value.pullRequestUrl ?? undefined) : undefined;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+    return undefined;
+  }
+};
 
 /** Project + sprint + the sprint's tasks resolved from the current selection, if any. */
 interface ProjectAndSprint {
@@ -179,6 +199,7 @@ export const snapshotFromLoadedSprint = (input: {
   readonly project?: Project | undefined;
   readonly sprint: Sprint;
   readonly tasks: readonly Task[];
+  readonly pullRequestUrl?: string | undefined;
 }): AppStateSnapshot => ({
   ...(input.project !== undefined ? { project: input.project } : {}),
   sprint: input.sprint,
@@ -187,6 +208,7 @@ export const snapshotFromLoadedSprint = (input: {
   projectCount: 1,
   sprintCount: 1,
   recentSprints: [],
+  ...(input.pullRequestUrl !== undefined ? { pullRequestUrl: input.pullRequestUrl } : {}),
 });
 
 export const loadAppStateSnapshot = async (
@@ -196,6 +218,8 @@ export const loadAppStateSnapshot = async (
   const { project, sprint, tasks } = await loadProjectAndSprint(deps, selection);
   const { projectCount, sprintCount, recentSprints } = await loadInventoryCounts(deps, project);
   const triggerInputs = computeTriggerInputs(project, sprint, tasks);
+  const pullRequestUrl =
+    sprint !== undefined ? await loadPullRequestUrl(deps.sprintExecutionRepo, sprint.id) : undefined;
 
   return {
     ...(project !== undefined ? { project } : {}),
@@ -205,5 +229,6 @@ export const loadAppStateSnapshot = async (
     projectCount,
     sprintCount,
     recentSprints,
+    ...(pullRequestUrl !== undefined ? { pullRequestUrl } : {}),
   };
 };

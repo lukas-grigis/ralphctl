@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { flowRegistry } from '@src/application/registry.ts';
 import { parseImplementRoleOverrides } from '@src/application/ui/cli/parse-implement-role-overrides.ts';
+import { closestCommand } from '@src/application/ui/cli/closest-command.ts';
 import { reportFatal } from '@src/application/ui/cli/report-cli-error.ts';
 import { registerExportRequirementsCommand } from '@src/application/ui/cli/commands/export-requirements.ts';
 import { registerExportContextCommand } from '@src/application/ui/cli/commands/export-context.ts';
@@ -27,13 +28,22 @@ interface ImplementRoleFlagOpts {
   readonly implementEvaluatorModel?: string;
 }
 
+const START_HERE = `Start here:
+  ralphctl          open the app
+  ralphctl demo     try it on a throwaway sample project
+  ralphctl doctor   check that your machine is ready
+`;
+
 /** Build and run the CLI. */
 export const runCli = async (argv: readonly string[]): Promise<void> => {
   const program = new Command();
 
   program
     .name('ralphctl')
-    .description('ralphctl — interactive TUI and CLI')
+    .description('AI coding harness. Run `ralphctl` without a command to open the app.')
+    .addHelpText('before', START_HERE)
+    // The root action below would otherwise swallow `help` as an unknown verb.
+    .helpCommand(true)
     .version(CLI_METADATA.currentVersion, '-v, --version', 'show version')
     // The root command accepts zero positional args (bare `ralphctl` launches the TUI).
     .allowExcessArguments(true)
@@ -61,8 +71,15 @@ export const runCli = async (argv: readonly string[]): Promise<void> => {
       if (verb !== undefined) {
         const isFlow = flowRegistry.some((entry) => entry.manifest.id === verb);
         const flowHint = isFlow ? ` — '${verb}' is an interactive flow — launch the TUI with bare 'ralphctl'` : '';
+        const closest = isFlow
+          ? undefined
+          : closestCommand(
+              verb,
+              command.commands.map((c) => c.name())
+            );
+        const suggestion = closest === undefined ? '' : ` (Did you mean ${closest}?)`;
         process.stderr.write(
-          `error: unknown command '${verb}' — run 'ralphctl --help' for available commands${flowHint}\n`
+          `error: unknown command '${verb}' — run 'ralphctl --help' for available commands${flowHint}${suggestion}\n`
         );
         process.exitCode = 1;
         return;
@@ -84,11 +101,9 @@ export const runCli = async (argv: readonly string[]): Promise<void> => {
       await launchTui({ ...(parsed.overrides !== undefined ? { implementRoleOverrides: parsed.overrides } : {}) });
     });
 
-  registerExportRequirementsCommand(program);
-  registerExportContextCommand(program);
-  registerCreatePrCommand(program);
-  registerDoctorCommand(program);
+  // Registration order is help order: first steps lead, exports trail.
   registerDemoCommand(program);
+  registerDoctorCommand(program);
   registerSettingsCommand(program);
   registerCompletionCommand(program);
   registerProjectCommand(program);
@@ -99,6 +114,9 @@ export const runCli = async (argv: readonly string[]): Promise<void> => {
   registerAgentsCommand(program);
   registerSkillsCommand(program);
   registerPromptsCommand(program);
+  registerCreatePrCommand(program);
+  registerExportRequirementsCommand(program);
+  registerExportContextCommand(program);
 
   // Terminal frame for the whole CLI: every `bootstrapApp` pre-flight throws a plain `Error`, and command actions can
   // throw too.

@@ -78,6 +78,13 @@ const VerifyRunSchema = z.object({
   // Gate that failed then passed its confirm re-run. Optional + additive: legacy rows parse
   // without it, so no data-version bump.
   flakyFailure: z.object({ command: z.string(), exitCode: z.number().int() }).optional(),
+  // Optional + additive, like `flakyFailure`.
+  gates: z
+    .array(
+      z.object({ pathPrefix: z.string(), command: z.string(), outcome: z.enum(['success', 'failed', 'spawn-error']) })
+    )
+    .readonly()
+    .optional(),
 });
 const AttributionSchema = z.enum(['clean', 'regressed', 'baseline-broken', 'fixed-baseline']);
 
@@ -88,6 +95,7 @@ const AttemptBaseShape = {
   evaluation: EvaluationSchema.optional(),
   critique: z.string().optional(),
   commitSha: CommitShaSchema.optional(),
+  commitRejection: z.object({ output: z.string() }).optional(),
   sessionId: z.string().optional(),
   warning: AttemptWarningSchema.optional(),
   // Aborted-attempt forensics. Stored on every attempt variant for schema symmetry —

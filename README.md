@@ -93,7 +93,7 @@ Otherwise, install one of the supported CLIs and authenticate it:
 Then confirm ralphctl can see it:
 
 ```bash
-ralphctl doctor    # checks your provider CLI is on PATH — and reports auth for the CLIs that can answer — the #1 first-run failure
+ralphctl doctor    # fails if no AI CLI is installed; reports auth for the CLIs that can answer
 ```
 
 `doctor`'s auth check is only as honest as each CLI lets it be: Claude Code and OpenAI Codex answer locally via their own
@@ -101,16 +101,16 @@ ralphctl doctor    # checks your provider CLI is on PATH — and reports auth fo
 and GitHub Copilot and Grok expose no non-interactive auth-status command at all — those rows always report `unknown`,
 not a guess. Sign in to Grok with `grok login`.
 
-When `doctor` is green, launch:
+When `doctor` ends with `Ready`, go to your repository and launch:
 
 ```bash
 ralphctl
 ```
 
-That's it. The TUI launches, walks you through registering a project, refining your first ticket, generating a task
-plan, and kicking off implementation. Press `+` from the home screen to create a new sprint, press `n` to start a
-flow (refine / plan / implement / readiness / …), or open the Sprints submenu and follow its on-screen hint to pick
-or create a sprint. No commands to memorize.
+On the first run, ralphctl picks a preset for the AI tools it finds and offers the repository you started it in. Press
+`↵` to set it up. Home then puts the cursor on your next step, from your first sprint and ticket through Refine, Plan
+and Implement. Implement asks where the work should go and suggests a new branch. Press `+` for another sprint or `n`
+to see every flow. No commands to memorize.
 
 **Requirements:** [Node.js](https://nodejs.org/) ≥ 24, [Git](https://git-scm.com/), and one supported AI CLI in `PATH`
 and authenticated (OpenCode takes your own keys, or runs on its free tier with none).
@@ -122,6 +122,7 @@ Interactive flows (refine / plan / ideate / implement / readiness / create sprin
 inspection and one-shot operations:
 
 ```bash
+# <sprint-id> can also be the slug or a unique id prefix (8+ characters)
 # Inspect projects + sprints
 ralphctl project list
 ralphctl sprint list
@@ -213,7 +214,8 @@ flowchart LR
 
 Both gates send the task back, but they spend different budgets: a failed review re-runs the generator
 _within_ the same attempt (up to `harness.maxTurns` turns), while a red verify fails the attempt outright and
-opens a fresh one (up to `harness.maxAttempts`, after which the task is flagged `blocked`).
+opens a fresh one (up to `harness.maxAttempts`, after which the task is flagged `blocked`). A commit your hooks refuse
+does the same, and the next attempt sees what the hook said.
 
 Key properties:
 
@@ -245,9 +247,10 @@ ticket has a link). The approval menu default is **Approve**. **Post as comment*
 ticket; choosing it posts the approved requirements as a new comment on that linked issue. Repeating the same
 approved text does not add another comment.
 
-**Retry with publish.** `ralphctl ticket publish <ticketId>` and sprint-detail `p` run the same write with no
-second prompt: create when the ticket has no link, comment when it already has a link and approved
-requirements. Create uses the first configured repository origin. Comments use the ticket's existing link.
+**Retry with publish.** `ralphctl ticket publish <ticketId>` and sprint-detail `p` run the same write: create when the
+ticket has no link, comment when it already has a link and approved requirements. Create uses the first configured
+repository origin. Comments use the ticket's existing link. `p` names the target and asks first (default **No**). The
+CLI command doesn't ask.
 
 ---
 
@@ -313,8 +316,8 @@ One-shot configuration: `ralphctl settings apply-preset <name>` where `<name>` i
 - **Coordinate across repositories** — one sprint can span multiple repos with automatic dependency tracking
 - **Finish sprints faster (opt-in)** — run independent tasks within a dependency wave in parallel, each in its own git
   worktree, folded back onto one sprint branch (still one PR); default stays serial, zero change
-- **Branch per sprint** — optional shared branch across every affected repo; `ralphctl create-pr --sprint <id>` opens a
-  PR / MR via `gh` or `glab` when you're done
+- **Branch per sprint** — a new branch across every affected repo by default, or stay on the one you're on;
+  `ralphctl create-pr --sprint <id>` opens a PR / MR via `gh` or `glab` when you're done
 - **Recover from rate limits** — exponential backoff and session resume keep the in-flight task's full context when the
   provider restarts
 - **Separate the what from the how** — AI clarifies requirements first (Refine), then generates the implementation
@@ -526,11 +529,11 @@ readiness / create sprint) stay TUI-only by design. The CLI exposes inspection +
 
 ### Export & PR
 
-| Command                                                                    | Description                                                    |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `ralphctl export-requirements [--sprint <id>] --output <path>`             | Render approved-ticket requirements to markdown                |
-| `ralphctl export-context [--sprint <id>] [--project <id>] --output <path>` | Render harness context (sprint + project + tasks) to markdown  |
-| `ralphctl create-pr --sprint <id> [--base <branch>] [--draft]`             | Open a PR/MR via `gh` or `glab`, persist the URL on the sprint |
+| Command                                                                    | Description                                                                                                       |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `ralphctl export-requirements [--sprint <id>] --output <path>`             | Render approved-ticket requirements to markdown                                                                   |
+| `ralphctl export-context [--sprint <id>] [--project <id>] --output <path>` | Render harness context (sprint + project + tasks) to markdown                                                     |
+| `ralphctl create-pr --sprint <id> [--base <branch>] [--draft]`             | Open a PR/MR via `gh` or `glab`, persist the URL on the sprint; `--base` defaults to the default branch of origin |
 
 ### Maintenance
 

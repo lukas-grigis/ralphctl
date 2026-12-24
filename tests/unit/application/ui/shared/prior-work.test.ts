@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Result } from '@src/domain/result.ts';
 import { AbortError } from '@src/domain/value/error/abort-error.ts';
 import type { InteractivePrompt } from '@src/business/interactive/prompt.ts';
+import type { BlockCause, Task } from '@src/domain/entity/task.ts';
 import { markTaskBlocked } from '@src/domain/entity/task-lifecycle.ts';
 import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import {
@@ -15,11 +16,7 @@ import {
 import { makeActiveSprint, makeProject, makeTodoTask } from '@tests/fixtures/domain.ts';
 import { emptyStashRunner, stashRunner } from '@tests/fixtures/stash-runner.ts';
 
-const blocked = (
-  name: string,
-  cause: 'budget-exhausted' | 'generator-self-block',
-  reason = 'attempt budget exhausted'
-) => {
+const blocked = (name: string, cause: BlockCause, reason = 'attempt budget exhausted') => {
   const r = markTaskBlocked(makeTodoTask({ name }), reason, 'own', { blockCause: cause });
   if (!r.ok) throw new Error(r.error.message);
   return r.value;
@@ -89,11 +86,11 @@ describe('priorWorkQuestion', () => {
     const task = blocked('Add retry', 'budget-exhausted');
     const { message } = priorWorkQuestion(task, present({ entries: 2 }), 'fresh');
     expect(message.split('\n')).toEqual([
-      'Unblock "Add retry" — what should its next attempt do with the rejected diff?',
+      'Unblock "Add retry" — what should its next attempt do with the earlier work?',
       '',
       'kept in git stash: ralphctl/s/t/blocked-diff',
       '2 files +12 -3 · 2 stash entries under this name — the newest is shown · blocked: attempt budget exhausted',
-      'suggested: start fresh — the diff failed review and its critique was archived',
+      'suggested: start fresh — this work never passed every check and may be unfinished',
       '',
       '  +10    -1  src/a.ts',
       '     binary  docs/x.png',
@@ -109,6 +106,20 @@ describe('priorWorkQuestion', () => {
     );
     expect(message).toContain('suggested: continue — it stopped for a missing answer, not on quality');
     expect(message).toContain("untracked files not counted — this git can't list them");
+  });
+
+  it('says the diff failed review only when the last attempt has a failed review', () => {
+    const task = {
+      ...blocked('t', 'budget-exhausted'),
+      attempts: [{ n: 1, status: 'failed', evaluation: { status: 'failed' } }],
+    } as unknown as Task;
+    expect(priorWorkQuestion(task, present(), 'fresh').message).toContain('the diff failed review');
+  });
+
+  it('names a commit hook as what stopped the task', () => {
+    const task = blocked('t', 'commit-rejected', 'commit hook rejected the commit: lint');
+    const { message } = priorWorkQuestion(task, present(), 'continue');
+    expect(message).toContain('suggested: continue — it stopped for a commit hook, not on quality');
   });
 
   it('collapses file rows past 40', () => {
@@ -176,7 +187,7 @@ describe('askBulkPriorWork', () => {
       'a — 2 files +12 -3 · stopped for a missing answer',
       'b — 2 files +12 -3 · attempt budget exhausted',
     ]);
-    expect(seen?.message).toContain('Unblock 3 stuck tasks — 2 left a rejected diff in git stash.');
+    expect(seen?.message).toContain('Unblock 3 stuck tasks — 2 left earlier work in git stash.');
     if (r.value === 'cancelled') throw new Error('unexpected cancel');
     expect(r.value.get(String(a.id))?.choice).toBe('fresh');
     expect(r.value.get(String(b.id))?.choice).toBe('continue');
@@ -202,13 +213,31 @@ describe('priorWorkClause', () => {
   it('words each outcome', () => {
     expect(priorWorkClause({ kind: 'none' }, undefined)).toBeUndefined();
     expect(priorWorkClause(present(), { stashMessage: 'm', nextAttempt: 'continue' })?.text).toBe(
-      'next attempt continues from its rejected diff (2 files +12 -3)'
+      'next attempt continues from its earlier work (2 files +12 -3)'
     );
     expect(priorWorkClause(present(), { stashMessage: 'm', nextAttempt: 'fresh' })?.text).toBe(
-      'next attempt starts fresh; its rejected diff stays in git stash'
+      'next attempt starts fresh; its earlier work stays in git stash'
     );
-    expect(priorWorkClause({ kind: 'unknown', error: 'e' }, undefined)).toEqual({
-      text: "couldn't read git stash (e); a rejected diff there would be restored on the next attempt",
+  });
+
+  const unread: QuarantineProbe = { kind: 'unknown', error: 'e' };
+
+  it.each([
+    ['no choice was recorded', { stashMessage: 'm' }],
+    ['continue was chosen', { stashMessage: 'm', nextAttempt: 'continue' as const }],
+  ])('promises a restore after an unreadable stash when %s', (_when, fact) => {
+    expect(priorWorkClause(unread, fact)).toEqual({
+      text: "couldn't read git stash (e); earlier work there would be restored on the next attempt",
+      warn: true,
+    });
+  });
+
+  it.each([
+    ['the task has no earlier work on record', undefined],
+    ['the earlier work was declined', { stashMessage: 'm', nextAttempt: 'fresh' as const }],
+  ])('promises no restore after an unreadable stash when %s', (_when, fact) => {
+    expect(priorWorkClause(unread, fact)).toEqual({
+      text: "couldn't read git stash (e); next attempt starts fresh and any earlier work stays there",
       warn: true,
     });
   });

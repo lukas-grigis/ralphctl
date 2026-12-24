@@ -66,7 +66,7 @@ export const SprintRow = ({ sprint, focused, health }: SprintRowProps): React.JS
         <Text dimColor>{sprint.slug}</Text>
         <Text>
           <Text bold>{String(sprint.tickets.length)}</Text>
-          <Text dimColor> tickets</Text>
+          <Text dimColor> {sprint.tickets.length === 1 ? 'ticket' : 'tickets'}</Text>
           <TicketSubCount count={countBy('pending')} label="pending" color={inkColors.warning} />
           <TicketSubCount count={countBy('approved')} label="approved" color={inkColors.success} />
           <TicketSubCount count={health.blockedTaskCount} label="blocked" color={inkColors.error} />

@@ -6,6 +6,12 @@ import { runCommand } from '@src/integration/io/run-command.ts';
 import { backgroundPipeHolder, killQuietly } from '@tests/helpers/process-tree.ts';
 
 describe.skipIf(process.platform === 'win32')('runCommand', () => {
+  it('honours a caller timeout and reports the kill as a timeout', async () => {
+    const result = await runCommand('sh', ['-c', 'exec sleep 5'], { timeoutMs: 100 });
+
+    expect(result).toMatchObject({ ok: false, code: null, timedOut: true });
+  });
+
   it('settles on the probe exit when a background job it left still holds the pipes', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ralphctl-runcmd-'));
     const pidFile = join(dir, 'holder.pid');

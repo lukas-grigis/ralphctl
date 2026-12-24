@@ -3,6 +3,7 @@ import {
   BLOCKED_UPSTREAM_REASON_PREFIX,
   classifyBlock,
   defaultFaultSideFor,
+  COMMIT_REJECTED_REASON_PREFIX,
   faultSideForAbortCause,
   inferBlockCause,
   isUpstreamBlocked,
@@ -250,6 +251,7 @@ describe('inferBlockCause — text/blockKind-based classification', () => {
   it('classifies each real own-failure reason text the harness is known to write', () => {
     expect(inferBlockCause('own', 'AI process repeatedly crashed; attempt budget exhausted')).toBe('budget-exhausted');
     expect(inferBlockCause('own', 'attempt budget exhausted (maxAttempts=3)')).toBe('budget-exhausted');
+    expect(inferBlockCause('own', `${COMMIT_REJECTED_REASON_PREFIX}: lint failed`)).toBe('commit-rejected');
     expect(
       inferBlockCause('own', "fold conflict — worktree branch 'wt-abc' could not land on the sprint branch: x")
     ).toBe('fold-conflict');

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { buildNextSteps, nextStepsInputFromSnapshot } from '@src/application/ui/shared/next-steps.ts';
 import type { NextStepsInput } from '@src/application/ui/shared/next-steps.ts';
 import { visibleFlowsFor } from '@src/application/ui/tui/views/flows-visibility.ts';
-import type { AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
+import { snapshotFromLoadedSprint, type AppStateSnapshot } from '@src/application/ui/shared/state-snapshot.ts';
 import type { SprintStatus } from '@src/domain/entity/sprint.ts';
 import {
   makeActiveSprint,
@@ -36,6 +36,8 @@ const base: NextStepsInput = {
   blockedTaskCount: 0,
   upstreamBlockedTaskCount: 0,
 };
+
+const PR_URL = 'https://github.com/o/r/pull/7';
 
 const withSprint = (status: SprintStatus, over: Partial<NextStepsInput> = {}): NextStepsInput => ({
   ...base,
@@ -177,6 +179,18 @@ describe('buildNextSteps — sprint-state rows', () => {
     expect(steps[0]?.detail).toBe('open the sprint and press u — u reopens the sprint');
   });
 
+  it('done with an open pull request leads to the next sprint, not to a second pull request', () => {
+    const { steps } = buildNextSteps(withSprint('done', { pullRequestUrl: PR_URL }));
+    expect(steps).toEqual([
+      { action: 'create-sprint', label: 'create a new sprint', detail: 'this one already has its pull request' },
+    ]);
+  });
+
+  it('review with an open pull request keeps Review and Close sprint', () => {
+    const { steps } = buildNextSteps(withSprint('review', { pullRequestUrl: PR_URL }));
+    expect(steps.map((s) => s.flow)).toEqual(['review', 'close-sprint']);
+  });
+
   it.each<SprintStatus>(['draft', 'planned', 'active', 'review', 'done'])(
     'every flow recommended at %s is visible in the Flows menu at that status',
     (status) => {
@@ -219,17 +233,17 @@ describe('buildNextSteps — pre-sprint rows', () => {
 
   it('project loaded, sprints exist but none picked → the global S chord', () => {
     const { steps } = buildNextSteps({ ...base, sprintCount: 4 });
-    expect(steps[0]).toMatchObject({ key: 'S', label: 'switch sprint' });
+    expect(steps[0]).toMatchObject({ key: 'S', label: 'pick a sprint' });
     expect(steps[0]?.detail).toContain('4');
   });
 
-  it('unknown counts (the settled-run surface) → defer to Work, never a guessed c / S chord', () => {
+  it('unknown counts (the settled-run surface) → defer to Home, never a guessed c / S chord', () => {
     const { projectCount: _p, sprintCount: _s, ...unknownCounts } = base;
     void _p;
     void _s;
     const failed = buildNextSteps({ ...unknownCounts, runStatus: 'failed' }).steps;
     expect(failed.map((s) => s.key)).toEqual(['r', '↵']);
-    expect(failed[1]?.label).toBe('open Work');
+    expect(failed[1]?.label).toBe('go to Home');
     const noProject = buildNextSteps({ ...unknownCounts, hasProject: false }).steps;
     expect(noProject.map((s) => s.key)).toEqual(['↵']);
   });
@@ -242,7 +256,7 @@ describe('buildNextSteps — settled-run prepend', () => {
       runStatus: 'failed',
       failedLeafLabel: 'generate patch',
     });
-    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run from Work' });
+    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run' });
     expect(steps[0]?.detail).toContain('generate patch');
     // The state rows still follow — a failed run does not erase where the sprint stands.
     expect(steps.map((s) => s.flow)).toContain('review');
@@ -250,8 +264,14 @@ describe('buildNextSteps — settled-run prepend', () => {
 
   it('an aborted run leads with re-run and says the sprint is unchanged', () => {
     const { steps } = buildNextSteps({ ...withSprint('draft'), runStatus: 'aborted' });
-    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run from Work' });
+    expect(steps[0]).toMatchObject({ key: 'r', label: 're-run' });
     expect(steps[0]?.detail).toContain('unchanged');
+  });
+
+  it('drops the a chord once a run has ended, because that screen does not bind it', () => {
+    const { steps } = buildNextSteps(withSprint('draft', { runStatus: 'completed' }));
+    expect(steps[0]?.label).toBe('add a ticket');
+    expect(steps[0]?.key).toBeUndefined();
   });
 
   it('a completed run prepends nothing — the state rows ARE the answer', () => {
@@ -303,6 +323,11 @@ describe('nextStepsInputFromSnapshot', () => {
       blockedTaskCount: 0,
       upstreamBlockedTaskCount: 0,
     });
+  });
+
+  it('carries the pull request of the loaded sprint', () => {
+    const snapshot = snapshotFromLoadedSprint({ sprint: makeActiveSprint(), tasks: [], pullRequestUrl: PR_URL });
+    expect(nextStepsInputFromSnapshot(snapshot).pullRequestUrl).toBe(PR_URL);
   });
 
   it('omits sprintStatus entirely when no sprint is loaded', () => {

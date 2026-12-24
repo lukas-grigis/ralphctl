@@ -88,3 +88,28 @@ describe('ActionMenu — cost hints', () => {
     expect(frame).not.toContain('generator–evaluator loop per task');
   });
 });
+
+describe('ActionMenu — framed section', () => {
+  const items: readonly MenuItem[] = [
+    { id: 'wait', section: 'needs attention', label: 'Answer', onSelect: noop },
+    { id: 'go', section: 'next step', label: 'Implement', description: 'Builds it.', onSelect: noop },
+    { id: 'flows', section: 'work', label: 'Start a flow', onSelect: noop },
+  ];
+
+  it('draws only that section as a card, with its title once and the order unchanged', () => {
+    const lines = (render(<ActionMenu items={items} framedSection="next step" />).lastFrame() ?? '').split('\n');
+    const at = (needle: string): number => lines.findIndex((l) => l.includes(needle));
+    expect(lines.filter((l) => l.includes('NEXT STEP'))).toHaveLength(1);
+    expect(lines[at('Implement')]).toContain('│');
+    expect(lines[at('Answer')]).not.toContain('│');
+    expect(lines[at('Start a flow')]).not.toContain('│');
+    expect([at('Answer'), at('╭'), at('Implement'), at('╰'), at('Start a flow')]).toEqual(
+      [at('Answer'), at('╭'), at('Implement'), at('╰'), at('Start a flow')].toSorted((a, b) => a - b)
+    );
+  });
+
+  it('draws no empty card when the section has no rows', () => {
+    const frame = render(<ActionMenu items={items.slice(2)} framedSection="next step" />).lastFrame() ?? '';
+    expect(frame).not.toContain('╭');
+  });
+});

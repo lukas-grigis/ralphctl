@@ -5,7 +5,8 @@
  * (global + the current view's local set).
  *
  * Hints are read from the {@link useActiveHints} registry; views declare their own via
- * `useViewHints([{ keys: 'n', label: 'new' }])`. Global hints are appended last.
+ * `useViewHints([{ keys: 'n', label: 'new' }])`. Global hints are appended last. While a prompt
+ * owns the keyboard all of those keys are muted, so only `ctrl+c quit` is shown.
  */
 
 import React from 'react';
@@ -14,9 +15,10 @@ import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens
 import { useActiveHints, useSuppressedGlobalKeys } from '@src/application/ui/tui/runtime/use-view-hints.tsx';
 import { useSessions } from '@src/application/ui/tui/runtime/sessions-context.tsx';
 import { useAwaitingSessions } from '@src/application/ui/tui/runtime/use-awaiting-sessions.ts';
+import { useOptionalOverlayState } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { useTerminalSize } from '@src/application/ui/tui/runtime/use-terminal-size.ts';
 import { useSystemStatus } from '@src/application/ui/tui/runtime/system-status-context.tsx';
-import { footerGlobalHints, globalKeys } from '@src/application/ui/tui/runtime/keyboard-map.ts';
+import { footerGlobalHints, globalKeys, promptFooterHints } from '@src/application/ui/tui/runtime/keyboard-map.ts';
 import { fitHints, KeyboardHints } from '@src/application/ui/tui/components/keyboard-hints.tsx';
 import { Divider } from '@src/application/ui/tui/components/divider.tsx';
 import { Spinner } from '@src/application/ui/tui/components/spinner.tsx';
@@ -32,6 +34,7 @@ export const StatusBar = (): React.JSX.Element => {
   const system = useSystemStatus();
   const awaiting = useAwaitingSessions();
   const { columns } = useTerminalSize();
+  const promptActive = useOptionalOverlayState()?.promptActive === true;
   // Per-view suppressions hide specific footer hints (matched by their `keys` string) so the
   // footer never advertises a key combo whose default meaning is contradicted by the
   // currently-mounted view. A suppressed key absent from footerGlobalHints is simply a no-op.
@@ -73,12 +76,16 @@ export const StatusBar = (): React.JSX.Element => {
       {/* One line, local hints first: when it overflows the global tail is what gets clipped. */}
       <Box paddingX={spacing.indent}>
         <KeyboardHints
-          hints={fitHints(
-            [...localHints, ...visibleGlobalHints],
-            columns - 2 * spacing.indent,
-            localHints.length,
-            PINNED_HINT_KEYS
-          )}
+          hints={
+            promptActive
+              ? promptFooterHints
+              : fitHints(
+                  [...localHints, ...visibleGlobalHints],
+                  columns - 2 * spacing.indent,
+                  localHints.length,
+                  PINNED_HINT_KEYS
+                )
+          }
         />
       </Box>
     </Box>

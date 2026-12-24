@@ -68,10 +68,10 @@ describe('HomeView', () => {
   it('shows the create-project CTA when no projects exist', async () => {
     const { result } = renderView(<HomeView />, { deps: baseDeps({}), initial: { id: 'home' } });
     // Doctor probes shell out; waitForViewReady + waitFor handles variable durations.
-    await waitForViewReady(result, (f) => f.includes('Start by creating a project'));
+    await waitForViewReady(result, (f) => f.includes('Welcome to ralphctl'));
     const frame = result.lastFrame() ?? '';
-    expect(frame).toMatch(/Start by creating a project/);
-    expect(frame).toMatch(/create your first project/);
+    expect(frame).toMatch(/Welcome to ralphctl/);
+    expect(frame).toMatch(/▸ Create a project/);
   });
 
   it('shows the sprint-creation CTA when a project is selected but no sprint', async () => {
@@ -93,6 +93,6 @@ describe('HomeView', () => {
     const frame = result.lastFrame() ?? '';
     expect(frame).toContain('Mainline');
     expect(frame).toMatch(/sprint/i);
-    expect(frame).toMatch(/open Sprints/);
+    expect(frame).toMatch(/▸ Create the first sprint/);
   });
 });

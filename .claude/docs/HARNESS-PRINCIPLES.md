@@ -184,11 +184,11 @@ worktree teardown does:
   ONLY on that ref, and an interrupted fold leaves an already-`done` task's commits equally ref-only,
   so deleting it would strand verified work in the reflog until GC. `setupWorktree`'s defensive
   `gitDeleteBranch` already tolerates a leftover ref on relaunch, so keeping it uniformly
-  (own-failure blocks too) is cheap — and bounded: that same defensive delete closes the recovery
-  window at the task's next launch, after which the commit SHA in tasks.json/progress.md is the only
-  handle left.
-- Restoring a quarantined diff (`restore-blocked-diff.ts`) matches the stash by its message key
-  (`stashEntryMatchesMessage`), never a numeric stash index. On the parallel path this alone was
+  (own-failure blocks too) is cheap. Exception: once the stash entry the task points at holds the ref's commits, the ref
+  is deleted. Keeping it is also bounded: that same defensive delete closes the recovery window at the task's next
+  launch, after which the commit SHA in tasks.json/progress.md is the only handle left.
+- Restoring a quarantined diff (`restore-blocked-diff.ts`) pops the exact entry the task points at, by commit id
+  (`_shared/stash-entry.ts`), never a numeric stash index. On the parallel path this alone was
   not enough: several worktrees can push/list/pop against the ONE shared `refs/stash` ref
   concurrently, and a sibling's push between one call's list and its own pop shifts every later
   index — so `git-stash.ts` serialises every stash push/list/pop behind an in-process
@@ -213,7 +213,7 @@ worktree teardown does:
   `sprint.ts`), or on demand via `ralphctl sprint reopen <id>`, so a closed sprint's blocked work
   stays reachable rather than permanently stranded.
 - Every `BlockedTask` also carries a closed-set `blockCause` (WHAT happened — `upstream-dependency`
-  / `generator-self-block` / `pre-verify-red` / `post-verify-regression` / `fold-conflict` /
+  / `generator-self-block` / `pre-verify-red` / `post-verify-regression` / `commit-rejected` / `fold-conflict` /
   `worktree-setup-failure` / `operator-cancelled` / `budget-exhausted` / `unknown`) and `faultSide`
   (WHO owns the repair — `model` / `harness` / `environment` / `grader` / `unknown`), inferred by
   `classifyBlock` when a call site doesn't supply it explicitly (`task-lifecycle.ts`). This is
@@ -317,14 +317,14 @@ concrete criteria with hard thresholds — any failed criterion triggers rework.
 **Deviation — structured verify gates (WS3).** When a repo configures `Repository.verifyGates` (per-module
 `{ pathPrefix, command, timeoutMs? }` gates), pre/post are deliberately ASYMMETRIC in scope: pre-verify runs
 ALL gates (the baseline snapshot needs the complete picture), while post-verify runs only the gates whose
-`pathPrefix` matches the attempt's diff footprint (`git diff --name-only HEAD` + untracked), fail-fast. This
+`pathPrefix` matches the attempt's diff footprint (`git diff --name-only HEAD` + untracked), running past a gate that
+was already red and stopping at the first one that rejects the work. This
 is a scope optimisation — a monorepo verifyScript pays every module on every run; the gates let post-verify
-pay only the modules the diff touched. Attribution stays like-vs-like and the `regressed` path is unchanged:
-because post's executed set ⊆ pre's executed set (post is a diff-scoped subset of the full set pre ran), a
-red scoped post on a green pre is still `regressed` per the unchanged attribution truth table. The legacy
-single `verifyScript` normalises to one catch-all gate (`pathPrefix: ''`), so the non-gated path is
-byte-for-byte the old behaviour. CRITICAL: a footprint probe failure or an empty footprint falls back to
-running ALL gates — a gate is never silently skipped.
+pay only the modules the diff touched. Attribution stays like-vs-like, gate by gate: because post's executed set ⊆
+pre's executed set (post is a diff-scoped subset of the full set pre ran), a gate that was green before and red
+after is `regressed`, even when another gate was already red. The legacy single `verifyScript` normalises to one
+catch-all gate (`pathPrefix: ''`), so the non-gated path is byte-for-byte the old behaviour. CRITICAL: a footprint
+probe failure or an empty footprint falls back to running ALL gates — a gate is never silently skipped.
 
 **Deviation — skip pre-verify on fresh setup (WS6, opt-in).** With `settings.harness.skipPreVerifyOnFreshSetup`
 on (default off), the FIRST pre-task verify of a run synthesizes a green baseline (instead of re-running the
@@ -337,7 +337,8 @@ failures" extended to flaky ones: a post-task gate that fails once is re-run onc
 re-run is recorded as a flake (`VerifyRun.flakyFailure`, attribution `clean`) rather than `regressed`; a
 deterministic regression fails both runs and is still `regressed`, so the hard threshold is unchanged —
 nothing is loosened, only a red that does not reproduce is reclassified. Timeouts, spawn errors, a red run
-that changed the tree (fingerprinted before and after) and a red baseline are never re-run. See `WORKFLOWS.md § Confirm re-run on a red post-verify gate`.
+that changed the tree (fingerprinted before and after) and a gate that was already red are never re-run. See
+`WORKFLOWS.md § Confirm re-run on a red post-verify gate`.
 
 ---
 

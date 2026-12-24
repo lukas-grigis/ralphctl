@@ -18,7 +18,7 @@ import { leaf } from '@src/application/chain/build/leaf.ts';
 import type { TemplateLoader } from '@src/integration/ai/prompts/_engine/template-loader.ts';
 import type { ShellScriptRunner } from '@src/integration/io/shell-script-runner.ts';
 import { writeTextAtomic } from '@src/integration/io/fs.ts';
-import { gitStashList, stashEntryMatchesMessage } from '@src/integration/io/git-stash.ts';
+import { savedWorkIsStashed } from '@src/application/flows/implement/leaves/_shared/stash-entry.ts';
 import type { GitRunner } from '@src/integration/io/git-runner.ts';
 import type { WriteFile } from '@src/business/io/write-file.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
@@ -31,7 +31,6 @@ import { reproduceOutputContract } from '@src/application/flows/implement/leaves
 import { runPathsFor } from '@src/application/flows/_shared/allocate-run-dir.ts';
 import { readCappedProgress } from '@src/application/flows/implement/leaves/_shared/run-role-turn.ts';
 import { clampCommandOutput } from '@src/application/flows/implement/leaves/_shared/verify-run-summary.ts';
-import { quarantineStashMessage } from '@src/domain/value/quarantine-stash-message.ts';
 import { setAsideDiscardedTest } from '@src/application/flows/implement/leaves/discarded-reproduction.ts';
 import {
   loadReproductionArtifact,
@@ -428,30 +427,22 @@ const spawnReproduction = async (
 };
 
 /**
- * Whether this task's blocked diff from an earlier launch is waiting in the stash. Matched with
- * `stashEntryMatchesMessage`, since real git renders the subject as `On <branch>: <message>`. A
- * list failure reads as "no", so the leaf spawns exactly as it would on a first launch; so does an
+ * Whether `restore-blocked-diff` will find the earlier work this task points at. A list failure reads as "no", so the leaf spawns exactly as it would on a first launch; so does an
  * operator decision to start fresh, since `restore-blocked-diff` will leave that work in the stash.
  */
-const hasQuarantinedWork = async (
-  deps: ReproduceLeafDeps,
-  cwd: AbsolutePath,
-  sprintId: SprintId,
-  task: Task
-): Promise<boolean> => {
-  if (task.quarantinedDiff?.nextAttempt === 'fresh') return false;
-  const taskId = task.id;
-  const stashes = await gitStashList(deps.gitRunner, cwd);
-  if (!stashes.ok) {
+const hasQuarantinedWork = async (deps: ReproduceLeafDeps, cwd: AbsolutePath, task: Task): Promise<boolean> => {
+  const saved = task.quarantinedDiff;
+  if (saved === undefined || saved.nextAttempt === 'fresh') return false;
+  const stashed = await savedWorkIsStashed(deps.gitRunner, cwd, saved);
+  if (!stashed.ok) {
     deps.logger.named(LOG_SCOPE).warn('stash list failed — reproducing as on a first launch', {
-      taskId: String(taskId),
+      taskId: String(task.id),
       cwd: String(cwd),
-      error: stashes.error.message,
+      error: stashed.error.message,
     });
     return false;
   }
-  const message = quarantineStashMessage(sprintId, taskId);
-  return stashes.value.some((entry) => stashEntryMatchesMessage(entry, message));
+  return stashed.value;
 };
 
 /** The relaunch path: adopt the saved reproduction, or continue without one. Never spawns. */
@@ -488,7 +479,7 @@ const reproduceUseCase = async (
   const artifactFile = reproductionArtifactFile(reproduceDir.value);
   if (!artifactFile.ok) return Result.error(artifactFile.error);
 
-  if (await hasQuarantinedWork(deps, opts.cwd, input.sprintId, input.task)) {
+  if (await hasQuarantinedWork(deps, opts.cwd, input.task)) {
     return Result.ok(await reuseSavedReproduction(deps, taskId, artifactFile.value));
   }
 

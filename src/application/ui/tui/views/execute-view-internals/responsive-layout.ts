@@ -12,7 +12,7 @@ const NARROW_FLOW_STEPS_ROWS = 4;
 
 /**
  * Fixed chrome rows around the main region: header card (incl. step strip), ViewShell banner,
- * log section chrome, ResultFooter, margins.
+ * log section chrome, result card, margins.
  */
 const PAGE_CHROME_ROWS = 11;
 /** Fixed rows of the active task card above its step tree: kinds bar, notes, header, criteria, verdict slot. */

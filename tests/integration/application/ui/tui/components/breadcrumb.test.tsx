@@ -21,7 +21,7 @@ import { ProjectId } from '@src/domain/value/id/project-id.ts';
 import { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { SprintStatus } from '@src/domain/entity/sprint.ts';
 import { Breadcrumb } from '@src/application/ui/tui/components/breadcrumb.tsx';
-import { RouterProvider } from '@src/application/ui/tui/runtime/router.tsx';
+import { RouterProvider, type ViewEntry } from '@src/application/ui/tui/runtime/router.tsx';
 import { SelectionProvider, useSelection } from '@src/application/ui/tui/runtime/selection-context.tsx';
 import {
   UiStateProvider,
@@ -83,10 +83,13 @@ const Seed = ({
   return <></>;
 };
 
-const Harness = (opts: SeedOptions): React.JSX.Element => (
+const Harness = ({
+  initial = { id: 'execute' },
+  ...opts
+}: SeedOptions & { readonly initial?: ViewEntry }): React.JSX.Element => (
   <UiStateProvider>
     <SelectionProvider>
-      <RouterProvider initial={{ id: 'execute' }}>
+      <RouterProvider initial={initial}>
         {(): React.JSX.Element => (
           <>
             <Seed {...opts} />
@@ -97,6 +100,20 @@ const Harness = (opts: SeedOptions): React.JSX.Element => (
     </SelectionProvider>
   </UiStateProvider>
 );
+
+describe('Breadcrumb — route labels', () => {
+  it.each([
+    ['create-pr', 'Create PR'],
+    ['skills', 'Skills'],
+    ['export-context', 'Export context'],
+    ['export-requirements', 'Export requirements'],
+    ['execute', 'Run'],
+  ] as const)('shows %s as "%s"', (id, label) => {
+    sizeRef.columns = 100;
+    const { lastFrame } = render(<Harness initial={{ id }} />);
+    expect((lastFrame() ?? '').trim()).toBe(label);
+  });
+});
 
 describe('Breadcrumb — right-side label coalescing', () => {
   it('a project-only focused run does NOT show a stale global sprint label', async () => {

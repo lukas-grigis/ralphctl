@@ -67,9 +67,9 @@ export const splitJournal = (body: string): JournalSplit => {
 // Lifecycle separators come from `renderJournalSeparator`: `_Sprint <label> at <iso>_`.
 const SEPARATOR_CAPTION = /^_Sprint .+ at .+_$/;
 // Quarantine pointers (quarantine-blocked-diff) and their resolutions (restore-blocked-diff) always
-// lead with `_Task ` and carry one of these exact phrases, so prose merely mentioning the words can't match.
+// lead with `_Task ` and carry one of these exact phrases (`rejected diff` in older journals), so prose merely mentioning the words can't match.
 const QUARANTINE_POINTER =
-  /^_Task .*(rejected diff quarantined to git stash|quarantined diff (restored|left in git stash|kept in git stash))/;
+  /^_Task .*((earlier work|rejected diff) quarantined to git stash|quarantined diff (restored|left in git stash|kept in git stash))/;
 // Rescue pointers come from the worktree setup — the moved-to ref is always in the rescue namespace.
 const RESCUE_POINTER = /^_Task .* were not on the sprint branch — moved to `ralphctl-rescue\//;
 
@@ -108,14 +108,14 @@ export const renderBreadcrumbBand = (breadcrumbs: readonly string[]): string =>
   breadcrumbs.length === 0 ? '' : `\n${breadcrumbs.map((b) => `${b}\n`).join('\n')}`;
 
 /**
- * Render the quarantine-recovery pointer appended to the journal when a blocked task's rejected diff
- * is stashed. Leads with `_Task ` and carries the exact `rejected diff quarantined to git stash`
+ * Render the quarantine-recovery pointer appended to the journal when a blocked task's uncommitted work
+ * is stashed. Leads with `_Task ` and carries the exact `earlier work quarantined to git stash`
  * phrase {@link extractLifecycleBreadcrumbs} recognises, so the cap can PIN the pointer into the
  * always-kept header band even when the blocked task's own section is elided from the inline excerpt.
  * The task name is collapsed to one line so it can never break the breadcrumb across lines.
  */
 export const renderQuarantineBreadcrumb = (taskName: string, stashMessage: string): string =>
-  `\n_Task ${sanitizeInline(taskName)}: rejected diff quarantined to git stash — recover via \`git stash list\` (message: \`${stashMessage}\`)._\n`;
+  `\n_Task ${sanitizeInline(taskName)}: earlier work quarantined to git stash — recover via \`git stash list\` (message: \`${stashMessage}\`)._\n`;
 
 /**
  * Render what `restore-blocked-diff` did with a quarantined diff before attempt `attemptN`'s first

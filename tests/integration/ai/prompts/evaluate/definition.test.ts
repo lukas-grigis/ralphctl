@@ -207,6 +207,37 @@ describe('buildEvaluatePrompt — end-to-end against the real template', () => {
     expect(result.value).toContain('## Task: shipped-earlier — Attempt 1');
   });
 
+  const flatPrompt = async (earlierCommits?: readonly string[]): Promise<string> => {
+    const prompt = await buildEvaluatePrompt(deps, {
+      task: makeTodoTask({ name: 'export CSV' }),
+      projectPath: '/tmp/ralph/main-repo',
+      outputContractSection: SAMPLE_CONTRACT_SECTION,
+      contractPath: CONTRACT_PATH,
+      ...(earlierCommits !== undefined ? { earlierCommits } : {}),
+    });
+    return unwrap(prompt);
+  };
+
+  it("lists the task's earlier commits and makes them part of the reviewed change", async () => {
+    const prompt = await flatPrompt(['a'.repeat(40), 'b'.repeat(40)]);
+    expect(prompt).toContain(`<earlier_commits>\n- \`${'a'.repeat(40)}\`\n- \`${'b'.repeat(40)}\`\n</earlier_commits>`);
+    const flat = prompt.replace(/\s+/g, ' ');
+    expect(flat).toContain('also view each commit it lists (`git show <commit>`)');
+    expect(flat).toContain('to the uncommitted diff and to every commit in `<earlier_commits>`');
+    expect(flat).toContain('Being committed does not mean it was approved');
+    expect(prompt).not.toMatch(/\{\{[A-Z_]+\}\}/);
+  });
+
+  it('never claims a task has no commit yet, and fails a clean tree only when no earlier commit is listed', async () => {
+    const prompt = await flatPrompt();
+    expect(prompt).not.toContain('</earlier_commits>\n');
+    const flat = prompt.replace(/\s+/g, ' ');
+    expect(flat).not.toContain('no commit exists yet');
+    expect(flat).toContain('FAIL — clean tree and no earlier commits means no work was done');
+    expect(flat).toContain('FAIL — clean tree with an earlier commit: the commit is the change');
+    expect(flat).toContain('this round would pass on the same clean tree');
+  });
+
   it('renders all five floor dimensions including robustness, rationale before verdict', async () => {
     const task = makeTodoTask({ name: 'five-floor rubric' });
     const result = await buildEvaluatePrompt(deps, {

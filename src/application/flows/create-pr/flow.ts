@@ -38,9 +38,9 @@ export interface CreateCreatePrFlowOpts {
  * Shape (useAi=true):
  *
  *   sequential('create-pr', [
- *     push-branch,                      // git push -u origin <sprint-branch>
+ *     push-branch,                      // git push -u origin <head-branch>
  *     continue-on-error(create-pr-ai, [ // any non-abort failure → warn banner + template fallback
- *       load-create-pr-context,         // hydrate sprint + tasks + headBranch onto ctx
+ *       load-create-pr-context,         // hydrate sprint + tasks onto ctx
  *       build-create-pr-unit,           // mkdir <sprintDir>/create-pr/<run-slug>/
  *       render-prompt-to-file,          // write prompt.md
  *       install-skills,                 // copy the createPr flow's skills into the unit root
@@ -88,7 +88,7 @@ export const createCreatePrFlow = (deps: CreatePrDeps, opts: CreateCreatePrFlowO
         return buildCreatePrPromptFromCtx(deps.templateLoader, {
           sprint,
           tasks: ctx.tasks ?? [],
-          baseBranch: ctx.input.base,
+          baseBranch: ctx.baseBranch ?? ctx.input.base ?? '',
           headBranch: ctx.headBranch ?? '',
           unitRoot: currentUnitRoot,
           repoPath: ctx.input.cwd,

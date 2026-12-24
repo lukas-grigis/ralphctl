@@ -10,8 +10,8 @@ import type { Task } from '@src/domain/entity/task.ts';
  *  - `sprint` — filled by the load leaf; consumed by the transition leaf.
  *  - `aborted` — always undefined on this flow; the transition leaf reads it via the shared
  *    `TransitionSprintToDoneCtx` shape and defaults to `false`. No close path sets it.
- *  - `distillRequested` — opt-in gate (default `false`) set by the launcher's second HITL confirm.
- *    The pre-transition distill step reads it via the shared `DistillRequestedCtx` shape. Per
+ *  - `distillRequested` — opt-in gate; starts `false`, set by the in-chain `offer-distill` leaf.
+ *    The pre-transition distill step reads it via the shared `DistillRequestedCtx` shape.
  *    This is the ONLY field the distill composition adds — the self-contained sub-chain carries its own
  *    ctx internally, so close-sprint's ctx is NOT widened with `entries` / `candidates`.
  *  - `tasks` — the sprint's full task set, filled by `load-tasks` ONLY when `deps.blockedTasksGate`

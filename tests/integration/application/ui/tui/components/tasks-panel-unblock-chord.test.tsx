@@ -152,7 +152,7 @@ describe('TasksPanel — e criteria toggle anchors on the focused card', () => {
   });
 });
 
-describe('TasksPanelHost — u from the Execute panel asks about a rejected diff in git stash', () => {
+describe('TasksPanelHost — u from the Execute panel asks about earlier work in git stash', () => {
   it('opens the prior-work question and writes the answer once the run has settled', async () => {
     const sprint = makeActiveSprint();
     const marked = markTaskBlocked(makeTodoTask({ name: 'Add retry' }), 'budget gone', 'own', {
@@ -277,7 +277,7 @@ describe('TasksPanelHost — the rejected-diff notice names u only while u works
 
   it('drops the u clause during a live run, when u is disabled', async () => {
     const result = renderHost(true);
-    await waitForPredicate(() => (result.lastFrame() ?? '').includes('rejected diff kept in git stash'));
+    await waitForPredicate(() => (result.lastFrame() ?? '').includes('earlier work kept in git stash'));
     expect(result.lastFrame()).not.toContain('u decides');
   });
 

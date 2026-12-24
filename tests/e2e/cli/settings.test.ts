@@ -164,3 +164,17 @@ describe('ralphctl settings', () => {
     });
   });
 });
+
+describe('ralphctl settings set — unknown key', () => {
+  it('prints the supported keys under the error', async () => {
+    const cli = await createCliHome();
+    try {
+      const result = await runCliCaptured(cli, ['settings', 'set', 'model', 'opus']);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("error: unknown settings key 'model'\n");
+      expect(result.stderr).toContain('hint: supported keys:');
+    } finally {
+      await cli.cleanup();
+    }
+  });
+});

@@ -280,3 +280,44 @@ describe('attempt schema — VerifyRun round-trip', () => {
     ).toBeUndefined();
   });
 });
+
+describe('attempt schema — optional gate results and commit rejection', () => {
+  const attempt = (over: Record<string, unknown>, run: Record<string, unknown> = {}) => ({
+    n: 1,
+    startedAt: '2026-05-08T10:00:00.000Z',
+    status: 'running' as const,
+    finishedAt: null,
+    verifyRuns: [
+      {
+        phase: 'post',
+        ranAt: '2026-05-08T10:01:00.000Z',
+        command: 'gate-b',
+        exitCode: 1,
+        durationMs: 200,
+        outcome: 'failed',
+        ...run,
+      },
+    ],
+    ...over,
+  });
+
+  it('keeps both through a round trip', () => {
+    const gates = [
+      { pathPrefix: 'packages/a', command: 'gate-a', outcome: 'success' },
+      { pathPrefix: 'packages/b', command: 'gate-b', outcome: 'failed' },
+    ];
+    const parsed = fromJsonAttempt(attempt({ commitRejection: { output: 'lint failed' } }, { gates }));
+    if (!parsed.ok) throw parsed.error;
+    const reread = fromJsonAttempt(JSON.parse(JSON.stringify(parsed.value)));
+    if (!reread.ok) throw reread.error;
+    expect(reread.value.verifyRuns?.[0]?.gates).toStrictEqual(gates);
+    expect(reread.value.commitRejection).toStrictEqual({ output: 'lint failed' });
+  });
+
+  it('loads a file written before either existed, without inventing them', () => {
+    const parsed = fromJsonAttempt(attempt({}));
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.verifyRuns?.[0]).not.toHaveProperty('gates');
+    expect(parsed.value).not.toHaveProperty('commitRejection');
+  });
+});

@@ -46,6 +46,7 @@ describe('AddRepositoryView — wizard e2e', () => {
     });
     // Match the prompt's literal copy — the path step is titled "Repository directory".
     await waitForViewReady(result, (f) => f.includes('Repository directory'));
+    expect(result.lastFrame() ?? '').not.toContain("What we'll collect");
 
     // Step 1: path picker — use `t` typing overlay for determinism.
     result.stdin.write('t');

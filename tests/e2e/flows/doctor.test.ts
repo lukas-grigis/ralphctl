@@ -169,7 +169,7 @@ describe('doctor use-case', () => {
     const report = result.value.ctx.output!;
     const probe = report.probes.find((p) => p.id === 'settings-persisted');
     expect(probe?.status).toBe('warn');
-    expect(probe?.hint).toContain('welcome');
+    expect(probe?.hint).toContain('first launch');
     expect(report.allPassed).toBe(false);
     expect(report.hasFailures).toBe(false); // warn ≠ fail
   });

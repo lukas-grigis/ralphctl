@@ -357,3 +357,18 @@ describe('gitResetHard', () => {
     if (!result.ok) expect(result.error.message).toContain('permission denied');
   });
 });
+
+describe('gitCommitWithMessage — a commit hook refuses', () => {
+  it('reports it as a failed commit with the hook output', async () => {
+    const { runner } = scriptRunner([
+      { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok(' M file\n') },
+      { args: ['add', '-A'], result: ok() },
+      { args: ['status', '--porcelain', '--untracked-files=normal'], result: ok('M  file\n') },
+      { args: ['commit', '-m', 'msg'], result: ok('lint failed\n', 1) },
+      { args: ['diff', '--cached', '--quiet'], result: ok('', 1) },
+    ]);
+    const result = await gitCommitWithMessage(runner, cwd, 'msg');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toBe('git commit failed: lint failed');
+  });
+});

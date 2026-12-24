@@ -7,9 +7,8 @@
  * task list `useBaselineHealthData` polls — never from the global selection, which may point
  * elsewhere while several runs are open.
  *
- * `projectCount` / `sprintCount` are genuinely unknown on this surface (no snapshot loader here),
- * so they are pinned at 0. That only ever surfaces on a run with no sprint at all — where "create
- * the first sprint" is the right advice anyway — and is unreachable once a sprint is pinned.
+ * `projectCount` / `sprintCount` are unknown on this surface (no snapshot loader here), so they are
+ * left out and a run without a sprint points at Home, which does know.
  */
 
 import React from 'react';
@@ -104,6 +103,7 @@ export interface UseSettledNextStepsInput {
   readonly pinnedSprint: Sprint | undefined;
   readonly pinnedSprintId: SprintId | undefined;
   readonly taskState: readonly Task[] | undefined;
+  readonly pullRequestUrl: string | undefined;
   readonly sprintRepo: AppDeps['sprintRepo'] | undefined;
 }
 
@@ -112,6 +112,7 @@ export const useSettledNextSteps = ({
   pinnedSprint,
   pinnedSprintId,
   taskState,
+  pullRequestUrl,
   sprintRepo,
 }: UseSettledNextStepsInput): NextSteps => {
   // Read straight from context: this is the only consumer of the paths in the Execute tree, so
@@ -146,7 +147,7 @@ export const useSettledNextSteps = ({
   const sprintStatus = sprint?.status;
   const hasProject = descriptor?.pinnedProjectId !== undefined;
 
-  // Memoized on primitives: `ResultFooter` is `React.memo`'d, and a fresh object every render
+  // Memoized on primitives: `RunResult` is `React.memo`'d, and a fresh object every render
   // would silently defeat that on the 1 Hz clock tick.
   return React.useMemo(
     () =>
@@ -154,8 +155,6 @@ export const useSettledNextSteps = ({
         ...(runStatus !== undefined ? { runStatus } : {}),
         ...(failedLeafLabel !== undefined ? { failedLeafLabel } : {}),
         hasProject,
-        projectCount: 0,
-        sprintCount: 0,
         ...(sprintStatus !== undefined ? { sprintStatus } : {}),
         ticketCount,
         pendingTicketCount,
@@ -163,6 +162,7 @@ export const useSettledNextSteps = ({
         resumableTaskCount,
         blockedTaskCount,
         upstreamBlockedTaskCount,
+        ...(pullRequestUrl !== undefined ? { pullRequestUrl } : {}),
         forensics,
       }),
     [
@@ -176,6 +176,7 @@ export const useSettledNextSteps = ({
       resumableTaskCount,
       blockedTaskCount,
       upstreamBlockedTaskCount,
+      pullRequestUrl,
       forensics,
     ]
   );

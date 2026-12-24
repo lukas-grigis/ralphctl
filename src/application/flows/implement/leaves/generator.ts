@@ -28,6 +28,7 @@ import { generatorOutputContract } from '@src/application/flows/implement/leaves
 import { escalationBannerId } from '@src/business/task/escalation-policy.ts';
 import { generatorSpawnTarget } from '@src/application/flows/implement/leaves/_shared/role-spawn.ts';
 import { renderPriorAttemptsSection } from '@src/business/task/attempt-summary.ts';
+import { composeCrashedAttemptNote } from '@src/application/flows/implement/leaves/_shared/crashed-attempt-note.ts';
 import { readReproductionSection } from '@src/application/flows/implement/leaves/reproduce.ts';
 import { readRoundSessionId } from '@src/application/flows/implement/leaves/round-artifacts.ts';
 import { positiveCountCarry } from '@src/application/flows/implement/leaves/_shared/nudge-count-carry.ts';
@@ -252,6 +253,8 @@ const buildGeneratorPrompt = async (
      * tail. Empty string when there is no failing prior post-verify.
      */
     readonly retryFeedback: string;
+    /** Where a crashed previous attempt's edits were saved; empty when there are none. */
+    readonly crashedAttemptNote: string;
     /** Force the FULL prompt even on a resumed thread — the stale-resume `coldPrompt`. */
     readonly forceFull?: boolean;
   }
@@ -263,7 +266,9 @@ const buildGeneratorPrompt = async (
   // (session-scoped, full-prompt-only), which attempts already happened on THIS task is
   // round-relevant context, so it rides both branches below. '' when no prior attempt on the
   // task has settled yet (round 1 of attempt 1), which collapses the placeholder cleanly.
-  const priorAttempts = renderPriorAttemptsSection(args.task.attempts);
+  const priorAttempts = [renderPriorAttemptsSection(args.task.attempts), args.crashedAttemptNote]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
   // Each block rides only when non-empty so the renderer's absent-branch collapses its
   // placeholder — no orphan headings on round 1 or on a turn with no verify history. The
   // dimension trajectory rides inside PRIOR_CRITIQUE_SECTION.
@@ -454,7 +459,15 @@ const makeGeneratorCallImplement =
     const buildTurnPrompt = async (forceFull: boolean): Promise<Result<Prompt, BuildPromptError>> => {
       // Pre-task verify result + prior attempt's failing post-verify; best-effort — see helper.
       const verify = await composeVerifyBlocks(args.logTailReader, deps.sprintDir, taskId, task);
-      return buildGeneratorPrompt(deps, { task, input: args.input, outputContractSection, ...verify, forceFull });
+      const crashedAttemptNote = await composeCrashedAttemptNote(args.logTailReader, deps.sprintDir, task);
+      return buildGeneratorPrompt(deps, {
+        task,
+        input: args.input,
+        outputContractSection,
+        ...verify,
+        crashedAttemptNote,
+        forceFull,
+      });
     };
 
     const turn = await runRoleTurn(deps, {
@@ -635,6 +648,7 @@ const generatorOutput = (ctx: ImplementCtx, out: GeneratorOutput): ImplementCtx 
       ? {
           kind: 'crashed',
           reason: out.exit.reason,
+          role: 'generator',
           ...(out.exit.abortCause !== undefined ? { abortCause: out.exit.abortCause } : {}),
           ...(out.exit.signalOrExitCode !== undefined ? { signalOrExitCode: out.exit.signalOrExitCode } : {}),
         }

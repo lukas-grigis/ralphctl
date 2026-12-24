@@ -150,11 +150,10 @@ describe('launchFlow — AI-CLI pre-flight', () => {
     }
   );
 
-  it('review gets past the pre-flight to its distill confirm once the CLI is installed', async () => {
+  it('review gets past the pre-flight and starts without a prompt once the CLI is installed', async () => {
     detectRef.installed = new Set(['claude-code']);
     const result = await launchFlow(makeDeps(), 'review', snapshot);
-    expect(askConfirmSpy).toHaveBeenCalledTimes(1);
-    expect(askConfirmSpy.mock.calls[0]?.[0]).toMatchObject({ defaultValue: false });
-    if (!result.ok) expect(result.reason).not.toContain('not on PATH');
+    expect(result.ok).toBe(true);
+    expect(askConfirmSpy).not.toHaveBeenCalled();
   });
 });

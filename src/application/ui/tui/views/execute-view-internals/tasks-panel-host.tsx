@@ -19,6 +19,8 @@
  *     Both are suppressed WHILE THE RUN IS LIVE: the unblock goes through `unblockTaskLocked`, which
  *     takes the sprint-dir lock the run holds for its whole length, so a mid-run press would only
  *     stall ~5s and then fail on contention. The chord re-arms the instant the run settles.
+ *   - Swaps the live panel for the collapsed {@link SettledTaskList} once the run has ended, so the
+ *     result card above it stays in view; opening a task shows that one task's full card.
  *   - Claims `esc` while the focused card is expanded so the global `router.pop()` stands down and
  *     the panel's own handler collapses the card (`handleEscapeCollapse` in `keymap.ts`).
  *   - Returns `null` when no bucket has been produced yet (early descriptor / no session),
@@ -27,8 +29,11 @@
 
 import { priorWorkNotice, type PriorWorkNotice } from '@src/application/ui/shared/prior-work-copy.ts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, type DOMElement } from 'ink';
+import { useScrollAnchor } from '@src/application/ui/tui/components/scroll-region.tsx';
+import { SettledTaskList } from '@src/application/ui/tui/views/execute-view-internals/settled-task-list.tsx';
 import { TasksPanel, type TasksPanelProps } from '@src/application/ui/tui/components/tasks-panel.tsx';
-import type { BucketedExecution } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
+import type { BucketedExecution, TaskBucket } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
 import { overlayEntityBlockedStatus } from '@src/application/ui/tui/runtime/bucket-task-signals.ts';
 import type { FlowProgress } from '@src/application/ui/tui/runtime/flow-progress.ts';
 import type { SessionDescriptor } from '@src/application/ui/tui/runtime/session-manager.ts';
@@ -249,6 +254,54 @@ const useUnblockAffordance = ({
   return { blockedTaskIds, onUnblock };
 };
 
+interface TaskCard {
+  /** The one task shown in full on a settled run; `undefined` while live or while the list is collapsed. */
+  readonly openTask: TaskBucket | undefined;
+  readonly collapsed: boolean;
+  /** Where the list cursor goes back to after a card closes. */
+  readonly lastOpenedId: string | undefined;
+  readonly open: (taskId: string) => void;
+  readonly onExpandedCardChange: (expanded: boolean) => void;
+  readonly cardRef: React.RefObject<DOMElement | null>;
+}
+
+/** Which card is open, and the `esc` claim + scroll position that go with it. */
+const useTaskCard = (bucketed: BucketedExecution | undefined, isRunning: boolean): TaskCard => {
+  // Optional so isolated renders without a provider still work.
+  const overlay = useOptionalOverlayState();
+  const claimEscape = overlay?.claimEscape;
+  const [cardExpanded, setCardExpanded] = useState(false);
+  const [openTaskId, setOpenTaskId] = useState<string | undefined>(undefined);
+  const [lastOpenedId, setLastOpenedId] = useState<string | undefined>(undefined);
+
+  const openTask = isRunning ? undefined : bucketed?.tasks.find((t) => t.id === openTaskId);
+  const collapsed = !isRunning && openTask === undefined && (bucketed?.tasks.length ?? 0) > 0;
+
+  const open = useCallback((taskId: string): void => {
+    setOpenTaskId(taskId);
+    setLastOpenedId(taskId);
+  }, []);
+  const onExpandedCardChange = useCallback(
+    (expanded: boolean): void => {
+      setCardExpanded(expanded);
+      if (!isRunning && !expanded) setOpenTaskId(undefined);
+    },
+    [isRunning]
+  );
+
+  // Esc collapses an expanded card instead of popping the route, in every layout.
+  const claimsEscape = cardExpanded && !collapsed && bucketed !== undefined;
+  useEffect(() => (claimsEscape && claimEscape !== undefined ? claimEscape() : undefined), [claimsEscape, claimEscape]);
+  // Waits for the claim, so it registers in the commit where the result card lets go of the anchor.
+  const cardRef = useScrollAnchor(openTask !== undefined && overlay?.escapeClaimed === true);
+
+  return { openTask, collapsed, lastOpenedId, open, onExpandedCardChange, cardRef };
+};
+
+/** Where the run stopped, else what needs attention, else the last thing done. */
+const settledAnchorId = (tasks: readonly TaskBucket[]): string | undefined =>
+  (tasks.find((t) => t.status === 'running') ?? tasks.find((t) => t.status === 'blocked') ?? tasks.at(-1))?.id;
+
 export interface TasksPanelHostProps {
   readonly bucketed: BucketedExecution | undefined;
   readonly descriptor: SessionDescriptor;
@@ -305,33 +358,55 @@ const TasksPanelHostImpl = ({
     () => (bucketed !== undefined ? overlayEntityBlockedStatus(bucketed, taskState, isRunning) : undefined),
     [bucketed, taskState, isRunning]
   );
-  // Esc collapses an expanded card instead of popping the route, in every layout; optional so
-  // isolated renders without a provider still work.
-  const claimEscape = useOptionalOverlayState()?.claimEscape;
-  const [cardExpanded, setCardExpanded] = useState(false);
-  const claimsEscape = cardExpanded && correctedBucketed !== undefined;
-  useEffect(() => (claimsEscape && claimEscape !== undefined ? claimEscape() : undefined), [claimsEscape, claimEscape]);
+  const { openTask, collapsed, lastOpenedId, open, onExpandedCardChange, cardRef } = useTaskCard(
+    correctedBucketed,
+    isRunning
+  );
   if (correctedBucketed === undefined) return null;
 
+  const sharedProps = {
+    ...(onFocusedCardChange !== undefined ? { onFocusedCardChange } : {}),
+    ...(onOpenEvaluation !== undefined ? { onOpenEvaluation } : {}),
+    ...(descriptor.taskNames !== undefined ? { nameById: descriptor.taskNames } : {}),
+    ...entityProps,
+  };
+
+  if (collapsed) {
+    const anchorId = settledAnchorId(correctedBucketed.tasks);
+    return (
+      <SettledTaskList
+        // Remount when a later poll reveals a blocked task, so the cursor lands on it.
+        key={anchorId}
+        tasks={correctedBucketed.tasks}
+        maxRows={maxTasks}
+        inputActive={inputActive}
+        initialTaskId={lastOpenedId ?? anchorId}
+        blockedTaskIds={blockedTaskIds}
+        onUnblock={onUnblock}
+        onOpen={open}
+        {...sharedProps}
+      />
+    );
+  }
+
   return (
-    <TasksPanel
-      bucketed={correctedBucketed}
-      running={isRunning}
-      maxSignalsPerTask={maxSignalsPerTask}
-      maxTasks={maxTasks}
-      inputActive={inputActive}
-      nowMs={now}
-      blockedTaskIds={blockedTaskIds}
-      onUnblock={onUnblock}
-      {...(onFocusedCardChange !== undefined ? { onFocusedCardChange } : {})}
-      onExpandedCardChange={setCardExpanded}
-      {...(onOpenEvaluation !== undefined ? { onOpenEvaluation } : {})}
-      {...(descriptor.taskNames !== undefined ? { nameById: descriptor.taskNames } : {})}
-      {...(descriptor.taskRecovering !== undefined ? { recoveringByTaskId: descriptor.taskRecovering } : {})}
-      {...entityProps}
-      {...(progress !== undefined && progress.workItems.size > 0 ? { stepTreeByTaskId: progress.workItems } : {})}
-      {...(maxSubStepsPerTask !== undefined ? { maxSubStepsPerTask } : {})}
-    />
+    <Box ref={cardRef} flexDirection="column">
+      <TasksPanel
+        bucketed={openTask !== undefined ? { ...correctedBucketed, tasks: [openTask] } : correctedBucketed}
+        running={isRunning}
+        maxSignalsPerTask={maxSignalsPerTask}
+        maxTasks={maxTasks}
+        inputActive={inputActive}
+        nowMs={now}
+        blockedTaskIds={blockedTaskIds}
+        onUnblock={onUnblock}
+        onExpandedCardChange={onExpandedCardChange}
+        {...(descriptor.taskRecovering !== undefined ? { recoveringByTaskId: descriptor.taskRecovering } : {})}
+        {...sharedProps}
+        {...(progress !== undefined && progress.workItems.size > 0 ? { stepTreeByTaskId: progress.workItems } : {})}
+        {...(maxSubStepsPerTask !== undefined ? { maxSubStepsPerTask } : {})}
+      />
+    </Box>
   );
 };
 

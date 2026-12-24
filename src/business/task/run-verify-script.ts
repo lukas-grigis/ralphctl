@@ -1,7 +1,7 @@
 import type { Result } from '@src/domain/result.ts';
 import type { Logger } from '@src/business/observability/logger.ts';
 import type { AbsolutePath } from '@src/domain/value/absolute-path.ts';
-import type { VerifyRun, VerifyRunPhase } from '@src/domain/entity/attempt.ts';
+import type { Attribution, VerifyGateRun, VerifyRun, VerifyRunPhase } from '@src/domain/entity/attempt.ts';
 import { canonicalGatePrefix, type VerifyGate } from '@src/domain/entity/repository.ts';
 import type { IsoTimestamp } from '@src/domain/value/iso-timestamp.ts';
 import type { StorageError } from '@src/domain/value/error/storage-error.ts';
@@ -50,8 +50,9 @@ export interface RunVerifyScriptOutput {
 /**
  * How a multi-gate run treats a gate that exits non-zero.
  *
- *  - `'fail-fast'` — stop at the first failing gate. Post-verify uses this: the attempt's diff
- *    footprint scopes which gates run, and one red gate is enough to reject the work.
+ *  - `'fail-fast'` — stop at the first gate that rejects the work. Post-verify uses this: the
+ *    attempt's diff footprint scopes which gates run. A gate already red in the `baseline` doesn't
+ *    stop the run, or it would hide a break in a gate behind it.
  *  - `'all-run'`   — execute every (filtered) gate regardless of intermediate failures. Pre-verify
  *    uses this: the baseline snapshot needs the COMPLETE picture so attribution compares
  *    like-vs-like per gate (a post that re-runs a subset still ran in the pre's superset).
@@ -70,6 +71,7 @@ export type VerifyGateMode = 'fail-fast' | 'all-run';
  *    runs when its `pathPrefix` prefixes ANY scoped path (`''` always matches). `undefined`
  *    means "no scope" → ALL gates run (pre-verify, or a post-verify footprint fallback).
  *  - `mode`      — fail-fast (post) vs all-run (pre). See {@link VerifyGateMode}.
+ *  - `baseline`  — the pre run this one is judged against, so each gate is compared with itself.
  *  - `defaultTimeoutMs` — repo-level `verifyTimeout` fallback for a gate without its own
  *    `timeoutMs`. The shell runner applies its own default when this too is absent.
  */
@@ -79,13 +81,28 @@ export interface RunVerifyGatesProps {
   readonly gates: readonly VerifyGate[];
   readonly scope?: readonly string[];
   readonly mode: VerifyGateMode;
+  readonly baseline?: VerifyBaseline;
   readonly defaultTimeoutMs?: number;
-  /** Re-run a real non-zero exit once on an unchanged tree: green → `flakyFailure`, red stands. Pre-verify: off. */
+  /**
+   * Re-run a real non-zero exit once on an unchanged tree: green → `flakyFailure`, red stands. Skipped for
+   * a gate its own baseline already has red, since that red never blocks. Pre-verify: off.
+   */
   readonly confirmFailedGateOnce?: ConfirmFailedGate;
   readonly clock: () => IsoTimestamp;
   readonly runShellScript: RunShellScript;
   readonly logger: Logger;
 }
+
+/** The pre run a post run is judged against; without `gates` every gate shares its `outcome`. */
+export type VerifyBaseline = Pick<VerifyRun, 'outcome' | 'gates'>;
+
+type GateId = Pick<VerifyGateRun, 'pathPrefix' | 'command'>;
+
+/** What `gate` did before the turn; `undefined` when that run never recorded it. */
+const baselineOf = (baseline: VerifyBaseline | undefined, gate: GateId): VerifyRun['outcome'] | undefined =>
+  baseline?.gates === undefined
+    ? baseline?.outcome
+    : baseline.gates.find((g) => g.command === gate.command && g.pathPrefix === gate.pathPrefix)?.outcome;
 
 /**
  * True iff `gate` should run under `scope`. A `''` prefix is the catch-all and always matches.
@@ -112,12 +129,14 @@ const pathUnderPrefix = (path: string, prefix: string): boolean => {
   return path.startsWith(boundary);
 };
 
-/** The first non-success gate, captured so it decides the aggregate row's command/exit/outcome. */
+/** The non-success gate that decides the aggregate row's command/exit/outcome. */
 interface GateFailure {
   readonly outcome: 'failed' | 'spawn-error';
   readonly command: string;
   readonly exitCode: number;
   readonly message?: string;
+  /** Red now and red in the baseline — the only failure that rejects nothing. */
+  readonly alreadyRed: boolean;
 }
 
 /** One executed gate's output; `confirmOutput` only when it was confirm-re-run. */
@@ -136,6 +155,7 @@ export interface ConfirmFailedGate {
 /** Mutable accumulator threaded through the gate loop. */
 interface GateRunState {
   readonly executed: ExecutedGate[];
+  readonly gates: VerifyGateRun[];
   /** First gate that failed then passed its confirm re-run. */
   flaky?: NonNullable<VerifyRun['flakyFailure']>;
   totalDurationMs: number;
@@ -153,11 +173,13 @@ interface GateRunState {
  *    changing the tree, then passed its one confirm re-run — the first such gate is stamped as
  *    `flakyFailure`); `command`
  *    joins the executed gates with `'; '`.
- *  - `'failed'`      — the first non-zero gate decides the row (`command` / `exitCode` point at it).
- *    `fail-fast` stops there; `all-run` still executes (and captures) the remaining gates.
+ *  - `'failed'`      — the first non-zero gate decides the row (`command` / `exitCode` point at it),
+ *    except that one already red in the `baseline` gives way to a gate that rejects the work.
+ *    `fail-fast` stops at that gate; `all-run` still executes (and captures) the remaining ones.
  *  - `'spawn-error'` — the shell could not start a gate. `exitCode = -1`; the error message lands
  *    in `spawnErrorMessage` rather than inside the audit row.
  *
+ * With several gates configured the row also lists each executed gate's own result in `gates`.
  * `durationMs` sums the executed gates. The audit row carries structured metadata only; the full
  * untruncated output comes back separately as `rawOutput` (behind a `── <command> ──` separator per
  * gate when more than one ran) for the leaf to persist. Total over its inputs — never
@@ -186,25 +208,39 @@ export const runVerifyGatesUseCase = async (props: RunVerifyGatesProps): Promise
   });
 
   const startedAt = props.clock();
-  const state: GateRunState = { executed: [], totalDurationMs: 0 };
+  const state: GateRunState = { executed: [], gates: [], totalDurationMs: 0 };
 
   for (const gate of scoped) {
     await runOneGate(props, log, gate, state);
-    // Fail-fast halts at the first non-success; all-run keeps going to complete the baseline.
-    if (state.failure !== undefined && props.mode === 'fail-fast') break;
+    // Fail-fast halts at the first gate that rejects the work; all-run keeps going to complete the baseline.
+    if (state.failure?.alreadyRed === false && props.mode === 'fail-fast') break;
   }
 
   return projectGateRun(props, startedAt, state, log);
 };
 
-/** Run one gate and fold its outcome into `state`. The FIRST non-success captures the failure. */
+/** Record the gate's own result, and let its failure decide the row unless a stronger one already does. */
+const settleGate = (state: GateRunState, gate: VerifyGate, failure?: GateFailure): void => {
+  const { command } = gate;
+  state.gates.push({
+    pathPrefix: canonicalGatePrefix(gate.pathPrefix),
+    command,
+    outcome: failure?.outcome ?? 'success',
+  });
+  if (failure === undefined) return;
+  if (state.failure === undefined || (state.failure.alreadyRed && !failure.alreadyRed)) state.failure = failure;
+};
+
+/** Run one gate and fold its outcome into `state`. */
 const runOneGate = async (
   props: RunVerifyGatesProps,
   log: ReturnType<Logger['named']>,
   gate: VerifyGate,
   state: GateRunState
 ): Promise<void> => {
-  const confirm = props.confirmFailedGateOnce;
+  const alreadyRed =
+    baselineOf(props.baseline, { ...gate, pathPrefix: canonicalGatePrefix(gate.pathPrefix) }) === 'failed';
+  const confirm = alreadyRed ? undefined : props.confirmFailedGateOnce;
   const treeBefore = confirm === undefined ? undefined : await confirm.treeFingerprint();
   const result = await spawnGate(props, gate);
 
@@ -216,12 +252,13 @@ const runOneGate = async (
       error: result.error.message,
     });
     state.executed.push({ command: gate.command, output: '' });
-    state.failure ??= {
+    settleGate(state, gate, {
       outcome: SPAWN_ERROR_OUTCOME,
       command: gate.command,
       exitCode: -1,
       message: result.error.message,
-    };
+      alreadyRed: false,
+    });
     return;
   }
 
@@ -229,6 +266,7 @@ const runOneGate = async (
   state.totalDurationMs += durationMs;
   if (passed) {
     state.executed.push({ command: gate.command, output });
+    settleGate(state, gate);
     return;
   }
   // Confirm-on-red only for a gate that exited on its own with a real non-zero code. A timeout /
@@ -245,7 +283,7 @@ const runOneGate = async (
     return;
   }
   state.executed.push({ command: gate.command, output });
-  state.failure ??= { outcome: 'failed', command: gate.command, exitCode: exitCode ?? -1 };
+  settleGate(state, gate, { outcome: 'failed', command: gate.command, exitCode: exitCode ?? -1, alreadyRed });
 };
 
 /** Fingerprint unchanged by the red run; a missing fingerprint counts as changed. */
@@ -303,9 +341,15 @@ const confirmFailedGate = async (
       { cwd: props.cwd, phase: props.phase, command: gate.command, exitCode: first.exitCode }
     );
     state.flaky ??= { command: gate.command, exitCode: first.exitCode };
+    settleGate(state, gate);
     return;
   }
-  state.failure ??= { outcome: 'failed', command: gate.command, exitCode: first.exitCode };
+  settleGate(state, gate, {
+    outcome: 'failed',
+    command: gate.command,
+    exitCode: first.exitCode,
+    alreadyRed: false,
+  });
 };
 
 /** Project the accumulated gate state into the single aggregated {@link RunVerifyScriptOutput}. */
@@ -317,6 +361,8 @@ const projectGateRun = (
 ): RunVerifyScriptOutput => {
   const rawOutput = concatGateOutput(state.executed);
   const { failure, totalDurationMs, executed, flaky } = state;
+  // One gate is its own aggregate, so its row keeps the short shape.
+  const gates = props.gates.length > 1 ? { gates: state.gates } : {};
   if (failure !== undefined) {
     log.info(`${props.phase}-task verify ${failure.outcome}`, { cwd: props.cwd, command: failure.command });
     return {
@@ -327,6 +373,7 @@ const projectGateRun = (
         exitCode: failure.exitCode,
         durationMs: totalDurationMs,
         outcome: failure.outcome,
+        ...gates,
       },
       rawOutput,
       ...(failure.message !== undefined ? { spawnErrorMessage: failure.message } : {}),
@@ -348,6 +395,7 @@ const projectGateRun = (
       outcome: 'success',
       // Persisted so the flake shows in the journal instead of vanishing into a green.
       ...(flaky !== undefined ? { flakyFailure: flaky } : {}),
+      ...gates,
     },
     rawOutput,
   };
@@ -359,13 +407,21 @@ const projectGateRun = (
  * bare output with no separator — byte-for-byte identical to the legacy single-script log. A
  * confirm-re-run gate appends its second output behind `── <command> (confirm re-run) ──`.
  */
+const gateHeader = (command: string): string => `── ${command} ──\n`;
+
+/** The part of a multi-gate log that starts at `command`'s own output; the whole log when it has no such part. */
+export const gateLogFrom = (log: string, command: string): string => {
+  const at = log.indexOf(gateHeader(command));
+  return at === -1 ? log : log.slice(at);
+};
+
 const concatGateOutput = (executed: readonly ExecutedGate[]): string => {
   if (executed.length === 0) return '';
   const only = executed.length === 1 ? executed[0] : undefined;
   if (only !== undefined && only.confirmOutput === undefined) return only.output;
   return executed
     .map((e) => {
-      const firstRun = `── ${e.command} ──\n${e.output}`;
+      const firstRun = `${gateHeader(e.command)}${e.output}`;
       return e.confirmOutput === undefined
         ? firstRun
         : `${firstRun}\n\n── ${e.command} (confirm re-run) ──\n${e.confirmOutput}`;
@@ -374,7 +430,7 @@ const concatGateOutput = (executed: readonly ExecutedGate[]): string => {
 };
 
 /**
- * Attribution truth table — pure derivation from the two outcomes. Returns `undefined` when
+ * Attribution truth table for ONE gate — pure derivation from its two outcomes. Returns `undefined` when
  * attribution can't be determined: pre-verify is `'spawn-error'` (we can't trust the baseline
  * snapshot at all) or either side is `'skipped'` (no script configured — nothing to attribute).
  *
@@ -402,4 +458,23 @@ export const attributeVerify = (
   if (pre === 'failed' && post === 'success') return 'fixed-baseline';
   if (pre === 'failed' && post === 'failed') return 'baseline-broken';
   return undefined;
+};
+
+/**
+ * Attribution of a whole post run: every gate it ran is compared with the same gate in the baseline,
+ * so a red module can't hide a new break in another, nor be credited as repaired when it never re-ran.
+ * One break is enough for `regressed`. A red gate nobody can attribute comes next: it must not pass as
+ * `baseline-broken` on the strength of another gate.
+ */
+export const attributeVerifyRun = (baseline: VerifyBaseline, post: VerifyBaseline): Attribution | undefined => {
+  if (post.gates === undefined || post.gates.length === 0) return attributeVerify(baseline.outcome, post.outcome);
+  const perGate = post.gates.map((gate) => {
+    const pre = baselineOf(baseline, gate);
+    return { outcome: gate.outcome, verdict: pre === undefined ? undefined : attributeVerify(pre, gate.outcome) };
+  });
+  const has = (verdict: Attribution | undefined): boolean => perGate.some((g) => g.verdict === verdict);
+  if (has('regressed')) return 'regressed';
+  if (perGate.some((g) => g.verdict === undefined && g.outcome !== 'success')) return undefined;
+  const inherited = (['baseline-broken', 'fixed-baseline'] as const).find(has);
+  return inherited ?? (has(undefined) ? undefined : 'clean');
 };

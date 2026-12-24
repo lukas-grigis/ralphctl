@@ -8,7 +8,11 @@ import {
   VERIFY_OUTPUT_MAX_CHARS,
   verifyRunForPhase,
 } from '@src/application/flows/implement/leaves/_shared/verify-run-summary.ts';
-import { appendAttemptVerifyRun, startNextAttempt } from '@src/domain/entity/task-attempts.ts';
+import {
+  appendAttemptVerifyRun,
+  recordRunningAttemptCommitRejection,
+  startNextAttempt,
+} from '@src/domain/entity/task-attempts.ts';
 import { completeAttempt, type VerifyRun } from '@src/domain/entity/attempt.ts';
 import { markTaskBlocked, unblockTask } from '@src/domain/entity/task-lifecycle.ts';
 import { failCurrentAttempt } from '@src/domain/entity/task-settle.ts';
@@ -179,6 +183,15 @@ describe('formatRetryFeedback', () => {
     expect(out).toContain('command: `pnpm verify`');
     expect(out).toContain('FAILED (exit 7)');
     expect(out).toContain('regression trace');
+  });
+
+  it('quotes the commit hook instead of the verify run when the hook refused the prior attempt', () => {
+    const verified = withRun(makeInProgressTaskWithRunningAttempt(), postRun({ exitCode: 1, outcome: 'failed' }));
+    const task = settleAndRetry(unwrap(recordRunningAttemptCommitRejection(verified, { output: 'lint: line 3' })));
+    const out = formatRetryFeedback(task, 'regression trace');
+    expect(out).toContain("commit hook refused the previous attempt's commit");
+    expect(out).toContain('lint: line 3');
+    expect(out).not.toContain('regression trace');
   });
 });
 

@@ -202,6 +202,40 @@ describe('createParallelImplementElement — happy path under one held lock', ()
   });
 });
 
+describe('createParallelImplementElement — a branch that fails', () => {
+  const failBranch = (task: Task, message: string): WaveBranch<ImplementCtx> => ({
+    id: implementBranchId(task.id),
+    element: leaf<ImplementCtx, void, void>(`branch-${task.name}`, {
+      useCase: { execute: async () => Result.error(new StorageError({ subCode: 'io', message })) },
+      input: () => undefined,
+      output: (ctx) => ctx,
+    }),
+  });
+
+  it('ends the run failed, naming the task, after the later waves and the epilogue ran', async () => {
+    const bad = makeTodoTask({ name: 'bad' });
+    const good = makeTodoTask({ name: 'good' });
+    const later = makeTodoTask({ name: 'later' });
+    const log: string[] = [];
+    const persisted: Persisted = { tasks: undefined };
+
+    const element = createParallelImplementElement(
+      plan(tagElement('implement-prologue', log), recordingEpilogue(log, persisted), [[bad, good], [later]]),
+      baseConfig(
+        { buildWaves: () => [[failBranch(bad, 'disk full.\nstack'), doneBranch(good, log)], [doneBranch(later, log)]] },
+        recordingLocker([]),
+        stubBus([])
+      )
+    );
+    const result = await element.execute(ctxWith([bad, good, later]));
+
+    if (result.ok) throw new Error('expected the run to end failed');
+    expect(result.error.error.message).toBe('Task "bad" failed: disk full');
+    expect(log.at(-1)).toBe('epilogue');
+    expect(persisted.tasks?.map((t) => t.status)).toStrictEqual(['todo', 'done', 'done']);
+  });
+});
+
 describe('createParallelImplementElement — step starts', () => {
   it('forwards prologue and epilogue leaf starts to the host before their steps', async () => {
     const t1 = makeTodoTask({ name: 't1' });
@@ -784,7 +818,8 @@ describe('createParallelImplementElement — durable blocks survive the epilogue
 
     const result = await element.execute({ sprintId: sprint.id, sprint, tasks: [sibling, resumed] });
 
-    expect(result.ok).toBe(true);
+    if (result.ok) throw new Error('expected the run to fail over the exhausted task');
+    expect(result.error.error.message).toContain(`Task "${resumed.name}" failed: `);
 
     const persisted = await taskRepo.findBySprintId(sprint.id);
     expect(persisted.ok).toBe(true);

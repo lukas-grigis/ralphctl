@@ -1,5 +1,6 @@
-import type { Attempt, VerifyRun, VerifyRunPhase } from '@src/domain/entity/attempt.ts';
+import type { Attempt, VerifyRun, VerifyRunOutcome, VerifyRunPhase } from '@src/domain/entity/attempt.ts';
 import type { InProgressTask } from '@src/domain/entity/task.ts';
+import { gateLogFrom, type VerifyBaseline } from '@src/business/task/run-verify-script.ts';
 
 /**
  * Compact, prompt-safe formatters for the harness verify-script audit rows. The generator leaf
@@ -7,8 +8,8 @@ import type { InProgressTask } from '@src/domain/entity/task.ts';
  *
  *  - `<pre_verify_results>` — the CURRENT running attempt's `phase: 'pre'` row, so the generator
  *    reviews the baseline state instead of re-running the verify script in its turn.
- *  - `<retry_feedback>`     — the PREVIOUS attempt's failing `phase: 'post'` row, so a retry knows
- *    the regression it must fix first.
+ *  - `<retry_feedback>`     — what stopped the PREVIOUS attempt from landing: its failing
+ *    `phase: 'post'` row, or the commit hook's output, so a retry knows what it must fix first.
  *
  * Both blocks pair the structured `VerifyRun` metadata (command / exit / duration / outcome) with
  * a clamped excerpt of the on-disk log. Reading the log is the caller's job (best-effort IO at the
@@ -55,6 +56,19 @@ export const lastSettledAttempt = (task: InProgressTask): Attempt | undefined =>
 /** First `VerifyRun` of the given phase on an attempt, or undefined. */
 export const verifyRunForPhase = (attempt: Attempt | undefined, phase: VerifyRunPhase): VerifyRun | undefined =>
   attempt?.verifyRuns?.find((r) => r.phase === phase);
+
+/**
+ * What this attempt's post-verify is judged against: the pre outcome on ctx, plus the per-gate results
+ * of its row. A short-circuited pre-verify wrote no row, and then its one outcome holds for every gate.
+ */
+export const preVerifyBaseline = (
+  task: InProgressTask,
+  preOutcome: VerifyRunOutcome | undefined
+): VerifyBaseline | undefined => {
+  if (preOutcome === undefined) return undefined;
+  const gates = verifyRunForPhase(runningAttempt(task), 'pre')?.gates;
+  return { outcome: preOutcome, ...(gates !== undefined ? { gates } : {}) };
+};
 
 const outcomeLabel = (run: VerifyRun): string => {
   switch (run.outcome) {
@@ -104,9 +118,19 @@ export const formatPreVerifyResults = (task: InProgressTask, logTail: string | u
   return formatVerifyRun(run, logTail);
 };
 
+/** The hook's words, and what they mean for the retry. */
+const formatCommitRejection = (output: string): string => {
+  const clamped = clampCommandOutput(output);
+  return [
+    "The repository's commit hook refused the previous attempt's commit, so nothing was committed. The hook will run again on your work, so fix what it reports first. If it objects to the commit message, propose one that fits. The work was otherwise ready to commit, so build on it when a patch of it is offered below.",
+    ...(clamped.length > 0 ? ['', 'hook output:', '```', clamped, '```'] : []),
+  ].join('\n');
+};
+
 /**
- * Render the RETRY_FEEDBACK block body from the previous SETTLED attempt's FAILING `phase: 'post'`
- * verify run. Returns '' when there is no prior attempt, the prior attempt has no post-verify row,
+ * Render the RETRY_FEEDBACK block body from the previous SETTLED attempt: the commit hook's output
+ * when it refused that attempt's work, else its FAILING `phase: 'post'` verify run, cut to the gate
+ * that decided it. Returns '' when there is no prior attempt, the prior attempt has no post-verify row,
  * or that row did not fail (`exitCode === 0`) — the renderer collapses the `<retry_feedback>`
  * placeholder cleanly. A retry's prompt thus names the regression to fix first.
  *
@@ -115,9 +139,11 @@ export const formatPreVerifyResults = (task: InProgressTask, logTail: string | u
  * when absent or unreadable.
  */
 export const formatRetryFeedback = (task: InProgressTask, logTail: string | undefined): string => {
-  const run = verifyRunForPhase(lastSettledAttempt(task), 'post');
+  const prior = lastSettledAttempt(task);
+  if (prior?.commitRejection !== undefined) return formatCommitRejection(prior.commitRejection.output);
+  const run = verifyRunForPhase(prior, 'post');
   if (run === undefined || run.exitCode === 0) return '';
-  return formatVerifyRun(run, logTail);
+  return formatVerifyRun(run, logTail === undefined ? undefined : gateLogFrom(logTail, run.command));
 };
 
 /**

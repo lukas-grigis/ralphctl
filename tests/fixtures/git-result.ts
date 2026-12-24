@@ -21,3 +21,7 @@ export const stubGitRunner = (stdout = '', exitCode = 0): GitRunner => ({
     return okGit(stdout, exitCode);
   },
 });
+
+/** What `git ls-remote --symref origin HEAD` prints for a remote whose default branch is `name`. */
+export const lsRemoteDefault = (name: string): Result<GitRunResult, StorageError> =>
+  okGit(`ref: refs/heads/${name}\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n`);

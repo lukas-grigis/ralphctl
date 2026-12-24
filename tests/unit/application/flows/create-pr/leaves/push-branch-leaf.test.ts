@@ -6,7 +6,11 @@ import {
   type GitRunOptions,
   type GitRunResult,
 } from '@src/integration/io/git-runner.ts';
-import { createSprintExecution, setExecutionBranch } from '@src/domain/entity/sprint-execution.ts';
+import {
+  createSprintExecution,
+  setExecutionBranch,
+  type SprintExecution,
+} from '@src/domain/entity/sprint-execution.ts';
 import type { SprintId } from '@src/domain/value/id/sprint-id.ts';
 import type { PullRequestCreator } from '@src/business/scm/pull-request-creator.ts';
 import type { FindTasksBySprintId } from '@src/domain/repository/task/find-tasks-by-sprint-id.ts';
@@ -22,12 +26,16 @@ import { emptySkillSource, noopSkillsAdapter } from '@tests/fixtures/skills-fake
 import type { CreatePrDeps } from '@src/application/flows/create-pr/deps.ts';
 import type { HeadlessAiProvider } from '@src/integration/ai/providers/_engine/headless-ai-provider.ts';
 import type { TemplateLoader } from '@src/integration/ai/prompts/_engine/template-loader.ts';
+import { generateBranchName } from '@src/integration/io/branch-name.ts';
 import { inMemoryExecutionRepo } from '@tests/fixtures/in-memory-repos.ts';
+import { lsRemoteDefault } from '@tests/fixtures/git-result.ts';
 
 const CWD = absolutePath('/tmp/repo');
 const BRANCH = 'ralphctl/sprint-x';
+const REFSPEC = `refs/heads/${BRANCH}:refs/heads/${BRANCH}`;
 
-// Records every `git <argv>` invocation; routes a per-test answer per argv prefix.
+// Records every `git <argv>` invocation; routes a per-test answer per argv prefix. Origin's default branch is `main`
+// unless a test says otherwise.
 const scriptedGitRunner = (
   answers: ReadonlyArray<{ args: readonly string[]; result: Result<GitRunResult, StorageError> }>
 ): { runner: GitRunner; calls: ReadonlyArray<readonly string[]> } => {
@@ -37,6 +45,7 @@ const scriptedGitRunner = (
       calls.push(args);
       const hit = answers.find((a) => a.args.every((tok, i) => args[i] === tok));
       if (!hit) {
+        if (args[0] === 'ls-remote') return lsRemoteDefault('main');
         return Result.error(
           new StorageError({ subCode: 'io', message: `test: unexpected git invocation: git ${args.join(' ')}` })
         );
@@ -81,9 +90,10 @@ const stubCreatePrDeps = (overrides: {
   runner: GitRunner;
   eventBus?: ReturnType<typeof createInMemoryEventBus>;
   sprint?: Sprint;
+  execution?: SprintExecution;
 }): CreatePrDeps => ({
   sprintRepo: sprintRepoFor(overrides.sprint ?? sprint),
-  sprintExecutionRepo: inMemoryExecutionRepo(execution).repo,
+  sprintExecutionRepo: inMemoryExecutionRepo(overrides.execution ?? execution).repo,
   taskRepo: stubTaskRepo(),
   pullRequestCreator: stubPullRequestCreator,
   gitRunner: overrides.runner,
@@ -117,7 +127,7 @@ describe('push-branch-leaf', () => {
         args: ['rev-parse', '--abbrev-ref', 'HEAD'],
         result: Result.ok({ stdout: `${BRANCH}\n`, stderr: '', exitCode: 0 }),
       },
-      { args: ['push', '-u', 'origin', BRANCH], result: Result.ok({ stdout: '', stderr: '', exitCode: 0 }) },
+      { args: ['push', '-u', 'origin', REFSPEC], result: Result.ok({ stdout: '', stderr: '', exitCode: 0 }) },
     ]);
     const eventBus = createInMemoryEventBus();
     const messages: string[] = [];
@@ -132,7 +142,7 @@ describe('push-branch-leaf', () => {
     expect(out.ok).toBe(true);
     // Push happened, with -u origin.
     const pushCall = calls.find((c) => c[0] === 'push');
-    expect(pushCall).toEqual(['push', '-u', 'origin', BRANCH]);
+    expect(pushCall).toEqual(['push', '-u', 'origin', REFSPEC]);
     // Logs bracket the push.
     expect(messages.some((m) => m === `create-pr: pushing ${BRANCH} to origin`)).toBe(true);
     expect(messages.some((m) => m.includes(`${BRANCH} pushed`))).toBe(true);
@@ -178,7 +188,7 @@ describe('push-branch-leaf', () => {
         result: Result.ok({ stdout: `${BRANCH}\n`, stderr: '', exitCode: 0 }),
       },
       {
-        args: ['push', '-u', 'origin', BRANCH],
+        args: ['push', '-u', 'origin', REFSPEC],
         result: Result.ok({
           stdout: '',
           stderr: 'To origin\n ! [rejected]        ralphctl/sprint-x -> ralphctl/sprint-x (fetch first)\n',
@@ -217,6 +227,7 @@ describe('push-branch-leaf', () => {
     const seen: Array<GitRunOptions | undefined> = [];
     const runner: GitRunner = {
       async run(_cwd, args, opts) {
+        if (args[0] === 'ls-remote') return lsRemoteDefault('main');
         if (args[0] === 'push') seen.push(opts);
         return Result.ok({ stdout: args[0] === 'rev-parse' ? `${BRANCH}\n` : '', stderr: '', exitCode: 0 });
       },
@@ -237,7 +248,7 @@ describe('push-branch-leaf', () => {
           args: ['rev-parse', '--abbrev-ref', 'HEAD'],
           result: Result.ok({ stdout: `${BRANCH}\n`, stderr: '', exitCode: 0 }),
         },
-        { args: ['push', '-u', 'origin', BRANCH], result: Result.ok({ stdout: '', stderr, exitCode: 128 }) },
+        { args: ['push', '-u', 'origin', REFSPEC], result: Result.ok({ stdout: '', stderr, exitCode: 128 }) },
       ]).runner;
 
     const auth = await createPushBranchLeaf(
@@ -260,7 +271,7 @@ describe('push-branch-leaf', () => {
           args: ['rev-parse', '--abbrev-ref', 'HEAD'],
           result: Result.ok({ stdout: `${BRANCH}\n`, stderr: '', exitCode: 0 }),
         },
-        { args: ['push', '-u', 'origin', BRANCH], result: Result.ok({ stdout: '', stderr, exitCode: 1 }) },
+        { args: ['push', '-u', 'origin', REFSPEC], result: Result.ok({ stdout: '', stderr, exitCode: 1 }) },
       ]).runner;
     const messageFor = async (stderr: string): Promise<string> => {
       const out = await createPushBranchLeaf(stubCreatePrDeps({ runner: pushFailing(stderr) })).execute(baseCtx);
@@ -279,5 +290,65 @@ describe('push-branch-leaf', () => {
     expect(await messageFor('error: Permission denied (os error 13)\nerror: failed to push some refs')).not.toContain(
       'credential helper'
     );
+  });
+});
+
+describe('push-branch-leaf — a sprint that stayed on the current branch', () => {
+  const stayed = setExecutionBranch(createSprintExecution({ sprintId: sprint.id }), '');
+  const gitOn = (branch: string): ReturnType<typeof scriptedGitRunner> =>
+    scriptedGitRunner([
+      { args: ['rev-parse'], result: Result.ok({ stdout: `${branch}\n`, stderr: '', exitCode: 0 }) },
+      { args: ['push'], result: Result.ok({ stdout: '', stderr: '', exitCode: 0 }) },
+    ]);
+
+  it('pushes the checked-out branch and hands it to the later steps', async () => {
+    const { runner, calls } = gitOn('feature/x');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toEqual([
+      'push',
+      '-u',
+      'origin',
+      'refs/heads/feature/x:refs/heads/feature/x',
+    ]);
+    expect(out.ok && out.value.ctx.headBranch).toBe('feature/x');
+  });
+
+  it('refuses the base branch before any push, with a command that fixes it', async () => {
+    const { runner, calls } = gitOn('main');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toBeUndefined();
+    const message = out.ok ? '' : out.error.error.message;
+    expect(message).toContain('on main');
+    expect(message).toContain(`git switch -c ${generateBranchName(String(sprint.slug), String(sprint.id))}`);
+    expect(message).toContain(String(CWD));
+  });
+
+  it("refuses origin's default branch even when the caller asked for another base", async () => {
+    const { runner, calls } = scriptedGitRunner([
+      { args: ['rev-parse'], result: Result.ok({ stdout: 'trunk\n', stderr: '', exitCode: 0 }) },
+      { args: ['ls-remote'], result: lsRemoteDefault('trunk') },
+    ]);
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toBeUndefined();
+    expect(!out.ok && out.error.error.message).toContain('on trunk');
+  });
+
+  it('judges the base branch the caller asked for, not a fixed one', async () => {
+    const { runner } = gitOn('develop');
+    const leaf = createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed }));
+
+    expect((await leaf.execute(baseCtx)).ok).toBe(true);
+    expect((await leaf.execute({ input: { ...baseCtx.input, base: 'develop' } })).ok).toBe(false);
+  });
+
+  it('refuses a detached HEAD instead of pushing a ref called HEAD', async () => {
+    const { runner, calls } = gitOn('HEAD');
+    const out = await createPushBranchLeaf(stubCreatePrDeps({ runner, execution: stayed })).execute(baseCtx);
+
+    expect(calls.find((c) => c[0] === 'push')).toBeUndefined();
+    expect(!out.ok && out.error.error.message).toContain('git switch -c');
   });
 });

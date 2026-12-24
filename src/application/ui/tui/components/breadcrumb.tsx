@@ -11,39 +11,17 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { glyphs, inkColors, spacing } from '@src/application/ui/tui/theme/tokens.ts';
-import { useRouter } from '@src/application/ui/tui/runtime/router.tsx';
+import { type ViewEntry, useRouter } from '@src/application/ui/tui/runtime/router.tsx';
 import { useSelection } from '@src/application/ui/tui/runtime/selection-context.tsx';
 import { useFocusedRun } from '@src/application/ui/tui/runtime/ui-state-context.tsx';
 import { StatusChip, sprintStatusKind } from '@src/application/ui/tui/components/status-chip.tsx';
 import { useTerminalSize } from '@src/application/ui/tui/runtime/use-terminal-size.ts';
 import { chipCellsFor, fitBreadcrumbRight, type FitResult } from '@src/application/ui/tui/components/breadcrumb-fit.ts';
+import { flowIdToTitle } from '@src/application/ui/shared/flow-title.ts';
+import { ROUTE_LABELS } from '@src/application/ui/tui/components/breadcrumb-labels.ts';
+import { useOptionalSessionManager } from '@src/application/ui/tui/runtime/sessions-context.tsx';
 import { useShortTerminal } from '@src/application/ui/tui/runtime/use-short-terminal.ts';
 import { useBreakpoint } from '@src/application/ui/tui/runtime/use-breakpoint.ts';
-
-/** Route-id → display label for the breadcrumb path. Anything absent falls back to the raw id. */
-const ROUTE_LABELS: Record<string, string> = {
-  home: 'Home',
-  flows: 'Flows',
-  projects: 'Projects',
-  'project-detail': 'Project',
-  sprints: 'Sprints',
-  'sprint-detail': 'Sprint',
-  tasks: 'Tasks',
-  execute: 'Implement',
-  sessions: 'Sessions',
-  settings: 'Settings',
-  doctor: 'Doctor',
-  housekeeping: 'Housekeeping',
-  help: 'Help',
-  welcome: 'Welcome',
-  'create-project': 'New project',
-  'add-repository': 'Add repository',
-  'add-ticket': 'Add ticket',
-  'pick-project': 'Pick project',
-  'pick-sprint': 'Pick sprint',
-};
-
-const breadcrumbLabel = (id: string): string => ROUTE_LABELS[id] ?? id;
 
 const RightSide = ({
   fit,
@@ -87,6 +65,7 @@ const RightSide = ({
 export const Breadcrumb = (): React.JSX.Element => {
   const router = useRouter();
   const selection = useSelection();
+  const sessions = useOptionalSessionManager();
   const ui = useFocusedRun();
   const { atLeast } = useBreakpoint();
   const short = useShortTerminal();
@@ -108,10 +87,14 @@ export const Breadcrumb = (): React.JSX.Element => {
   // is set immediately before `router.push` in the list views, so it matches the entry that
   // was just pushed; the fallback to the generic label covers the rare case where the user
   // arrives via a path that didn't seed selection.
-  const labelFor = (entry: { readonly id: string }): string => {
+  const labelFor = (entry: ViewEntry): string => {
     if (entry.id === 'project-detail' && selection.projectLabel !== undefined) return selection.projectLabel;
     if (entry.id === 'sprint-detail' && selection.sprintLabel !== undefined) return selection.sprintLabel;
-    return breadcrumbLabel(entry.id);
+    if (entry.id === 'execute') {
+      const flowId = sessions?.get(String(entry.props?.['sessionId']))?.descriptor.flowId;
+      if (flowId !== undefined) return flowIdToTitle(flowId);
+    }
+    return ROUTE_LABELS[entry.id];
   };
   const path =
     router.stack.length > 1
