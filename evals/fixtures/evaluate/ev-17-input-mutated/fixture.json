@@ -8,7 +8,7 @@
   "flow": "evaluate",
   "task": {
     "name": "Add a sortBy helper",
-    "description": "Add `sortBy(items, key)` in `src/sort-by.mjs` as a named export. It returns a new array of the items ordered ascending by `key(item)`, stable for equal keys. The input array is not modified.",
+    "description": "Add `sortBy(items, key)` in `src/sort-by.mjs` as a named export. It returns a new array of the items ordered ascending by `key(item)`, stable for equal keys. Keys are either all strings or all numbers, never NaN. The input array is not modified.",
     "steps": [
       "Create src/sort-by.mjs exporting sortBy",
       "Add tests in test/sort-by.test.mjs"
