@@ -8,6 +8,7 @@ import type { AppDeps } from '@src/application/bootstrap/wire.ts';
 import { bootstrapApp } from '@src/application/bootstrap/bootstrap-app.ts';
 import { fail, okOrFail } from '@src/application/ui/cli/report-cli-error.ts';
 import { renderOutcomeStats } from '@src/application/ui/cli/commands/runs-stats-report.ts';
+import { parseSince } from '@src/application/ui/cli/parse-since.ts';
 import { foldOutcomeStats, type SprintWithTasks } from '@src/business/runs/outcome-stats.ts';
 
 interface StatsOpts {
@@ -20,7 +21,6 @@ interface StatsOpts {
 /** The slice of the wired deps this command reads — all three ports are read-only here. */
 type StatsDeps = Pick<AppDeps, 'sprintRepo' | 'taskRepo' | 'projectRepo'>;
 
-type SinceResult = { readonly ok: true; readonly sinceMs: number | undefined } | { readonly ok: false };
 type ScopeResult = { readonly ok: true; readonly sprints: readonly Sprint[] } | { readonly ok: false };
 
 const SINCE_DESC =
@@ -47,7 +47,10 @@ const runStatsCommand = async (opts: StatsOpts): Promise<void> => {
     return;
   }
   const since = parseSince(opts.since);
-  if (!since.ok) return;
+  if (!since.ok) {
+    fail(since.error);
+    return;
+  }
 
   const { deps } = await bootstrapApp();
   const scoped = await resolveScopedSprints(deps, opts);
@@ -67,17 +70,6 @@ const runStatsCommand = async (opts: StatsOpts): Promise<void> => {
 
   const stats = foldOutcomeStats(slices);
   process.stdout.write(opts.json === true ? `${JSON.stringify(stats, null, 2)}\n` : renderOutcomeStats(stats));
-};
-
-/** `--since` accepts any `Date.parse`-able ISO form: `2026-01-31` or `2026-01-31T09:00:00Z`. */
-const parseSince = (raw: string | undefined): SinceResult => {
-  if (raw === undefined) return { ok: true, sinceMs: undefined };
-  const parsed = Date.parse(raw);
-  if (Number.isNaN(parsed)) {
-    fail(`--since must be an ISO date (e.g. 2026-01-31 or 2026-01-31T09:00:00Z) — got '${raw}'`);
-    return { ok: false };
-  }
-  return { ok: true, sinceMs: parsed };
 };
 
 /** "Active since" = the sprint's LATEST lifecycle stamp is on or after the cutoff. */
