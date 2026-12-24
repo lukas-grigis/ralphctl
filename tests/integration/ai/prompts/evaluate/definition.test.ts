@@ -90,6 +90,14 @@ describe('evaluatePromptDef — completeness', () => {
     expect(parsed.success).toBe(true);
   });
 
+  it('executes runnable behaviour without waiting for a listed start command', async () => {
+    const path = `${String(defaultTemplatesDir())}/evaluate/template.md`;
+    const template = (await fs.readFile(path, 'utf8')).replace(/\s+/g, ' ');
+    expect(template).toContain('When the changed behaviour can be executed, execute it');
+    expect(template).toContain("Take the start command from the project's own files");
+    expect(template).not.toContain('run-path');
+  });
+
   it('requires executing a runnable manual criterion instead of reading the diff alone', async () => {
     const path = `${String(defaultTemplatesDir())}/evaluate/template.md`;
     const template = (await fs.readFile(path, 'utf8')).replace(/\s+/g, ' ');

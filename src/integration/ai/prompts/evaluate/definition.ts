@@ -302,7 +302,7 @@ const renderEarlierCommitsSection = (commits: readonly string[] = []): string =>
  * grades every criterion and records each verdict structurally in the `evaluation` signal's `criteria`
  * array (id + passed boolean + one-line evidence citation) in addition to prose assessment. Phase 3
  * applies inferential investigation to what deterministic checks cannot catch, including end-to-end
- * product exercise when a run-path is declared in `<project_tooling>`. Phase 4 assesses the five
+ * execution of the changed behaviour whenever it can be run. Phase 4 assesses the five
  * floor dimensions (correctness, completeness, safety, consistency, robustness) rendered via
  * `{{FLOOR_RUBRIC_SECTION}}`, plus any task-specific extras injected via
  * `{{EXTRA_DIMENSIONS_SECTION}}`. An `<evaluation_discipline>` block instructs the

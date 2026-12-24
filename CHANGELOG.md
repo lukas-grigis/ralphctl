@@ -32,6 +32,8 @@ to [Semantic Versioning](https://semver.org/).
   explained in plain words. `ralphctl --help` starts with where to begin.
 - The reviewer no longer rejects work because the task's wording was unclear. If the change fits one reasonable reading,
   it passes and the open question shows up as a `[spec-ambiguity]` note. Clear violations still fail.
+- The AI now runs the changed behaviour whenever it can be run and finds the start command in the project's files.
+  Before, it only did so when a start command was listed, which was almost never the case.
 
 ### Fixed
 
