@@ -24,7 +24,7 @@ type StatsDeps = Pick<AppDeps, 'sprintRepo' | 'taskRepo' | 'projectRepo'>;
 type ScopeResult = { readonly ok: true; readonly sprints: readonly Sprint[] } | { readonly ok: false };
 
 const SINCE_DESC =
-  'ISO date — keep sprints whose latest lifecycle stamp (done, else review, else activated, else planned) is on or after it; never-planned drafts have no stamp and drop out';
+  'ISO date or date-time (date-only = midnight UTC; offset-less = local time) — keep sprints whose latest lifecycle stamp (done, else review, else activated, else planned) is on or after it; never-planned drafts have no stamp and drop out';
 
 /**
  * Register `runs stats` on the `runs` group: `ralphctl runs stats [--json] [--since <date>] [--sprint <id>]

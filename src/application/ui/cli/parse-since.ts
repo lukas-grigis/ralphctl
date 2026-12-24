@@ -14,6 +14,19 @@ const MS_PER_MINUTE = 60_000;
  */
 const SINCE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
+/** The numeric fields of a `--since` value as written; the time fields are 0 for a date-only value. */
+interface SinceFields {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hasTime: boolean;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+  readonly millisecond: number;
+  readonly offset: string | undefined;
+}
+
 /** Fractional-second digits to milliseconds: pad short fractions, truncate long ones (`5` → 500, `123456` → 123). */
 const fractionToMs = (fraction: string | undefined): number =>
   fraction === undefined ? 0 : Number(fraction.padEnd(3, '0').slice(0, 3));
@@ -22,6 +35,23 @@ const fractionToMs = (fraction: string | undefined): number =>
 const offsetToMinutes = (offset: string): number => {
   const sign = offset.startsWith('-') ? -1 : 1;
   return sign * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6)));
+};
+
+/** `SINCE_RE` groups as numbers; the regex guarantees the minute group is present when the hour is. */
+const toFields = (parts: RegExpExecArray): SinceFields => {
+  const [, yearPart, monthPart, dayPart, hourPart, minutePart, secondPart, fractionPart, offsetPart] = parts;
+  const hasTime = hourPart !== undefined;
+  return {
+    year: Number(yearPart),
+    month: Number(monthPart),
+    day: Number(dayPart),
+    hasTime,
+    hour: hasTime ? Number(hourPart) : 0,
+    minute: hasTime ? Number(minutePart) : 0,
+    second: Number(secondPart ?? '0'),
+    millisecond: fractionToMs(fractionPart),
+    offset: offsetPart,
+  };
 };
 
 /**
@@ -34,103 +64,68 @@ const offsetToMinutes = (offset: string): number => {
 export const parseSince = (raw: string | undefined): ParseSinceResult => {
   if (raw === undefined) return { ok: true, sinceMs: undefined };
   const parts = SINCE_RE.exec(raw);
-  if (parts === null || !isRealCalendar(parts)) {
+  const fields = parts === null ? undefined : toFields(parts);
+  if (fields === undefined || !isRealCalendar(fields)) {
     return {
       ok: false,
       error: `--since must be an ISO date (e.g. 2026-01-31 or 2026-01-31T09:00:00Z) — got '${raw}'`,
     };
   }
-  const [, yearPart, monthPart, dayPart, hourPart, minutePart, secondPart, fractionPart, offsetPart] = parts;
-  const year = Number(yearPart);
-  const month = Number(monthPart);
-  const day = Number(dayPart);
-
-  if (hourPart === undefined) {
-    const date = new Date(0);
-    date.setUTCFullYear(year, month - 1, day);
-    date.setUTCHours(0, 0, 0, 0);
-    return { ok: true, sinceMs: date.getTime() };
-  }
-
-  const hour = Number(hourPart);
-  const minute = Number(minutePart ?? '0');
-  const second = Number(secondPart ?? '0');
-  const millisecond = fractionToMs(fractionPart);
-
-  if (offsetPart === undefined) {
-    const date = new Date(0);
-    date.setFullYear(year, month - 1, day);
-    date.setHours(hour, minute, second, millisecond);
-    return { ok: true, sinceMs: date.getTime() };
-  }
-
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(hour, minute, second, millisecond);
-  const sinceMs = offsetPart === 'Z' ? date.getTime() : date.getTime() - offsetToMinutes(offsetPart) * MS_PER_MINUTE;
+  const date = buildDate(fields);
+  const sinceMs =
+    fields.offset === undefined || fields.offset === 'Z'
+      ? date.getTime()
+      : date.getTime() - offsetToMinutes(fields.offset) * MS_PER_MINUTE;
   return { ok: true, sinceMs };
 };
 
 /**
- * Calendar-reality check: the setter-based construction above rolls impossible values into a
- * neighbouring real day (`2026-02-30` → `2026-03-02`), so rebuild the value and read its
- * fields back — any mismatch means the asked-for date/time does not exist. UTC reads are
- * exact; local reads compare only the date (a wall-clock in a DST spring-forward gap, e.g.
- * `02:30` on the day clocks jump, shifts by an hour yet still names the asked-for calendar
- * date, so it is accepted rather than falsely rejected). Clock fields are therefore range-
- * checked directly (hour ≤ 23, minute/second ≤ 59): an out-of-range minute/second rolls
- * within the same day (`09:60` → `10:00`), so the date-only local compare would miss it.
+ * Build the instant the fields name: UTC for a date-only value or a `Z`/`±HH:mm` date-time
+ * (the offset is shifted out by the caller), local for an offset-less date-time. The setters
+ * roll impossible fields into a neighbouring day (`2026-02-30` → `2026-03-02`) —
+ * `isRealCalendar` reads the fields back before the result is trusted.
  */
-const isRealCalendar = (parts: RegExpExecArray): boolean => {
-  const [, yearPart, monthPart, dayPart, hourPart, minutePart, secondPart, fractionPart, offsetPart] = parts;
-  const year = Number(yearPart);
-  const month = Number(monthPart);
-  const day = Number(dayPart);
-  if (!isValidOffset(offsetPart)) return false;
-
-  if (hourPart === undefined) {
-    const date = new Date(0);
-    date.setUTCFullYear(year, month - 1, day);
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-  }
-
-  const hour = Number(hourPart);
-  const minute = Number(minutePart ?? '0');
-  const second = Number(secondPart ?? '0');
-  const millisecond = fractionToMs(fractionPart);
-  if (hour > 23 || minute > 59 || second > 59) return false;
-
-  if (offsetPart === undefined) {
-    const date = new Date(0);
-    date.setFullYear(year, month - 1, day);
-    date.setHours(hour, minute, second, millisecond);
-    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-  }
-
+const buildDate = (fields: SinceFields): Date => {
   const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(hour, minute, second, millisecond);
-  return utcFieldsMatch(date, year, month, day, hour, minute, second, millisecond);
+  if (!fields.hasTime || fields.offset !== undefined) {
+    date.setUTCFullYear(fields.year, fields.month - 1, fields.day);
+    date.setUTCHours(fields.hour, fields.minute, fields.second, fields.millisecond);
+  } else {
+    date.setFullYear(fields.year, fields.month - 1, fields.day);
+    date.setHours(fields.hour, fields.minute, fields.second, fields.millisecond);
+  }
+  return date;
+};
+
+/**
+ * Calendar-reality check: rebuild the value and read its fields back — any mismatch means the
+ * asked-for date/time does not exist. UTC reads are exact; local reads compare only the date
+ * (a wall-clock in a DST spring-forward gap, e.g. `02:30` on the day clocks jump, shifts by an
+ * hour yet still names the asked-for calendar date, so it is accepted rather than falsely
+ * rejected). Clock fields are therefore range-checked directly (hour ≤ 23, minute/second ≤ 59):
+ * an out-of-range minute/second rolls within the same day (`09:60` → `10:00`), so the
+ * date-only local compare would miss it.
+ */
+const isRealCalendar = (fields: SinceFields): boolean => {
+  if (!isValidOffset(fields.offset)) return false;
+  if (fields.hour > 23 || fields.minute > 59 || fields.second > 59) return false;
+  const date = buildDate(fields);
+  return fields.hasTime && fields.offset === undefined ? localDateMatches(date, fields) : utcFieldsMatch(date, fields);
 };
 
 /** Whether a UTC readout still names exactly the wall-clock fields it was built from. */
-const utcFieldsMatch = (
-  date: Date,
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  second: number,
-  millisecond: number
-): boolean =>
-  date.getUTCFullYear() === year &&
-  date.getUTCMonth() === month - 1 &&
-  date.getUTCDate() === day &&
-  date.getUTCHours() === hour &&
-  date.getUTCMinutes() === minute &&
-  date.getUTCSeconds() === second &&
-  date.getUTCMilliseconds() === millisecond;
+const utcFieldsMatch = (date: Date, fields: SinceFields): boolean =>
+  date.getUTCFullYear() === fields.year &&
+  date.getUTCMonth() === fields.month - 1 &&
+  date.getUTCDate() === fields.day &&
+  date.getUTCHours() === fields.hour &&
+  date.getUTCMinutes() === fields.minute &&
+  date.getUTCSeconds() === fields.second &&
+  date.getUTCMilliseconds() === fields.millisecond;
+
+/** Whether a local readout still names the calendar date it was built from (see `isRealCalendar`). */
+const localDateMatches = (date: Date, fields: SinceFields): boolean =>
+  date.getFullYear() === fields.year && date.getMonth() === fields.month - 1 && date.getDate() === fields.day;
 
 /** A `±HH:mm` offset is real only with `HH` ≤ 23 and `mm` ≤ 59 (`Z` and an absent offset always pass). */
 const isValidOffset = (offset: string | undefined): boolean => {

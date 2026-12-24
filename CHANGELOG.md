@@ -70,6 +70,10 @@ to [Semantic Versioning](https://semver.org/).
 - A failed or interrupted `ralphctl demo` no longer blocks the next one, and `demo --script --no-launch` prints a
   command that stays scripted.
 - On first run, `doctor` no longer asks for CLIs you never chose, and a repository without a remote no longer warns.
+- `ralphctl runs stats --since` accepts only real ISO dates and date-times (`2026-06-01`, `2026-06-01T09:00:00Z`,
+  `2026-06-01T09:00+02:00`). Non-ISO values and impossible dates and times such as `2026-02-30` or
+  `2026-06-01T25:00Z` now exit 1 instead of being read as a neighbouring day. A date-only value is midnight UTC;
+  an offset-less date-time is local time.
 
 ## [0.31.0] - 2026-12-22
 
