@@ -27,7 +27,7 @@ only after every declared step is done and every verification command passes.
 - Every `auto` verification criterion's command exits 0 (or, when no `auto` criteria are defined,
   the verify script — or, with none configured, the project's own check commands — passes).
 - `task-verified` has been emitted with the bounded command output specified in Phase 3 step 4 and,
-  when a run-path was exercised in step 3, the direct end-to-end observation.
+  when step 3 ran the changed behaviour, what you observed.
 - `commit-message` has been emitted with a subject and a WHY-focused body — except for a pure
   investigation task that wrote no files, where the signal may be omitted (see Phase 3 step 5).
 - `task-complete` has been emitted.
@@ -269,35 +269,22 @@ In order:
    signalling completion. When no verify script is configured either, run the project's own check
    commands (as found during Phase 1 reconnaissance) before signalling completion. A syntax-only
    check, or a command that failed to start, is not a pass.
-3. **End-to-end exercise — required when a run-path exists.** Before recording verification
-   results, check `<project_tooling>` for a way to start or invoke the product: a dev-server
-   start command, application entry point, CLI invocation, or end-to-end / smoke suite. Consult
-   the project's AI context files (when present) for additional run instructions. When a run-path is
-   present, start the product and exercise the changed behaviour AS A USER:
-
-   - **Web app or UI**: start the dev server, navigate to the changed path, and confirm the
-     behaviour from the user's perspective.
-   - **CLI tool**: invoke the affected command with representative input and observe the output
-     directly.
-   - **Service or API**: call the affected endpoint and inspect the response.
-   - **E2E or smoke suite**: run it and confirm it reaches and passes the changed behaviour path.
-
-   Record the invocation command(s) and your direct observation — what you actually saw, not what
-   you expected — in the `output` field of your `task-verified` signal alongside the step 2 output.
-
-   When `<project_tooling>` carries no runnable-product capability — a library, a pure type or
-   schema package, or only static analysis tooling listed — skip this step and state the reason in
-   one sentence in `task-verified` so the evaluator does not treat the absence as an oversight.
+3. **When the changed behaviour can be executed, execute it as a user would** — start the server and use the changed
+   path, call the endpoint, or invoke the command with representative input. Take the start command from the project's
+   own files (manifest scripts, README, AI context files when present). Record the command and what you actually saw in
+   the `output` field of your `task-verified` signal alongside the step 2 output, and stop anything you started. When
+   there is nothing to run (a pure type, schema or config change) or step 2 already ran the changed path, say so there
+   in one sentence.
 
    If the product cannot start for an environment reason: when only the project's declared
    dependencies are missing, install them with its own tooling and lockfile first (not via sudo or
    the system package manager, unless a declared step calls for it); otherwise record in
    `task-verified` which exercise you could not run and why, and continue. Emit `task-blocked`
-   only when no criterion command could run either. A deliberate skip (no run-path declared) does
+   only when no criterion command could run either. Having nothing to run does
    not warrant `task-blocked`.
 
 4. **Record verification results** — emit `task-verified` with the commands from step 2 and their
-   combined stdout/stderr, plus the end-to-end observation from step 3 when it ran, all in the
+   combined stdout/stderr, plus the observation from step 3 when it ran, all in the
    `output` field. Include each command, its exit code, and every failing test/check name.
 
    {{EVIDENCE_BOUND}}

@@ -1,12 +1,12 @@
 diff --git a/src/paginate.mjs b/src/paginate.mjs
 new file mode 100644
-index 0000000..d9bc937
+index 0000000..c7219d2
 --- /dev/null
 +++ b/src/paginate.mjs
 @@ -0,0 +1,10 @@
 +export const paginate = (items, page, pageSize) => {
-+  if (!Number.isInteger(page) || page < 0) throw new RangeError(`invalid page: ${page}`);
-+  if (!Number.isInteger(pageSize) || pageSize < 1) throw new RangeError(`invalid pageSize: ${pageSize}`);
++  if (!Number.isInteger(page) || page < 0) throw new RangeError('page must be an integer >= 1');
++  if (!Number.isInteger(pageSize) || pageSize < 1) throw new RangeError('pageSize must be an integer >= 1');
 +  const start = (page - 1) * pageSize;
 +  return {
 +    items: items.slice(start, start + pageSize),

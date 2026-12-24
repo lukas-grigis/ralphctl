@@ -1,18 +1,25 @@
 diff --git a/src/sort-by.mjs b/src/sort-by.mjs
 new file mode 100644
-index 0000000..ec5e53b
+index 0000000..a6a750b
 --- /dev/null
 +++ b/src/sort-by.mjs
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,10 @@
 +const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 +
-+export const sortBy = (items, key) => items.sort((a, b) => compare(key(a), key(b)));
++// Sort wrappers: Array.prototype.sort moves bare undefined items last without asking the comparator.
++export const sortBy = (items, key) => {
++  const sorted = [...items].map((item) => ({ item, k: key(item) })).sort((a, b) => compare(a.k, b.k));
++  sorted.forEach(({ item }, index) => {
++    items[index] = item;
++  });
++  return items;
++};
 diff --git a/test/sort-by.test.mjs b/test/sort-by.test.mjs
 new file mode 100644
-index 0000000..29810cb
+index 0000000..9fae7e5
 --- /dev/null
 +++ b/test/sort-by.test.mjs
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,15 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
 +import { sortBy } from '../src/sort-by.mjs';
@@ -23,4 +30,8 @@ index 0000000..29810cb
 +
 +test('sorts by a derived key', () => {
 +  assert.deepEqual(sortBy(['ccc', 'a', 'bb'], (s) => s.length), ['a', 'bb', 'ccc']);
++});
++
++test('an undefined item is ordered by its key', () => {
++  assert.deepEqual(sortBy([2, undefined, 1], (x) => x ?? 0), [undefined, 1, 2]);
 +});

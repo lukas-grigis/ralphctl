@@ -131,6 +131,13 @@ describe('implementPromptDef — completeness', () => {
     expect(template).toContain('not via sudo or the system package manager, unless a declared step calls for it');
   });
 
+  it('executes runnable behaviour without waiting for a listed start command', async () => {
+    const template = (await fs.readFile(TEMPLATE_PATH, 'utf8')).replace(/\s+/g, ' ');
+    expect(template).toContain('When the changed behaviour can be executed, execute it as a user would');
+    expect(template).toContain("Take the start command from the project's own files");
+    expect(template).not.toContain('run-path');
+  });
+
   it("never hardcodes a single provider's context-file line/heading cap", async () => {
     // implement runs under five different provider CLIs, each with its own native context-file
     // format and its own size convention (see conventions-claude-md.md / conventions-agents-md.md
