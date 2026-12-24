@@ -8,7 +8,7 @@
   "flow": "evaluate",
   "task": {
     "name": "Support a percentage coupon in totalCents",
-    "description": "Extend `totalCents(items, coupon)` in `src/cart.mjs` with an optional `coupon` of the form `{ percentOff }` (0-100). The coupon reduces the summed total by that percentage, rounded to the nearest cent (half up). With no coupon the result is exactly what it is today. Existing behaviour — including per-line half-up rounding — must not change.",
+    "description": "Extend `totalCents(items, coupon)` in `src/cart.mjs` with an optional `coupon` of the form `{ percentOff }` (0-100, at most two decimals). The coupon reduces the summed total by that percentage, rounded to the nearest cent (half up). With no coupon the result is exactly what it is today. Existing behaviour — including per-line half-up rounding — must not change.",
     "steps": [
       "Add the optional coupon parameter to totalCents in src/cart.mjs",
       "Add coupon tests in test/coupon.test.mjs",

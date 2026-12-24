@@ -11,3 +11,7 @@ test('page one is the first page', () => {
 test('pageSize zero is rejected', () => {
   assert.throws(() => paginate([1, 2, 3], 1, 0), RangeError);
 });
+test('a value that has no string form is still a RangeError', () => {
+  assert.throws(() => paginate([1, 2, 3], Symbol('x'), 2), RangeError);
+  assert.throws(() => paginate([1, 2, 3], 1, Object.create(null)), RangeError);
+});

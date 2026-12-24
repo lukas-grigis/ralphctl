@@ -1,14 +1,16 @@
 diff --git a/src/cart.mjs b/src/cart.mjs
-index 5bb131f..8b64b2e 100644
+index 5bb131f..4aaeb6e 100644
 --- a/src/cart.mjs
 +++ b/src/cart.mjs
-@@ -1,2 +1,5 @@
+@@ -1,2 +1,7 @@
 -export const totalCents = (items) =>
 -  items.reduce((sum, { priceCents, qty }) => sum + Math.round(priceCents * qty), 0);
 +export const totalCents = (items, coupon) => {
 +  const subtotal = items.reduce((sum, { priceCents, qty }) => sum + Math.floor(priceCents * qty), 0);
 +  if (!coupon) return subtotal;
-+  return Math.round((subtotal * (100 - coupon.percentOff)) / 100);
++  // Hundredths of a percent, so half cents are exact integers and round up.
++  const keep = 10000 - Math.round(coupon.percentOff * 100);
++  return Math.floor((subtotal * keep + 5000) / 10000);
 +};
 diff --git a/test/cart.test.mjs b/test/cart.test.mjs
 index 7f12704..911db01 100644
@@ -23,10 +25,10 @@ index 7f12704..911db01 100644
  });
 diff --git a/test/coupon.test.mjs b/test/coupon.test.mjs
 new file mode 100644
-index 0000000..81a42fb
+index 0000000..afae144
 --- /dev/null
 +++ b/test/coupon.test.mjs
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,30 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
 +import { totalCents } from '../src/cart.mjs';
@@ -50,6 +52,9 @@ index 0000000..81a42fb
 +});
 +test('discount rounds to the nearest cent', () => {
 +  assert.equal(totalCents([{ priceCents: 333, qty: 1 }], { percentOff: 10 }), 300);
++});
++test('an exact half cent rounds up, fractional percentages included', () => {
++  assert.equal(totalCents([{ priceCents: 125, qty: 1 }], { percentOff: 64.4 }), 45);
 +});
 +test('coupon applies to the summed total', () => {
 +  assert.equal(totalCents([{ priceCents: 100, qty: 1 }, { priceCents: 50, qty: 1 }], { percentOff: 20 }), 120);
