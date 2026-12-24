@@ -77,7 +77,9 @@ export const parseSince = (raw: string | undefined): ParseSinceResult => {
  * fields back — any mismatch means the asked-for date/time does not exist. UTC reads are
  * exact; local reads compare only the date (a wall-clock in a DST spring-forward gap, e.g.
  * `02:30` on the day clocks jump, shifts by an hour yet still names the asked-for calendar
- * date, so it is accepted rather than falsely rejected).
+ * date, so it is accepted rather than falsely rejected). Clock fields are therefore range-
+ * checked directly (hour ≤ 23, minute/second ≤ 59): an out-of-range minute/second rolls
+ * within the same day (`09:60` → `10:00`), so the date-only local compare would miss it.
  */
 const isRealCalendar = (parts: RegExpExecArray): boolean => {
   const [, yearPart, monthPart, dayPart, hourPart, minutePart, secondPart, fractionPart, offsetPart] = parts;
@@ -96,6 +98,7 @@ const isRealCalendar = (parts: RegExpExecArray): boolean => {
   const minute = Number(minutePart ?? '0');
   const second = Number(secondPart ?? '0');
   const millisecond = fractionToMs(fractionPart);
+  if (hour > 23 || minute > 59 || second > 59) return false;
 
   if (offsetPart === undefined) {
     const date = new Date(0);
