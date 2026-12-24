@@ -56,6 +56,40 @@ describe('evaluatePromptDef — completeness', () => {
     expect(placeholders).toContain('FLOOR_RUBRIC_SECTION');
   });
 
+  it('passes ambiguous wording with a reported note and still fails clear violations', async () => {
+    const path = `${String(defaultTemplatesDir())}/_partials/evaluator-grading-rules.md`;
+    const rules = (await fs.readFile(path, 'utf8')).replace(/\s+/g, ' ');
+    expect(rules).toContain('grade it as passed on that reading');
+    expect(rules).toContain('as a `note` signal for the operator');
+    expect(rules).toContain('keep it out of the `critique`');
+    expect(rules).toContain('FAIL as usual when the change satisfies no reasonable reading');
+    expect(rules).not.toContain('name the failing criterion and emit `failed`');
+  });
+
+  it('accepts a passed verdict that reports ambiguous wording in a finding and a note', () => {
+    const dimension = (name: string, finding = 'checked at src/a.ts:1') => ({
+      dimension: name,
+      passed: true,
+      finding,
+    });
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    const text = '[spec-ambiguity] "alphabetically": implemented as code-unit order, could also mean dictionary order';
+    const parsed = evaluatorOutputContract.signalsSchema.safeParse([
+      {
+        type: 'evaluation',
+        status: 'passed',
+        dimensions: [
+          dimension('correctness', text),
+          ...['completeness', 'safety', 'consistency', 'robustness'].map((n) => dimension(n)),
+        ],
+        criteria: [{ id: 'C1', passed: true }],
+        timestamp,
+      },
+      { type: 'note', text, timestamp },
+    ]);
+    expect(parsed.success).toBe(true);
+  });
+
   it('requires executing a runnable manual criterion instead of reading the diff alone', async () => {
     const path = `${String(defaultTemplatesDir())}/evaluate/template.md`;
     const template = (await fs.readFile(path, 'utf8')).replace(/\s+/g, ' ');

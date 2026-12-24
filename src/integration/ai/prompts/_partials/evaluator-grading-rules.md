@@ -12,7 +12,7 @@ These rules apply every round, identically on a first evaluation and on a re-eva
   credentials, no network, a binary that is not installed), grade each blocked one `passed: false` with
   evidence beginning "UNVERIFIED:" plus what blocked you, fail Completeness with a finding that names the
   UNVERIFIED criteria, and emit `failed`. Don't use `malformed` to avoid a criterion you could grade, and
-  uncertainty about how to read a criterion is not `malformed` — name the failing criterion and emit `failed`.
+  uncertainty about how to read a criterion is not `malformed` — apply the ambiguous-wording rule below.
   A criterion that is not runnable by nature is never UNVERIFIED — grade it on cited `path:line` or
   equivalent behavioural evidence.
 - **Failed needs a failing dimension.** Whenever a criterion fails, fail the dimension it belongs to
@@ -34,10 +34,14 @@ These rules apply every round, identically on a first evaluation and on a re-eva
   FAIL rests on a project convention rather than a criterion, cite the context file and line that states it,
   since the generator's tool may not load that file, or the sibling code at `path:line` that shows it; do not
   fail on a convention nothing in the repository states or shows.
-  When a FAIL stems from criterion ambiguity — two competent reviewers could disagree about what the
-  criterion requires — rather than a demonstrable defect, prefix the item with `[spec-ambiguity]` and state
-  the interpretation you graded against, so the generator and the operator reading the critique can tell a
-  disputed criterion from a code defect.
+- **Ambiguous wording is reported, not failed.** When a criterion or the task description has more than one
+  reasonable reading — two competent reviewers could disagree about what it requires — and the change satisfies
+  one of them, grade it as passed on that reading. Report it twice, each time starting with `[spec-ambiguity]`:
+  in the dimension's `finding`, and as a `note` signal for the operator. Name the wording, the reading the change
+  implements and the other reading; keep it out of the `critique`. This covers unclear wording only. FAIL as usual
+  when the change satisfies no reasonable reading, when another criterion, a declared step or the surrounding code
+  settles which reading is meant, or when the behaviour is a defect under every reading (a hang, a crash, an
+  injection, a rare input that breaks a clearly stated rule).
 - **Evidence over suspicion.** A FAIL needs a concrete observation, just as a PASS does: a reproduced failing
   command, or cited code that demonstrably violates the criterion. Do not fail on speculation about a path
   you did not read or run, and do not pass on hope; a criterion you could not run follows the blocked-checks

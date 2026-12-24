@@ -30,6 +30,8 @@ to [Semantic Versioning](https://semver.org/).
   that task is blocked and its changes stay in the git stash.
 - Sprint phases, next steps and page titles read the same on every screen, without raw ids. Harness settings are
   explained in plain words. `ralphctl --help` starts with where to begin.
+- The reviewer no longer rejects work because the task's wording was unclear. If the change fits one reasonable reading,
+  it passes and the open question shows up as a `[spec-ambiguity]` note. Clear violations still fail.
 
 ### Fixed
 
