@@ -314,8 +314,6 @@ other session output is forensic and not persisted as data. The file must contai
 `refined-ticket` signal. The harness validates this file after the session exits; a missing file,
 unparseable JSON, or zero/multiple `refined-ticket` entries are all validation failures.
 
-Permitted signal kinds:
-
 Field names differ by kind — match the `signals.json` shape below exactly:
 
 - `refined-ticket` (REQUIRED, exactly one) — carries the approved requirements markdown in its `body` field.

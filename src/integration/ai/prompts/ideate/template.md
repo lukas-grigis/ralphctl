@@ -27,7 +27,7 @@ only after the user has approved both phases in sequence.
 - Every task's `blockedBy` references only `id` values that exist in the same `tasks` array.
 - Every `auto`-check verification criterion includes a `command` field; every `manual`-check criterion
   omits it.
-- No task is silently dropped — every requirement produces at least one task.
+- No requirement is silently dropped — every requirement is covered by at least one task.
 
 </success_criteria>
 
@@ -121,7 +121,7 @@ Stop asking when all of the following are true:
 {{APPROVAL_GATE}}
 
 Present the requirements with sections for Problem, Acceptance Criteria, Scope, and Edge Cases, and any
-open question inline as `Open question: …`, as refine does; the Step 1.1 stop criteria are the checks to
+open question inline as `Open question: …`; the Step 1.1 stop criteria are the checks to
 pass first. The approval question:
 
 ```

@@ -180,7 +180,8 @@ Right size:
 
 Tasks execute in dependency order — foundations before dependents.
 
-1. **Foundation first** — shared utilities, types, schemas before anything that uses them.
+1. **Foundation first** — shared utilities, types, schemas before anything that uses them; a new utility
+   ships in the same task as its first caller.
 2. **Declare all dependencies** — use `blockedBy` to enforce order; reference each blocker
    by its `id`. Do not rely on array position alone.
 3. **Avoid false dependencies** — only add `blockedBy` for a real code dependency or a
@@ -230,21 +231,22 @@ Bad criteria (vague, not independently verifiable):
 Good dependency graph:
 
 ```
-Task 1: Add shared validation utilities       (no deps)
-Task 2: Implement user registration form       (blockedBy: [1])
-Task 3: Implement user profile editor          (blockedBy: [1])
-Task 4: Add form submission analytics          (blockedBy: [2, 3])
+Task 1: Implement registration form with shared validation utilities  (no deps)
+Task 2: Implement profile editor                                      (blockedBy: [1])
+Task 3: Implement password reset form                                 (blockedBy: [1])
+Task 4: Add submission analytics to the profile and reset forms       (blockedBy: [2, 3])
 ```
 
-Tasks 2 and 3 are independent (both depend only on 1). Task 4 waits for both.
+Task 1 creates the utilities with their first caller. Tasks 2 and 3 are independent (both depend only on 1).
+Task 4 waits for both.
 
 Bad dependency graph:
 
 ```
-Task 1: Add validation utilities               (no deps)
-Task 2: Implement registration form            (blockedBy: [1])
-Task 3: Implement profile editor               (blockedBy: [2])   ← WRONG: only needs 1
-Task 4: Add submission analytics               (blockedBy: [3])   ← WRONG: only needs 1, 2
+Task 1: Implement registration form with shared validation utilities  (no deps)
+Task 2: Implement profile editor                                      (blockedBy: [1])
+Task 3: Implement password reset form                                 (blockedBy: [2])   ← WRONG: only needs 1
+Task 4: Add submission analytics to the profile and reset forms       (blockedBy: [3])   ← WRONG: needs 2 and 3
 ```
 
 **Precise Steps — good vs bad**

@@ -130,10 +130,10 @@ now fails because the request counter increments twice per request. Verbatim out
 a second time while building the new header, on top of the existing increment in the limit check.
 
 Re-assessment: C1 regressed from PASS (round 1) to FAIL (round 2) — the header fix double-counts
-requests against the limit. C2 is now PASS — `src/middleware/rate-limit.ts:60` sets `Retry-After` from
-the store's TTL, matching the criterion. Correctness fails on the C1 regression; Completeness, Safety,
-and Consistency pass; Robustness is `applicable: false` — the change touches only a counter increment,
-no new error/failure-recovery path.
+requests against the limit. C2 is now PASS — sent requests past the limit to a local
+server and observed 429 with a `Retry-After` header, set at `src/middleware/rate-limit.ts:60`. Correctness
+fails on the C1 regression; Completeness, Safety, and Consistency pass; Robustness is `applicable: false` —
+the change touches only a counter increment, no new error/failure-recovery path.
 
 Verdict: `status: "failed"`, critique:
 
@@ -190,7 +190,7 @@ Signals:
         {
           "id": "C2",
           "passed": true,
-          "evidence": "Retry-After header set from store TTL at src/middleware/rate-limit.ts:60"
+          "evidence": "sent requests past the limit — observed 429 with a Retry-After header (src/middleware/rate-limit.ts:60)"
         }
       ],
       "critique": "- [Correctness · C1] store.increment() at src/middleware/rate-limit.ts:52 now runs twice per request, doubling rate-limit consumption and failing rate-limit.test.ts:34 (passed in round 1; the header fix introduced the regression); it should compute Retry-After from the existing counter value without incrementing again; look at src/middleware/rate-limit.ts:52.",

@@ -41,7 +41,8 @@ for durable insights discovered while grading; the `evaluation` signal remains e
   or quoted snippet) — not "looks correct" or "appears complete".
 - Every `auto` criterion in `<task_specification>` run via shell command; the bounded evidence excerpt
   specified in Phase 2 in the `executionEvidence` field of the matching dimension.
-- Every `manual` criterion graded with a `path:line` citation or equivalent behavioural evidence.
+- Every `manual` criterion graded on observed output when the behaviour is runnable, otherwise on a
+  `path:line` citation or equivalent behavioural evidence.
 - Every criterion recorded in the structured `criteria` array of the `evaluation` signal — its `id`,
   a `passed` boolean, and a one-line `evidence` citation — so the harness persists a durable
   per-criterion checklist, not only prose. This is in ADDITION to the floor `dimensions`, not a
@@ -249,15 +250,16 @@ Phase 1: ran C1's test command directly — exit 0, 12 tests green, recorded ver
 Phase 2:
 
 - C1: test command exited 0, 12 tests green — PASS.
-- C2: `src/routes/exports.ts:42` returns 400 with `{ error: "invalid date" }` matching the project's error
-  format at `src/lib/errors.ts:8` — PASS.
+- C2: called the export endpoint on a local server with `startDate=not-a-date` — observed 400 with
+  `{ error: "invalid date" }`, matching the project's error format at `src/lib/errors.ts:8` — PASS.
 
 Phase 3: `src/routes/exports.ts:12` validates via the project's shared validation schema before reaching the
 database. Sibling routes at `src/routes/imports.ts` use the same pattern — Consistency PASS.
 
 Phase 4 dimensions:
 
-- Correctness — PASS — C1 exited 0 (12/12 green); C2 returns 400 at `src/routes/exports.ts:42`.
+- Correctness — PASS — C1 exited 0 (12/12 green); C2: the call with an invalid date returned 400, raised at
+  `src/routes/exports.ts:42`.
 - Completeness — PASS — schema, controller, and tests all implemented per steps; one TODO comment unrelated
   to this task's criteria.
 - Safety — PASS — input validated via shared validation schema at `src/routes/exports.ts:12` before DB access;
@@ -282,7 +284,7 @@ Signals:
         {
           "dimension": "correctness",
           "passed": true,
-          "finding": "C1 exited 0 (12/12 green); C2 returns 400 at src/routes/exports.ts:42.",
+          "finding": "C1 exited 0 (12/12 green); C2: the call with an invalid date returned 400, raised at src/routes/exports.ts:42.",
           "executionEvidence": "<test command output>"
         },
         {
@@ -309,7 +311,7 @@ Signals:
       ],
       "criteria": [
         { "id": "C1", "passed": true, "evidence": "test command exited 0 — 12/12 green" },
-        { "id": "C2", "passed": true, "evidence": "returns 400 at src/routes/exports.ts:42" }
+        { "id": "C2", "passed": true, "evidence": "called with startDate=not-a-date — 400, standard error body" }
       ],
       "timestamp": "2026-01-01T00:00:00.000Z"
     }
@@ -480,11 +482,14 @@ Phase 1: shell inspection shows no uncommitted changes, there is no earlier comm
 
 Phase 2: C1 auto criterion — test command exits 0 but this only confirms existing tests pass.
 
-Correctness cannot be assessed — there are no changes to review. Completeness fails: no evidence the steps
-were executed.
+Correctness fails: the specified behaviour is absent, since `src/payments/gateway.ts` still uses the old loop.
+Completeness fails: no evidence the steps were executed. Safety and Consistency pass, each with the
+finding that nothing changed; Robustness is `applicable: false` for the same reason.
 
 Verdict: `status: "failed"`, critique:
 
+- [Correctness] retries still run through the old hand-rolled loop; they should go through the new retry
+  library; look at `src/payments/gateway.ts`.
 - [Completeness] the working tree is clean, no earlier commit exists for this task, and
   `src/payments/gateway.ts` still uses the old hand-rolled retry loop, so no work was done; it should execute
   the declared task steps and leave the resulting changes uncommitted in the working tree; look at
