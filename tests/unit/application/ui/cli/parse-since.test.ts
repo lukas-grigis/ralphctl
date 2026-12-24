@@ -76,6 +76,39 @@ describe('parseSince', () => {
     }
   });
 
+  it('REQ-1.AC-4 impossible dates and times rejected', () => {
+    for (const raw of [
+      '2026-02-30',
+      '2026-04-31',
+      '2025-02-29',
+      '2026-13-01',
+      '2026-06-01T25:00Z',
+      '2026-00-01',
+      '2026-01-00',
+      '2026-01-32',
+      '2026-06-01T24:00Z',
+      '2026-06-01T09:60Z',
+      '2026-06-01T09:00:60Z',
+      '2026-02-30T09:00:00Z',
+      '2026-02-30T09:00',
+      '2026-06-01T25:00',
+      '2026-06-01T09:00+24:00',
+      '2026-06-01T09:00+99:99',
+      '2026-06-01T09:00+02:60',
+    ]) {
+      expectRejected(raw);
+    }
+  });
+
+  it('REQ-1.AC-5 leap day 2028-02-29 accepted', () => {
+    expectSinceMs('2028-02-29', utcMs(2028, 1, 29));
+  });
+
+  it('REQ-1.AC-4 extreme-but-real offsets accepted', () => {
+    expectSinceMs('2026-06-01T09:00+23:59', utcMs(2026, 5, 1, 9, 0) - 1439 * 60_000);
+    expectSinceMs('2026-06-01T09:00-23:59', utcMs(2026, 5, 1, 9, 0) + 1439 * 60_000);
+  });
+
   it('returns no cutoff when the flag is absent', () => {
     expectSinceMs(undefined, undefined);
   });
